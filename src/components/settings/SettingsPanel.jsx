@@ -1,0 +1,633 @@
+import { useRef, useState } from 'react';
+import {
+  Bell,
+  BellRing,
+  Download,
+  Upload,
+  Plus,
+  Trash2,
+  Lock,
+  Unlock,
+  Sparkles,
+  RotateCcw,
+  ShieldCheck,
+  LogOut,
+  Cloud,
+} from 'lucide-react';
+import { AnimatePresence } from 'framer-motion';
+import WeeklyTimetableBuilder from '../timetable/WeeklyTimetableBuilder';
+import PdfTimetableDetectorModal from '../timetable/PdfTimetableDetectorModal';
+import { DAYS_MON_SAT, toLocalISO } from '../../utils/dateUtils';
+import { validateImportedState } from '../../utils/storage';
+
+export default function SettingsPanel({
+  state,
+  user = null,
+  syncStatus = 'idle',
+  onUpdateState,
+  onLoadDemo,
+  onResetOnboarding,
+  onSignOut,
+  onShowToast,
+  onTestReminder,
+}) {
+  const fileInputRef = useRef(null);
+  const [newSubName, setNewSubName] = useState('');
+  const [newSubCode, setNewSubCode] = useState('');
+  const [newSubType, setNewSubType] = useState('Lecture');
+  const [newSubWeight, setNewSubWeight] = useState(1);
+  const [showPdfDetector, setShowPdfDetector] = useState(false);
+
+  const permissionStatus =
+    typeof window !== 'undefined' && 'Notification' in window
+      ? Notification.permission
+      : 'unsupported';
+
+  const updateProfile = (patch) => {
+    onUpdateState((prev) => ({
+      ...prev,
+      profile: { ...prev.profile, ...patch },
+    }));
+  };
+
+  const handleToggleNotifications = async () => {
+    if (state.notifications.enabled) {
+      onUpdateState((prev) => ({
+        ...prev,
+        notifications: { ...prev.notifications, enabled: false },
+      }));
+      onShowToast('Daily reminder paused.');
+      return;
+    }
+
+    if (typeof window !== 'undefined' && 'Notification' in window) {
+      let perm = Notification.permission;
+      if (perm === 'default') {
+        try {
+          perm = await Notification.requestPermission();
+        } catch {
+          perm = 'denied';
+        }
+      }
+      onUpdateState((prev) => ({
+        ...prev,
+        notifications: { ...prev.notifications, enabled: true },
+      }));
+      if (perm === 'granted') {
+        onShowToast('Browser notifications enabled!');
+      } else {
+        onShowToast('Reminder saved (in-app mode; browser notifications blocked).');
+      }
+    } else {
+      onUpdateState((prev) => ({
+        ...prev,
+        notifications: { ...prev.notifications, enabled: true },
+      }));
+      onShowToast('In-app daily reminder enabled.');
+    }
+  };
+
+  const handleAddSubject = (e) => {
+    e.preventDefault();
+    if (!newSubName.trim()) return;
+    const sub = {
+      id: `sub_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+      name: newSubName.trim(),
+      code:
+        newSubCode.trim().toUpperCase() || `CS${200 + state.subjects.length + 1}`,
+      type: newSubType,
+      weight: Math.max(1, Number(newSubWeight) || 1),
+      initialAttended: 0,
+      initialTotal: 0,
+    };
+    onUpdateState((prev) => ({
+      ...prev,
+      subjects: [...prev.subjects, sub],
+    }));
+    setNewSubName('');
+    setNewSubCode('');
+    setNewSubType('Lecture');
+    setNewSubWeight(1);
+    onShowToast(`Added ${sub.name}`);
+  };
+
+  const handleDeleteSubject = (subId) => {
+    onUpdateState((prev) => {
+      const nextTimetable = {};
+      Object.keys(prev.timetable).forEach((day) => {
+        nextTimetable[day] = (prev.timetable[day] || []).filter(
+          (e) => e.subjectId !== subId
+        );
+      });
+      return {
+        ...prev,
+        subjects: prev.subjects.filter((s) => s.id !== subId),
+        timetable: nextTimetable,
+      };
+    });
+    onShowToast('Course removed from tracker.');
+  };
+
+  const handleExportJson = () => {
+    const blob = new Blob([JSON.stringify(state, null, 2)], {
+      type: 'application/json',
+    });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `btech-attendance-backup-${toLocalISO()}.json`;
+    a.click();
+    URL.revokeObjectURL(url);
+    onShowToast('JSON backup downloaded.');
+  };
+
+  const handleImportJson = async (e) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    try {
+      const text = await file.text();
+      const parsed = JSON.parse(text);
+      const validated = validateImportedState(parsed);
+      onUpdateState(validated);
+      onShowToast('Backup imported successfully!');
+    } catch (err) {
+      onShowToast(err.message || 'Invalid JSON backup file.', 'error');
+    } finally {
+      e.target.value = '';
+    }
+  };
+
+  return (
+    <div className="space-y-6">
+      {/* Profile & Attendance Rules */}
+      <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
+        <section className="editorial-card rounded-3xl p-5 sm:p-6 space-y-4">
+          <h2 className="font-display text-xl font-semibold text-[#1F2418]">
+            Semester & Per-Subject 75% Rules
+          </h2>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div>
+              <label className="block text-xs font-semibold text-[#3A4620] mb-1">
+                Student Name
+              </label>
+              <input
+                type="text"
+                value={state.profile.studentName}
+                onChange={(e) => updateProfile({ studentName: e.target.value })}
+                className="w-full px-3 py-2 rounded-xl bg-[#F4EFE6]/80 border border-[#E4DAC7] text-sm"
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-semibold text-[#3A4620] mb-1">
+                Branch / Semester
+              </label>
+              <input
+                type="text"
+                value={state.profile.branch}
+                onChange={(e) => updateProfile({ branch: e.target.value })}
+                className="w-full px-3 py-2 rounded-xl bg-[#F4EFE6]/80 border border-[#E4DAC7] text-sm"
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-semibold text-[#3A4620] mb-1">
+                Semester Start
+              </label>
+              <input
+                type="date"
+                value={state.profile.semesterStart}
+                onChange={(e) => updateProfile({ semesterStart: e.target.value })}
+                className="w-full px-3 py-2 rounded-xl bg-[#F4EFE6]/80 border border-[#E4DAC7] text-sm font-mono-num"
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-semibold text-[#3A4620] mb-1">
+                Semester End
+              </label>
+              <input
+                type="date"
+                value={state.profile.semesterEnd}
+                onChange={(e) => updateProfile({ semesterEnd: e.target.value })}
+                className="w-full px-3 py-2 rounded-xl bg-[#F4EFE6]/80 border border-[#E4DAC7] text-sm font-mono-num"
+              />
+            </div>
+            <div className="sm:col-span-2">
+              <label className="block text-xs font-semibold text-[#3A4620] mb-1">
+                Unmarked Class Tracking Start Date
+              </label>
+              <input
+                type="date"
+                value={state.profile.trackingStartDate || state.profile.semesterStart}
+                onChange={(e) => updateProfile({ trackingStartDate: e.target.value })}
+                className="w-full px-3 py-2 rounded-xl bg-[#F4EFE6]/80 border border-[#E4DAC7] text-sm font-mono-num"
+              />
+              <p className="text-[11px] text-[#5C6152] mt-1">
+                Alerts only flag unmarked scheduled classes from this date onward (avoiding overlap with initial ERP hours).
+              </p>
+            </div>
+          </div>
+
+          {/* Per-Subject 75% Rule Lock */}
+          <div className="p-3.5 rounded-2xl bg-[#F4EFE6]/85 border border-[#E4DAC7] flex items-center justify-between gap-3">
+            <div className="flex items-center gap-2.5">
+              {state.profile.overrideTarget ? (
+                <Unlock className="w-4 h-4 text-[#C98A2E]" />
+              ) : (
+                <Lock className="w-4 h-4 text-[#4F5D2F]" />
+              )}
+              <div>
+                <p className="text-xs font-semibold text-[#1F2418]">
+                  Minimum Required Attendance (Per Subject):{' '}
+                  <span className="font-mono-num">{state.profile.targetPercentage}%</span>
+                </p>
+                <p className="text-[11px] text-[#5C6152]">
+                  Every course must individually remain at or above {state.profile.targetPercentage}%.
+                </p>
+              </div>
+            </div>
+
+            <div className="flex items-center gap-2">
+              {state.profile.overrideTarget && (
+                <input
+                  type="number"
+                  min={50}
+                  max={95}
+                  value={state.profile.targetPercentage}
+                  onChange={(e) =>
+                    updateProfile({
+                      targetPercentage: Math.min(95, Math.max(50, Number(e.target.value) || 75)),
+                    })
+                  }
+                  className="w-16 px-2 py-1 rounded-lg bg-[#FAF7F0] border border-[#4F5D2F] text-xs font-mono-num text-center"
+                />
+              )}
+              <button
+                type="button"
+                onClick={() =>
+                  updateProfile({
+                    overrideTarget: !state.profile.overrideTarget,
+                    targetPercentage: state.profile.overrideTarget
+                      ? 75
+                      : state.profile.targetPercentage,
+                  })
+                }
+                className="px-3 py-1.5 rounded-xl bg-[#FAF7F0] border border-[#E4DAC7] text-xs font-semibold text-[#3A4620] cursor-pointer"
+              >
+                {state.profile.overrideTarget ? 'Lock 75%' : 'Override'}
+              </button>
+            </div>
+          </div>
+
+          {/* OD / Medical Leave Rule */}
+          <div className="p-3.5 rounded-2xl bg-[#F4EFE6]/85 border border-[#E4DAC7] flex items-center justify-between gap-3">
+            <div className="flex items-center gap-2.5">
+              <ShieldCheck className="w-4 h-4 text-[#C98A2E]" />
+              <div>
+                <p className="text-xs font-semibold text-[#1F2418]">
+                  Duty / Medical Leave (OD) Handling
+                </p>
+                <p className="text-[11px] text-[#5C6152]">
+                  {state.profile.odCountsAsPresent
+                    ? 'Counted as Present (+Attended & +Total)'
+                    : 'Excluded from Total (like Cancelled)'}
+                </p>
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={() =>
+                updateProfile({ odCountsAsPresent: !state.profile.odCountsAsPresent })
+              }
+              className="px-3 py-1.5 rounded-xl bg-[#FAF7F0] border border-[#E4DAC7] text-xs font-semibold text-[#3A4620] hover:border-[#4F5D2F] cursor-pointer shrink-0"
+            >
+              {state.profile.odCountsAsPresent ? 'Count as Present' : 'Exclude'}
+            </button>
+          </div>
+        </section>
+
+        {/* Account, Reminders & Backup */}
+        <div className="space-y-5">
+          {/* Account & Cloud Sync */}
+          <section className="editorial-card rounded-3xl p-5 sm:p-6 space-y-4">
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <Cloud className="w-5 h-5 text-[#4F5D2F]" />
+                <h2 className="font-display text-xl font-semibold text-[#1F2418]">
+                  Account & Cloud Sync
+                </h2>
+              </div>
+              <span className="font-mono-num text-[11px] px-2.5 py-0.5 rounded-full bg-[#F4EFE6] border border-[#E4DAC7] text-[#3A4620]">
+                {user
+                  ? syncStatus === 'syncing'
+                    ? 'Saving to Cloud…'
+                    : syncStatus === 'offline'
+                    ? 'Offline Cache'
+                    : 'Cloud Synced'
+                  : 'Local Mode'}
+              </span>
+            </div>
+
+            <div className="flex flex-wrap items-center justify-between gap-3 p-3.5 rounded-2xl bg-[#F4EFE6]/80 border border-[#E4DAC7]">
+              <div className="flex items-center gap-3 min-w-0">
+                {user?.photoURL ? (
+                  <img
+                    src={user.photoURL}
+                    alt=""
+                    className="w-9 h-9 rounded-full object-cover border border-[#E4DAC7] shrink-0"
+                  />
+                ) : (
+                  <div className="w-9 h-9 rounded-full bg-[#4F5D2F] text-[#FAF7F0] text-xs font-semibold flex items-center justify-center shrink-0">
+                    {(user?.displayName || state.profile.studentName || 'ST')
+                      .slice(0, 2)
+                      .toUpperCase()}
+                  </div>
+                )}
+                <div className="min-w-0">
+                  <p className="text-xs font-semibold text-[#1F2418] truncate">
+                    {user?.displayName || state.profile.studentName || 'Student Account'}
+                  </p>
+                  <p className="text-[11px] text-[#5C6152] truncate">
+                    {user?.email || 'Offline browser storage only'}
+                  </p>
+                </div>
+              </div>
+
+              {onSignOut && (
+                <button
+                  type="button"
+                  onClick={onSignOut}
+                  className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full bg-[#FAF7F0] border border-[#B8543B]/35 text-xs font-semibold text-[#8E3B27] hover:bg-[#B8543B]/10 cursor-pointer shrink-0"
+                >
+                  <LogOut className="w-3.5 h-3.5" />
+                  <span>Sign Out</span>
+                </button>
+              )}
+            </div>
+          </section>
+
+          {/* Reminders Panel */}
+          <section className="editorial-card rounded-3xl p-5 sm:p-6 space-y-4">
+            <div className="flex items-center justify-between">
+              <div className="flex items-center gap-2">
+                <Bell className="w-5 h-5 text-[#4F5D2F]" />
+                <h2 className="font-display text-xl font-semibold text-[#1F2418]">
+                  Smart Reminders
+                </h2>
+              </div>
+              <span className="font-mono-num text-[11px] px-2.5 py-0.5 rounded-full bg-[#F4EFE6] border border-[#E4DAC7] text-[#5C6152]">
+                Permission: {permissionStatus}
+              </span>
+            </div>
+
+            <div className="flex flex-wrap items-center justify-between gap-3 p-3.5 rounded-2xl bg-[#F4EFE6]/80 border border-[#E4DAC7]">
+              <div>
+                <p className="text-xs font-semibold text-[#1F2418]">Daily Check-In Reminder</p>
+                <p className="text-[11px] text-[#5C6152]">
+                  Prompts you to log today’s classes before bedtime.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={handleToggleNotifications}
+                className={`px-4 py-1.5 rounded-full text-xs font-semibold border transition-colors cursor-pointer ${
+                  state.notifications.enabled
+                    ? 'bg-[#4F5D2F] text-[#FAF7F0] border-[#3A4620]'
+                    : 'bg-[#FAF7F0] text-[#3A4620] border-[#E4DAC7]'
+                }`}
+              >
+                {state.notifications.enabled ? 'Enabled' : 'Enable Reminder'}
+              </button>
+            </div>
+
+            <div className="flex flex-wrap items-end justify-between gap-3">
+              <div>
+                <label className="block text-xs font-semibold text-[#3A4620] mb-1">
+                  Reminder Time
+                </label>
+                <input
+                  type="time"
+                  value={state.notifications.reminderTime}
+                  onChange={(e) =>
+                    onUpdateState((prev) => ({
+                      ...prev,
+                      notifications: { ...prev.notifications, reminderTime: e.target.value },
+                    }))
+                  }
+                  className="px-3 py-2 rounded-xl bg-[#F4EFE6]/80 border border-[#E4DAC7] text-sm font-mono-num"
+                />
+              </div>
+
+              <button
+                type="button"
+                onClick={onTestReminder}
+                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[#FAF7F0] border border-[#4F5D2F]/40 text-xs font-semibold text-[#3A4620] hover:bg-[#4F5D2F]/10 cursor-pointer"
+              >
+                <BellRing className="w-3.5 h-3.5 text-[#4F5D2F]" />
+                <span>Test Reminder</span>
+              </button>
+            </div>
+          </section>
+
+          {/* JSON Export / Import Backup */}
+          <section className="editorial-card rounded-3xl p-5 sm:p-6 space-y-4">
+            <h2 className="font-display text-xl font-semibold text-[#1F2418]">
+              Backup & Workspace Actions
+            </h2>
+            <div className="flex flex-wrap gap-2.5">
+              <button
+                type="button"
+                onClick={handleExportJson}
+                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[#4F5D2F] text-[#FAF7F0] text-xs font-semibold hover:bg-[#3A4620] cursor-pointer"
+              >
+                <Download className="w-3.5 h-3.5" />
+                <span>Export JSON Backup</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => fileInputRef.current?.click()}
+                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[#FAF7F0] border border-[#E4DAC7] text-xs font-semibold text-[#3A4620] hover:border-[#4F5D2F] cursor-pointer"
+              >
+                <Upload className="w-3.5 h-3.5" />
+                <span>Import JSON Backup</span>
+              </button>
+              <input
+                ref={fileInputRef}
+                type="file"
+                accept="application/json,.json"
+                onChange={handleImportJson}
+                className="hidden"
+              />
+
+              <button
+                type="button"
+                onClick={onLoadDemo}
+                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[#F4EFE6] border border-[#E4DAC7] text-xs font-semibold text-[#3A4620] hover:border-[#4F5D2F] cursor-pointer"
+              >
+                <Sparkles className="w-3.5 h-3.5 text-[#4F5D2F]" />
+                <span>Load Demo Schedule</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={onResetOnboarding}
+                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[#B8543B]/10 border border-[#B8543B]/30 text-xs font-semibold text-[#8E3B27] hover:bg-[#B8543B]/20 cursor-pointer"
+              >
+                <RotateCcw className="w-3.5 h-3.5" />
+                <span>Reset & Re-run Onboarding</span>
+              </button>
+            </div>
+          </section>
+        </div>
+      </div>
+
+      {/* Manage Courses */}
+      <section className="editorial-card rounded-3xl p-5 sm:p-6 space-y-4">
+        <h2 className="font-display text-xl font-semibold text-[#1F2418]">
+          Manage Courses
+        </h2>
+
+        <form
+          onSubmit={handleAddSubject}
+          className="grid grid-cols-1 sm:grid-cols-12 gap-2.5 p-3.5 rounded-2xl bg-[#F4EFE6]/80 border border-[#E4DAC7]"
+        >
+          <input
+            type="text"
+            placeholder="Course Name"
+            value={newSubName}
+            onChange={(e) => setNewSubName(e.target.value)}
+            className="sm:col-span-5 px-3 py-2 rounded-xl bg-[#FAF7F0] border border-[#E4DAC7] text-xs"
+          />
+          <input
+            type="text"
+            placeholder="Code (e.g. CS301)"
+            value={newSubCode}
+            onChange={(e) => setNewSubCode(e.target.value)}
+            className="sm:col-span-2 px-3 py-2 rounded-xl bg-[#FAF7F0] border border-[#E4DAC7] text-xs font-mono-num uppercase"
+          />
+          <select
+            value={newSubType}
+            onChange={(e) => {
+              const t = e.target.value;
+              setNewSubType(t);
+              setNewSubWeight(t === 'Lab' ? 2 : 1);
+            }}
+            className="sm:col-span-2 px-3 py-2 rounded-xl bg-[#FAF7F0] border border-[#E4DAC7] text-xs"
+          >
+            <option value="Lecture">Lecture</option>
+            <option value="Lab">Lab</option>
+            <option value="Tutorial">Tutorial</option>
+          </select>
+          <input
+            type="number"
+            min={1}
+            max={4}
+            value={newSubWeight}
+            onChange={(e) => setNewSubWeight(Math.max(1, Number(e.target.value) || 1))}
+            className="sm:col-span-1 px-2.5 py-2 rounded-xl bg-[#FAF7F0] border border-[#E4DAC7] text-xs font-mono-num text-center"
+            title="Hours per session"
+          />
+          <button
+            type="submit"
+            className="sm:col-span-2 inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-xl bg-[#4F5D2F] text-[#FAF7F0] text-xs font-semibold hover:bg-[#3A4620] cursor-pointer"
+          >
+            <Plus className="w-3.5 h-3.5" />
+            <span>Add</span>
+          </button>
+        </form>
+
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
+          {state.subjects.map((sub) => (
+            <div
+              key={sub.id}
+              className="p-3 rounded-xl bg-[#F4EFE6]/65 border border-[#E4DAC7] flex items-center justify-between gap-2"
+            >
+              <div className="min-w-0">
+                <p className="text-xs font-semibold text-[#1F2418] truncate">
+                  {sub.code} · {sub.name}
+                </p>
+                <p className="text-[11px] text-[#5C6152]">
+                  {sub.type} ({sub.weight}h)
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => handleDeleteSubject(sub.id)}
+                className="p-1.5 rounded-lg text-[#5C6152] hover:text-[#B8543B] cursor-pointer"
+                title="Delete course"
+              >
+                <Trash2 className="w-4 h-4" />
+              </button>
+            </div>
+          ))}
+        </div>
+      </section>
+
+      {/* Edit Weekly Timetable */}
+      <section className="editorial-card rounded-3xl p-5 sm:p-6 space-y-4">
+        <h2 className="font-display text-xl font-semibold text-[#1F2418]">
+          Edit Weekly Timetable
+        </h2>
+        <WeeklyTimetableBuilder
+          subjects={state.subjects}
+          timeSlots={state.timeSlots}
+          timetable={state.timetable}
+          onChangeTimetable={(nextTimetable) =>
+            onUpdateState((prev) => ({ ...prev, timetable: nextTimetable }))
+          }
+          onChangeTimeSlots={(nextSlots) =>
+            onUpdateState((prev) => ({ ...prev, timeSlots: nextSlots }))
+          }
+          onOpenPdfDetector={() => setShowPdfDetector(true)}
+        />
+      </section>
+
+      <AnimatePresence>
+        {showPdfDetector && (
+          <PdfTimetableDetectorModal
+            onClose={() => setShowPdfDetector(false)}
+            onApplyDetected={(detected) => {
+              onUpdateState((prev) => {
+                const existingByCode = new Map(
+                  prev.subjects.map((s) => [s.code.trim().toUpperCase(), s])
+                );
+                const idRemap = {};
+                const mergedSubjects = [...prev.subjects];
+
+                detected.subjects.forEach((detSub) => {
+                  const codeKey = detSub.code.trim().toUpperCase();
+                  const existing = existingByCode.get(codeKey);
+                  if (existing) {
+                    idRemap[detSub.id] = existing.id;
+                  } else {
+                    idRemap[detSub.id] = detSub.id;
+                    mergedSubjects.push(detSub);
+                  }
+                });
+
+                const remappedTimetable = {};
+                DAYS_MON_SAT.forEach((day) => {
+                  remappedTimetable[day] = (detected.timetable[day] || []).map((entry) => ({
+                    ...entry,
+                    subjectId: idRemap[entry.subjectId] || entry.subjectId,
+                  }));
+                });
+
+                return {
+                  ...prev,
+                  subjects: mergedSubjects,
+                  timeSlots:
+                    detected.timeSlots?.length > 0 ? detected.timeSlots : prev.timeSlots,
+                  timetable: remappedTimetable,
+                };
+              });
+              onShowToast(
+                `Imported ${detected.subjects.length} courses & weekly timetable from PDF!`
+              );
+            }}
+          />
+        )}
+      </AnimatePresence>
+    </div>
+  );
+}

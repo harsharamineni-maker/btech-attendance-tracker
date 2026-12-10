@@ -1,0 +1,103 @@
+import { toLocalISO } from './dateUtils';
+
+export const STORAGE_KEY = 'btech_attendance_tracker_v1';
+
+export function getUserStorageKey(uid) {
+  return uid ? `${STORAGE_KEY}_${uid}` : STORAGE_KEY;
+}
+
+export const DEFAULT_TIME_SLOTS = [
+  { id: 'slot_1', label: '09:00 – 10:00', startTime: '09:00', endTime: '10:00' },
+  { id: 'slot_2', label: '10:00 – 11:00', startTime: '10:00', endTime: '11:00' },
+  { id: 'slot_3', label: '11:15 – 12:15', startTime: '11:15', endTime: '12:15' },
+  { id: 'slot_4', label: '12:15 – 13:15', startTime: '12:15', endTime: '13:15' },
+  { id: 'slot_5', label: '14:15 – 15:15', startTime: '14:15', endTime: '15:15' },
+  { id: 'slot_6', label: '15:15 – 16:15', startTime: '15:15', endTime: '16:15' },
+];
+
+export function createInitialState() {
+  const today = new Date();
+  const year = today.getFullYear();
+  const semStart = `${year}-08-03`;
+  const semEnd = `${year}-12-22`;
+  const todayIso = toLocalISO(today);
+
+  return {
+    profile: {
+      studentName: '',
+      branch: 'B.Tech Computer Science',
+      semesterStart: semStart,
+      semesterEnd: semEnd,
+      trackingStartDate: todayIso,
+      targetPercentage: 75,
+      overrideTarget: false,
+      odCountsAsPresent: true,
+      onboardingCompleted: false,
+    },
+    subjects: [],
+    timeSlots: DEFAULT_TIME_SLOTS,
+    timetable: {
+      Mon: [],
+      Tue: [],
+      Wed: [],
+      Thu: [],
+      Fri: [],
+      Sat: [],
+    },
+    logs: {},
+    notifications: {
+      enabled: false,
+      reminderTime: '18:30',
+      lastNotifiedDate: null,
+    },
+  };
+}
+
+/**
+ * Normalize partial or cloud-fetched tracker state against the current schema.
+ */
+export function normalizeTrackerState(parsed) {
+  const base = createInitialState();
+  if (!parsed || typeof parsed !== 'object') return base;
+  return {
+    ...base,
+    profile: { ...base.profile, ...(parsed.profile || {}) },
+    timetable: { ...base.timetable, ...(parsed.timetable || {}) },
+    notifications: { ...base.notifications, ...(parsed.notifications || {}) },
+    subjects: Array.isArray(parsed.subjects) ? parsed.subjects : base.subjects,
+    timeSlots:
+      Array.isArray(parsed.timeSlots) && parsed.timeSlots.length > 0
+        ? parsed.timeSlots
+        : base.timeSlots,
+    logs: parsed.logs && typeof parsed.logs === 'object' ? parsed.logs : {},
+  };
+}
+
+export function loadTrackerState(uid = null) {
+  try {
+    const raw = localStorage.getItem(getUserStorageKey(uid));
+    if (!raw) return createInitialState();
+    const parsed = JSON.parse(raw);
+    return normalizeTrackerState(parsed);
+  } catch {
+    return createInitialState();
+  }
+}
+
+export function saveTrackerState(state, uid = null) {
+  try {
+    localStorage.setItem(getUserStorageKey(uid), JSON.stringify(state));
+  } catch {
+    // Ignore storage quota errors gracefully
+  }
+}
+
+export function validateImportedState(parsed) {
+  if (!parsed || typeof parsed !== 'object') {
+    throw new Error('Backup file must contain a valid JSON object.');
+  }
+  if (!parsed.profile || !Array.isArray(parsed.subjects) || !parsed.timetable) {
+    throw new Error('Backup is missing required profile, subjects, or timetable fields.');
+  }
+  return normalizeTrackerState(parsed);
+}

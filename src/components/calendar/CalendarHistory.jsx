@@ -1,0 +1,403 @@
+import { useMemo, useState } from 'react';
+import { motion } from 'framer-motion';
+import {
+  Calendar as CalendarIcon,
+  ChevronLeft,
+  ChevronRight,
+  PlusCircle,
+  Trash2,
+  BarChart3,
+  Flame,
+  CheckCircle2,
+  ShieldAlert,
+} from 'lucide-react';
+import {
+  formatMonthYear,
+  formatPrettyDate,
+  getDayShort,
+  toLocalISO,
+} from '../../utils/dateUtils';
+import {
+  getDayLogSummary,
+  getEntryWeight,
+  STATUS_COLORS,
+} from '../../utils/attendanceMath';
+import StatusPillGroup from '../ui/StatusPill';
+
+const WEEKDAYS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
+
+export default function CalendarHistory({
+  state,
+  subjectSummary,
+  streak,
+  onLogScheduledClass,
+  onDeleteExtraLog,
+  onOpenExtraModalForDate,
+}) {
+  const todayIso = toLocalISO();
+  const [selectedDate, setSelectedDate] = useState(todayIso);
+
+  const initialDate = new Date();
+  const [viewYear, setViewYear] = useState(initialDate.getFullYear());
+  const [viewMonth, setViewMonth] = useState(initialDate.getMonth());
+
+  const subjectMap = useMemo(
+    () => Object.fromEntries(state.subjects.map((s) => [s.id, s])),
+    [state.subjects]
+  );
+  const slotMap = useMemo(
+    () => Object.fromEntries(state.timeSlots.map((s, idx) => [s.id, { ...s, idx }])),
+    [state.timeSlots]
+  );
+
+  const calendarCells = useMemo(() => {
+    const firstDayOfMonth = new Date(viewYear, viewMonth, 1);
+    const daysInMonth = new Date(viewYear, viewMonth + 1, 0).getDate();
+    const startOffset = (firstDayOfMonth.getDay() + 6) % 7;
+
+    const cells = [];
+    for (let i = 0; i < startOffset; i += 1) {
+      cells.push(null);
+    }
+    for (let day = 1; day <= daysInMonth; day += 1) {
+      const dt = new Date(viewYear, viewMonth, day);
+      cells.push({
+        day,
+        iso: toLocalISO(dt),
+      });
+    }
+    return cells;
+  }, [viewYear, viewMonth]);
+
+  const prevMonth = () => {
+    if (viewMonth === 0) {
+      setViewYear((y) => y - 1);
+      setViewMonth(11);
+    } else {
+      setViewMonth((m) => m - 1);
+    }
+  };
+
+  const nextMonth = () => {
+    if (viewMonth === 11) {
+      setViewYear((y) => y + 1);
+      setViewMonth(0);
+    } else {
+      setViewMonth((m) => m + 1);
+    }
+  };
+
+  const selectedDayName = getDayShort(selectedDate);
+  const scheduledForSelected = useMemo(() => {
+    return [...(state.timetable[selectedDayName] || [])].sort(
+      (a, b) => (slotMap[a.slotId]?.idx ?? 99) - (slotMap[b.slotId]?.idx ?? 99)
+    );
+  }, [state.timetable, selectedDayName, slotMap]);
+
+  const logsForSelected = state.logs[selectedDate] || [];
+  const extraLogsForSelected = logsForSelected.filter((l) => l.isExtra);
+
+  const findLog = (ttEntry) =>
+    logsForSelected.find(
+      (l) =>
+        !l.isExtra &&
+        (l.timetableEntryId === ttEntry.id ||
+          (l.slotId === ttEntry.slotId && l.subjectId === ttEntry.subjectId))
+    );
+
+  const dotColors = {
+    present: '#4F5D2F',
+    mixed: '#C98A2E',
+    absent: '#B8543B',
+    cancelled: '#8E9B6E',
+  };
+
+  const targetPct = Number(state.profile.targetPercentage) || 75;
+
+  return (
+    <div className="space-y-6">
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
+        {/* Monthly Calendar Grid */}
+        <div className="lg:col-span-7 editorial-card rounded-3xl p-5 sm:p-6 space-y-4">
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <CalendarIcon className="w-5 h-5 text-[#4F5D2F]" />
+              <h2 className="font-display text-xl font-semibold text-[#1F2418]">
+                {formatMonthYear(viewYear, viewMonth)}
+              </h2>
+            </div>
+
+            <div className="flex items-center gap-1.5">
+              <button
+                type="button"
+                onClick={prevMonth}
+                className="p-2 rounded-xl bg-[#F4EFE6] border border-[#E4DAC7] hover:border-[#4F5D2F] text-[#3A4620] cursor-pointer"
+                aria-label="Previous month"
+              >
+                <ChevronLeft className="w-4 h-4" />
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  const now = new Date();
+                  setViewYear(now.getFullYear());
+                  setViewMonth(now.getMonth());
+                  setSelectedDate(todayIso);
+                }}
+                className="px-3 py-1.5 rounded-xl bg-[#F4EFE6] border border-[#E4DAC7] text-xs font-semibold text-[#3A4620] hover:border-[#4F5D2F] cursor-pointer"
+              >
+                Today
+              </button>
+              <button
+                type="button"
+                onClick={nextMonth}
+                className="p-2 rounded-xl bg-[#F4EFE6] border border-[#E4DAC7] hover:border-[#4F5D2F] text-[#3A4620] cursor-pointer"
+                aria-label="Next month"
+              >
+                <ChevronRight className="w-4 h-4" />
+              </button>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-7 gap-1.5 text-center">
+            {WEEKDAYS.map((wd) => (
+              <div
+                key={wd}
+                className="text-[11px] font-semibold uppercase tracking-wider text-[#5C6152] py-1"
+              >
+                {wd}
+              </div>
+            ))}
+
+            {calendarCells.map((cell, idx) => {
+              if (!cell) {
+                return <div key={`empty_${idx}`} className="h-11 sm:h-12" />;
+              }
+              const summary = getDayLogSummary(state.logs[cell.iso]);
+              const isSelected = selectedDate === cell.iso;
+              const isToday = todayIso === cell.iso;
+
+              return (
+                <button
+                  key={cell.iso}
+                  type="button"
+                  onClick={() => setSelectedDate(cell.iso)}
+                  className={`relative h-11 sm:h-12 rounded-xl border flex flex-col items-center justify-center transition-all cursor-pointer ${
+                    isSelected
+                      ? 'bg-[#4F5D2F] text-[#FAF7F0] border-[#3A4620] shadow-sm'
+                      : isToday
+                      ? 'bg-[#4F5D2F]/12 text-[#1F2418] border-[#4F5D2F]/45'
+                      : 'bg-[#F4EFE6]/65 text-[#1F2418] border-[#E4DAC7]/80 hover:border-[#8E9B6E]'
+                  }`}
+                >
+                  <span className="font-mono-num text-xs font-semibold">{cell.day}</span>
+                  {summary && (
+                    <span
+                      className="w-2 h-2 rounded-full mt-1"
+                      style={{
+                        backgroundColor: isSelected
+                          ? '#FAF7F0'
+                          : dotColors[summary.dotType] || '#8E9B6E',
+                      }}
+                      title={`${summary.present}P · ${summary.absent}A · ${summary.cancelled}C`}
+                    />
+                  )}
+                </button>
+              );
+            })}
+          </div>
+
+          {/* Dot Legend */}
+          <div className="pt-2 border-t border-[#E4DAC7]/75 flex flex-wrap items-center gap-4 text-[11px] text-[#5C6152]">
+            <span className="inline-flex items-center gap-1.5">
+              <span className="w-2.5 h-2.5 rounded-full bg-[#4F5D2F]" />
+              All Present / OD
+            </span>
+            <span className="inline-flex items-center gap-1.5">
+              <span className="w-2.5 h-2.5 rounded-full bg-[#C98A2E]" />
+              Mixed Day
+            </span>
+            <span className="inline-flex items-center gap-1.5">
+              <span className="w-2.5 h-2.5 rounded-full bg-[#B8543B]" />
+              Absent
+            </span>
+            <span className="inline-flex items-center gap-1.5">
+              <span className="w-2.5 h-2.5 rounded-full bg-[#8E9B6E]" />
+              Cancelled
+            </span>
+          </div>
+        </div>
+
+        {/* Selected Day Editor Panel */}
+        <div className="lg:col-span-5 editorial-card rounded-3xl p-5 sm:p-6 flex flex-col justify-between gap-4">
+          <div className="space-y-4">
+            <div className="flex items-start justify-between gap-2">
+              <div>
+                <p className="text-[11px] uppercase tracking-wider text-[#5C6152] font-semibold">
+                  Day Inspector
+                </p>
+                <h3 className="font-display text-xl font-semibold text-[#1F2418]">
+                  {formatPrettyDate(selectedDate)}
+                </h3>
+              </div>
+              <button
+                type="button"
+                onClick={() => onOpenExtraModalForDate(selectedDate)}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-[#4F5D2F] text-[#FAF7F0] text-xs font-semibold hover:bg-[#3A4620] cursor-pointer"
+              >
+                <PlusCircle className="w-3.5 h-3.5" />
+                <span>Add Extra</span>
+              </button>
+            </div>
+
+            {scheduledForSelected.length === 0 && extraLogsForSelected.length === 0 ? (
+              <div className="p-5 rounded-2xl bg-[#F4EFE6]/75 border border-dashed border-[#E4DAC7] text-center text-xs text-[#5C6152]">
+                No regular classes scheduled on {selectedDayName}. Click “Add Extra” to log a makeup session on this date.
+              </div>
+            ) : (
+              <div className="space-y-2.5 max-h-[360px] overflow-y-auto pr-1">
+                {scheduledForSelected.map((ttEntry) => {
+                  const sub = subjectMap[ttEntry.subjectId];
+                  if (!sub) return null;
+                  const slot = slotMap[ttEntry.slotId];
+                  const log = findLog(ttEntry);
+                  const weight = getEntryWeight(ttEntry, sub);
+
+                  return (
+                    <div
+                      key={ttEntry.id}
+                      className="p-3 rounded-2xl bg-[#F4EFE6]/80 border border-[#E4DAC7] space-y-2"
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <div>
+                          <p className="text-xs font-semibold text-[#1F2418]">
+                            {sub.name}{' '}
+                            <span className="font-mono-num text-[#4F5D2F]">({sub.code})</span>
+                          </p>
+                          <p className="text-[11px] text-[#5C6152] font-mono-num">
+                            {slot?.label || ''} · {weight}h
+                          </p>
+                        </div>
+                      </div>
+
+                      <StatusPillGroup
+                        compact
+                        currentStatus={log?.status || null}
+                        onSelect={(status) =>
+                          onLogScheduledClass(selectedDate, ttEntry, sub, weight, status)
+                        }
+                      />
+                    </div>
+                  );
+                })}
+
+                {extraLogsForSelected.map((extra) => {
+                  const sub = subjectMap[extra.subjectId];
+                  return (
+                    <div
+                      key={extra.id}
+                      className="p-3 rounded-2xl bg-[#8E9B6E]/12 border border-[#8E9B6E]/35 flex items-center justify-between gap-2"
+                    >
+                      <div>
+                        <p className="text-xs font-semibold text-[#1F2418]">
+                          [Extra] {sub?.name || 'Course'} · {extra.weight}h
+                        </p>
+                        <p className="text-[11px] text-[#5C6152] font-mono-num uppercase">
+                          {extra.status} {extra.label ? `· ${extra.label}` : ''}
+                        </p>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => onDeleteExtraLog(selectedDate, extra.id)}
+                        className="p-1.5 rounded-lg text-[#5C6152] hover:text-[#B8543B] cursor-pointer"
+                        title="Undo extra log"
+                      >
+                        <Trash2 className="w-4 h-4" />
+                      </button>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+
+          <p className="text-[11px] text-[#5C6152]">
+            Tip: Click an active pill again to undo/clear that class log.
+          </p>
+        </div>
+      </div>
+
+      {/* Strictly Subject-Wise Breakdown Bars & Analytics */}
+      <section className="editorial-card rounded-3xl p-5 sm:p-6 space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-center gap-2">
+            <BarChart3 className="w-5 h-5 text-[#4F5D2F]" />
+            <h3 className="font-display text-xl font-semibold text-[#1F2418]">
+              Subject-Wise Attendance & {targetPct}% Threshold
+            </h3>
+          </div>
+          <div className="flex flex-wrap items-center gap-4 text-xs">
+            <span className="inline-flex items-center gap-1.5 font-mono-num text-[#3A4620]">
+              <CheckCircle2 className="w-4 h-4 text-[#4F5D2F]" />
+              Safe (≥{targetPct}%): <strong>{subjectSummary.safeCount}/{subjectSummary.trackedCount}</strong>
+            </span>
+            <span className="inline-flex items-center gap-1.5 font-mono-num text-[#8E3B27]">
+              <ShieldAlert className="w-4 h-4 text-[#B8543B]" />
+              Danger (&lt;{targetPct}%): <strong>{subjectSummary.dangerCount}</strong>
+            </span>
+            <span className="inline-flex items-center gap-1.5 font-mono-num text-[#3A4620]">
+              <Flame className="w-4 h-4 text-[#4F5D2F]" />
+              Streak: <strong>{streak}d</strong>
+            </span>
+          </div>
+        </div>
+
+        <div className="space-y-3">
+          {state.subjects.map((sub) => {
+            const st = subjectSummary.subjectStatsMap[sub.id];
+            const pct = st?.percentage;
+            const meta = STATUS_COLORS[st?.status || 'unlogged'];
+            const fill = pct !== null ? Math.min(100, Math.max(0, pct)) : 0;
+
+            return (
+              <div key={sub.id} className="space-y-1">
+                <div className="flex items-center justify-between text-xs">
+                  <div className="flex items-center gap-2 min-w-0">
+                    <span className="font-mono-num font-semibold text-[#4F5D2F]">
+                      {sub.code}
+                    </span>
+                    <span className="font-medium text-[#1F2418] truncate">{sub.name}</span>
+                  </div>
+                  <div className="flex items-center gap-3 shrink-0 font-mono-num">
+                    <span className="text-[#5C6152]">
+                      {st.attended}/{st.total}h
+                    </span>
+                    <span className="font-semibold w-14 text-right" style={{ color: meta.hex }}>
+                      {pct !== null ? `${pct.toFixed(1)}%` : '—'}
+                    </span>
+                  </div>
+                </div>
+
+                <div className="relative h-2.5 w-full rounded-full bg-[#E4DAC7]/65 overflow-hidden">
+                  <motion.div
+                    initial={{ width: 0 }}
+                    animate={{ width: `${fill}%` }}
+                    transition={{ type: 'spring', stiffness: 160, damping: 24 }}
+                    className="h-full rounded-full"
+                    style={{ backgroundColor: meta.barColor }}
+                  />
+                  {/* Visible 75% threshold vertical marker line */}
+                  <div
+                    className="absolute top-0 bottom-0 w-0.5 bg-[#1F2418]/65"
+                    style={{ left: `${targetPct}%` }}
+                    title={`${targetPct}% Minimum Threshold`}
+                  />
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      </section>
+    </div>
+  );
+}

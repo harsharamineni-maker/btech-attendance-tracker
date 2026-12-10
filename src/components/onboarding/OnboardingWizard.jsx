@@ -1,0 +1,726 @@
+import { useState } from 'react';
+import { motion, AnimatePresence } from 'framer-motion';
+import {
+  Sparkles,
+  Lock,
+  Unlock,
+  Plus,
+  Trash2,
+  ArrowRight,
+  ArrowLeft,
+  Calendar,
+  BookOpen,
+  Layers,
+  CheckCircle2,
+  GraduationCap,
+  FileUp,
+  LogOut,
+} from 'lucide-react';
+import AmbientHeroCanvas from '../three/AmbientHeroCanvas';
+import WeeklyTimetableBuilder from '../timetable/WeeklyTimetableBuilder';
+import PdfTimetableDetectorModal from '../timetable/PdfTimetableDetectorModal';
+import FooterBadge from '../ui/FooterBadge';
+import { toLocalISO } from '../../utils/dateUtils';
+
+const STEPS = [
+  { id: 1, title: 'Semester Setup', icon: Calendar },
+  { id: 2, title: 'Add Subjects', icon: BookOpen },
+  { id: 3, title: 'Weekly Timetable', icon: Layers },
+  { id: 4, title: 'Mid-Semester Sync', icon: CheckCircle2 },
+];
+
+export default function OnboardingWizard({
+  initialState,
+  user = null,
+  onComplete,
+  onLoadDemo,
+  onSignOut = null,
+}) {
+  const [step, setStep] = useState(1);
+  const [profile, setProfile] = useState(initialState.profile);
+  const [subjects, setSubjects] = useState(initialState.subjects);
+  const [timeSlots, setTimeSlots] = useState(initialState.timeSlots);
+  const [timetable, setTimetable] = useState(initialState.timetable);
+  const [syncMode, setSyncMode] = useState('fresh');
+  const [launching, setLaunching] = useState(false);
+  const [showPdfDetector, setShowPdfDetector] = useState(false);
+
+  const [subName, setSubName] = useState('');
+  const [subCode, setSubCode] = useState('');
+  const [subType, setSubType] = useState('Lecture');
+  const [subWeight, setSubWeight] = useState(1);
+  const [formError, setFormError] = useState('');
+
+  const handleTypeChange = (type) => {
+    setSubType(type);
+    setSubWeight(type === 'Lab' ? 2 : 1);
+  };
+
+  const handleAddSubject = (e) => {
+    e.preventDefault();
+    if (!subName.trim()) {
+      setFormError('Please enter a subject name.');
+      return;
+    }
+    const newSub = {
+      id: `sub_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+      name: subName.trim(),
+      code: subCode.trim().toUpperCase() || `CS${100 + subjects.length + 1}`,
+      type: subType,
+      weight: Math.max(1, Number(subWeight) || 1),
+      initialAttended: 0,
+      initialTotal: 0,
+    };
+    setSubjects((prev) => [...prev, newSub]);
+    setSubName('');
+    setSubCode('');
+    setSubType('Lecture');
+    setSubWeight(1);
+    setFormError('');
+  };
+
+  const handleRemoveSubject = (subId) => {
+    setSubjects((prev) => prev.filter((s) => s.id !== subId));
+    const cleaned = {};
+    Object.keys(timetable).forEach((day) => {
+      cleaned[day] = (timetable[day] || []).filter((e) => e.subjectId !== subId);
+    });
+    setTimetable(cleaned);
+  };
+
+  const handleUpdateInitialHours = (subId, field, rawVal) => {
+    const val = Math.max(0, Number(rawVal) || 0);
+    setSubjects((prev) =>
+      prev.map((s) => {
+        if (s.id !== subId) return s;
+        const next = { ...s, [field]: val };
+        if (next.initialAttended > next.initialTotal && field === 'initialAttended') {
+          next.initialTotal = next.initialAttended;
+        }
+        return next;
+      })
+    );
+  };
+
+  const handleNext = () => {
+    if (step === 2 && subjects.length === 0) {
+      setFormError('Add at least one subject to build your tracker.');
+      return;
+    }
+    setFormError('');
+    setStep((s) => Math.min(4, s + 1));
+  };
+
+  const handleLaunchTracker = () => {
+    setLaunching(true);
+    const finalizedSubjects =
+      syncMode === 'fresh'
+        ? subjects.map((s) => ({ ...s, initialAttended: 0, initialTotal: 0 }))
+        : subjects;
+    const todayIso = toLocalISO();
+
+    setTimeout(() => {
+      onComplete({
+        ...initialState,
+        profile: {
+          ...profile,
+          trackingStartDate: todayIso,
+          onboardingCompleted: true,
+        },
+        subjects: finalizedSubjects,
+        timeSlots,
+        timetable,
+      });
+    }, 650);
+  };
+
+  const handleTriggerDemo = () => {
+    setLaunching(true);
+    setTimeout(() => {
+      onLoadDemo();
+    }, 550);
+  };
+
+  return (
+    <div className="relative min-h-screen flex flex-col justify-between pt-6 px-4 sm:px-6 overflow-hidden">
+      <AmbientHeroCanvas className="fixed inset-0 w-full h-full z-0 opacity-90" />
+
+      <AnimatePresence>
+        {launching && (
+          <motion.div
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            className="fixed inset-0 z-50 bg-[#F4EFE6]/92 backdrop-blur-md flex flex-col items-center justify-center gap-4"
+          >
+            <motion.div
+              animate={{ rotate: 360, scale: [0.92, 1.05, 1] }}
+              transition={{ duration: 0.9, ease: 'easeInOut' }}
+              className="w-16 h-16 rounded-full border-4 border-[#E4DAC7] border-t-[#4F5D2F] flex items-center justify-center"
+            >
+              <GraduationCap className="w-7 h-7 text-[#4F5D2F]" />
+            </motion.div>
+            <p className="font-display text-2xl font-semibold text-[#1F2418]">
+              Crafting your 3D Attendance Studio…
+            </p>
+          </motion.div>
+        )}
+      </AnimatePresence>
+
+      <div className="relative z-10 w-full max-w-4xl mx-auto flex-1 flex flex-col justify-center">
+        {onSignOut && (
+          <div className="flex items-center justify-end mb-3">
+            <div className="inline-flex items-center gap-2.5 px-3.5 py-1.5 rounded-full bg-[#FAF7F0]/90 border border-[#E4DAC7] text-xs shadow-xs">
+              <span className="text-[#5C6152] truncate max-w-[200px]">
+                {user?.email || 'Offline Local Mode'}
+              </span>
+              <button
+                type="button"
+                onClick={onSignOut}
+                className="inline-flex items-center gap-1 font-semibold text-[#B8543B] hover:underline cursor-pointer"
+              >
+                <LogOut className="w-3.5 h-3.5" />
+                <span>Sign Out</span>
+              </button>
+            </div>
+          </div>
+        )}
+
+        {/* Editorial Header */}
+        <motion.div
+          initial={{ opacity: 0, y: 12 }}
+          animate={{ opacity: 1, y: 0 }}
+          className="text-center mb-6"
+        >
+          <span className="inline-flex items-center gap-2 px-3.5 py-1 rounded-full bg-[#FAF7F0]/90 border border-[#E4DAC7] text-xs font-medium text-[#4F5D2F] shadow-xs mb-3">
+            <GraduationCap className="w-3.5 h-3.5" />
+            <span>B.Tech Subject-Wise 75% Architecture</span>
+          </span>
+          <h1 className="font-display text-3xl sm:text-5xl font-semibold tracking-tight text-[#1F2418]">
+            Set Your Schedule First.
+          </h1>
+          <p className="text-sm sm:text-base text-[#5C6152] mt-2 max-w-xl mx-auto">
+            Configure your semester, weighted labs, and weekly grid — then track per-subject 75% eligibility, safe bunks, and recovery targets in real time.
+          </p>
+        </motion.div>
+
+        {/* Stepper Pills */}
+        <div className="flex flex-wrap items-center justify-center gap-2 mb-6">
+          {STEPS.map((st) => {
+            const Icon = st.icon;
+            const isActive = step === st.id;
+            const isDone = step > st.id;
+            return (
+              <button
+                key={st.id}
+                type="button"
+                onClick={() => {
+                  if (st.id < step || (st.id === 3 && subjects.length > 0)) setStep(st.id);
+                }}
+                className={`inline-flex items-center gap-2 px-3.5 py-2 rounded-full text-xs font-medium border transition-all cursor-pointer ${
+                  isActive
+                    ? 'bg-[#4F5D2F] text-[#FAF7F0] border-[#3A4620] shadow-sm'
+                    : isDone
+                    ? 'bg-[#FAF7F0] text-[#4F5D2F] border-[#8E9B6E]'
+                    : 'bg-[#FAF7F0]/75 text-[#5C6152] border-[#E4DAC7]'
+                }`}
+              >
+                <Icon className="w-3.5 h-3.5" />
+                <span>
+                  {st.id}. {st.title}
+                </span>
+              </button>
+            );
+          })}
+        </div>
+
+        {/* Main Wizard Card */}
+        <motion.div
+          layout
+          className="editorial-card-elevated rounded-3xl p-5 sm:p-8"
+        >
+          <AnimatePresence mode="wait">
+            {step === 1 && (
+              <motion.div
+                key="step1"
+                initial={{ opacity: 0, x: 14 }}
+                animate={{ opacity: 1, x: 0 }}
+                exit={{ opacity: 0, x: -14 }}
+                transition={{ duration: 0.22 }}
+                className="space-y-6"
+              >
+                {/* Prominent One-Click Demo & AI PDF CTA */}
+                <div className="p-4 sm:p-5 rounded-2xl bg-gradient-to-r from-[#4F5D2F]/12 via-[#8E9B6E]/12 to-[#FAF7F0]/90 border border-[#4F5D2F]/25 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+                  <div>
+                    <div className="flex items-center gap-2 text-[#3A4620] font-semibold text-sm">
+                      <Sparkles className="w-4 h-4 text-[#4F5D2F]" />
+                      <span>Want to explore immediately?</span>
+                    </div>
+                    <p className="text-xs text-[#5C6152] mt-1">
+                      Pre-load realistic B.Tech CSE courses (Data Structures, DSA Lab, Discrete Math, Digital Logic, OS) or auto-detect from a PDF.
+                    </p>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-2 shrink-0">
+                    <button
+                      type="button"
+                      onClick={() => setShowPdfDetector(true)}
+                      className="inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-[#FAF7F0] border border-[#4F5D2F]/40 text-[#3A4620] text-xs sm:text-sm font-semibold hover:border-[#4F5D2F] shadow-xs cursor-pointer"
+                    >
+                      <FileUp className="w-4 h-4 text-[#4F5D2F]" />
+                      <span>AI Detect from PDF</span>
+                    </button>
+                    <motion.button
+                      type="button"
+                      whileHover={{ scale: 1.02 }}
+                      whileTap={{ scale: 0.97 }}
+                      onClick={handleTriggerDemo}
+                      className="inline-flex items-center justify-center gap-2 px-5 py-2.5 rounded-xl bg-[#4F5D2F] text-[#FAF7F0] text-sm font-semibold hover:bg-[#3A4620] shadow-sm cursor-pointer"
+                    >
+                      <Sparkles className="w-4 h-4" />
+                      <span>Load Demo B.Tech Schedule</span>
+                    </motion.button>
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                  <div>
+                    <label className="block text-xs font-semibold text-[#3A4620] mb-1.5">
+                      Student Name <span className="font-normal text-[#5C6152]">(optional)</span>
+                    </label>
+                    <input
+                      type="text"
+                      placeholder="e.g., Aarav Verma"
+                      value={profile.studentName}
+                      onChange={(e) =>
+                        setProfile((p) => ({ ...p, studentName: e.target.value }))
+                      }
+                      className="w-full px-3.5 py-2.5 rounded-xl bg-[#F4EFE6]/80 border border-[#E4DAC7] text-[#1F2418] placeholder:text-[#8A8D80] focus:outline-none focus:border-[#4F5D2F] text-sm"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-semibold text-[#3A4620] mb-1.5">
+                      Branch & Semester <span className="font-normal text-[#5C6152]">(optional)</span>
+                    </label>
+                    <input
+                      type="text"
+                      placeholder="e.g., B.Tech CSE — Sem 4"
+                      value={profile.branch}
+                      onChange={(e) => setProfile((p) => ({ ...p, branch: e.target.value }))}
+                      className="w-full px-3.5 py-2.5 rounded-xl bg-[#F4EFE6]/80 border border-[#E4DAC7] text-[#1F2418] placeholder:text-[#8A8D80] focus:outline-none focus:border-[#4F5D2F] text-sm"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-semibold text-[#3A4620] mb-1.5">
+                      Semester Start Date
+                    </label>
+                    <input
+                      type="date"
+                      value={profile.semesterStart}
+                      onChange={(e) =>
+                        setProfile((p) => ({ ...p, semesterStart: e.target.value }))
+                      }
+                      className="w-full px-3.5 py-2.5 rounded-xl bg-[#F4EFE6]/80 border border-[#E4DAC7] text-[#1F2418] focus:outline-none focus:border-[#4F5D2F] text-sm font-mono-num"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-semibold text-[#3A4620] mb-1.5">
+                      Semester End Date
+                    </label>
+                    <input
+                      type="date"
+                      value={profile.semesterEnd}
+                      onChange={(e) =>
+                        setProfile((p) => ({ ...p, semesterEnd: e.target.value }))
+                      }
+                      className="w-full px-3.5 py-2.5 rounded-xl bg-[#F4EFE6]/80 border border-[#E4DAC7] text-[#1F2418] focus:outline-none focus:border-[#4F5D2F] text-sm font-mono-num"
+                    />
+                  </div>
+                </div>
+
+                {/* Per-Subject 75% Attendance Rule Lock */}
+                <div className="p-4 rounded-2xl bg-[#F4EFE6]/85 border border-[#E4DAC7] flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+                  <div className="flex items-start gap-3">
+                    <div className="p-2 rounded-xl bg-[#4F5D2F]/12 text-[#4F5D2F] mt-0.5">
+                      {profile.overrideTarget ? (
+                        <Unlock className="w-4 h-4" />
+                      ) : (
+                        <Lock className="w-4 h-4" />
+                      )}
+                    </div>
+                    <div>
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="text-sm font-semibold text-[#1F2418]">
+                          Minimum Required Attendance (Per Subject):
+                        </span>
+                        <span className="font-mono-num text-xs px-2 py-0.5 rounded-full bg-[#4F5D2F] text-[#FAF7F0] font-semibold">
+                          {profile.targetPercentage}%
+                        </span>
+                      </div>
+                      <p className="text-xs text-[#5C6152] mt-0.5">
+                        Locked to the strict per-subject B.Tech 75% rule. Every individual course must stay at or above this bar.
+                      </p>
+                    </div>
+                  </div>
+
+                  <div className="flex items-center gap-3 shrink-0">
+                    {profile.overrideTarget && (
+                      <input
+                        type="number"
+                        min={50}
+                        max={95}
+                        value={profile.targetPercentage}
+                        onChange={(e) =>
+                          setProfile((p) => ({
+                            ...p,
+                            targetPercentage: Math.min(95, Math.max(50, Number(e.target.value) || 75)),
+                          }))
+                        }
+                        className="w-20 px-2.5 py-1.5 rounded-xl bg-[#FAF7F0] border border-[#4F5D2F] font-mono-num text-sm text-center"
+                      />
+                    )}
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setProfile((p) => ({
+                          ...p,
+                          overrideTarget: !p.overrideTarget,
+                          targetPercentage: p.overrideTarget ? 75 : p.targetPercentage,
+                        }))
+                      }
+                      className="px-3 py-1.5 rounded-xl text-xs font-medium border border-[#E4DAC7] bg-[#FAF7F0] text-[#3A4620] hover:border-[#4F5D2F] cursor-pointer"
+                    >
+                      {profile.overrideTarget ? 'Reset to 75%' : 'Override'}
+                    </button>
+                  </div>
+                </div>
+              </motion.div>
+            )}
+
+            {step === 2 && (
+              <motion.div
+                key="step2"
+                initial={{ opacity: 0, x: 14 }}
+                animate={{ opacity: 1, x: 0 }}
+                exit={{ opacity: 0, x: -14 }}
+                transition={{ duration: 0.22 }}
+                className="space-y-5"
+              >
+                <div className="flex flex-wrap items-center justify-between gap-2 p-3.5 rounded-2xl bg-[#4F5D2F]/8 border border-[#4F5D2F]/20">
+                  <p className="text-xs text-[#3A4620]">
+                    Have your college timetable PDF? Auto-extract courses and weekly slots instead of typing manually.
+                  </p>
+                  <button
+                    type="button"
+                    onClick={() => setShowPdfDetector(true)}
+                    className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full bg-[#4F5D2F] text-[#FAF7F0] text-xs font-semibold hover:bg-[#3A4620] cursor-pointer shrink-0"
+                  >
+                    <FileUp className="w-3.5 h-3.5" />
+                    <span>AI Import from PDF</span>
+                  </button>
+                </div>
+
+                <form
+                  onSubmit={handleAddSubject}
+                  className="p-4 rounded-2xl bg-[#F4EFE6]/80 border border-[#E4DAC7] space-y-3"
+                >
+                  <div className="grid grid-cols-1 sm:grid-cols-12 gap-3">
+                    <div className="sm:col-span-5">
+                      <label className="block text-[11px] font-semibold text-[#3A4620] mb-1">
+                        Subject Name *
+                      </label>
+                      <input
+                        type="text"
+                        placeholder="e.g., Data Structures"
+                        value={subName}
+                        onChange={(e) => setSubName(e.target.value)}
+                        className="w-full px-3 py-2 rounded-xl bg-[#FAF7F0] border border-[#E4DAC7] focus:outline-none focus:border-[#4F5D2F] text-sm"
+                      />
+                    </div>
+                    <div className="sm:col-span-2">
+                      <label className="block text-[11px] font-semibold text-[#3A4620] mb-1">
+                        Code
+                      </label>
+                      <input
+                        type="text"
+                        placeholder="CS201"
+                        value={subCode}
+                        onChange={(e) => setSubCode(e.target.value)}
+                        className="w-full px-3 py-2 rounded-xl bg-[#FAF7F0] border border-[#E4DAC7] focus:outline-none focus:border-[#4F5D2F] text-sm font-mono-num uppercase"
+                      />
+                    </div>
+                    <div className="sm:col-span-3">
+                      <label className="block text-[11px] font-semibold text-[#3A4620] mb-1">
+                        Type
+                      </label>
+                      <select
+                        value={subType}
+                        onChange={(e) => handleTypeChange(e.target.value)}
+                        className="w-full px-3 py-2 rounded-xl bg-[#FAF7F0] border border-[#E4DAC7] focus:outline-none focus:border-[#4F5D2F] text-sm"
+                      >
+                        <option value="Lecture">Lecture</option>
+                        <option value="Lab">Lab</option>
+                        <option value="Tutorial">Tutorial</option>
+                      </select>
+                    </div>
+                    <div className="sm:col-span-2">
+                      <label className="block text-[11px] font-semibold text-[#3A4620] mb-1">
+                        Hrs / Session
+                      </label>
+                      <input
+                        type="number"
+                        min={1}
+                        max={4}
+                        value={subWeight}
+                        onChange={(e) => setSubWeight(Math.max(1, Number(e.target.value) || 1))}
+                        className="w-full px-3 py-2 rounded-xl bg-[#FAF7F0] border border-[#E4DAC7] focus:outline-none focus:border-[#4F5D2F] text-sm font-mono-num"
+                      />
+                    </div>
+                  </div>
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-xs text-[#B8543B]">{formError}</span>
+                    <button
+                      type="submit"
+                      className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[#4F5D2F] text-[#FAF7F0] text-xs font-semibold hover:bg-[#3A4620] cursor-pointer"
+                    >
+                      <Plus className="w-3.5 h-3.5" />
+                      <span>Add Course</span>
+                    </button>
+                  </div>
+                </form>
+
+                <div className="space-y-2">
+                  <div className="flex items-center justify-between">
+                    <h3 className="text-xs font-semibold uppercase tracking-wider text-[#5C6152]">
+                      Your Courses ({subjects.length})
+                    </h3>
+                  </div>
+                  {subjects.length === 0 ? (
+                    <div className="p-6 rounded-2xl border border-dashed border-[#E4DAC7] text-center text-sm text-[#5C6152]">
+                      No courses added yet. Add lectures and weighted labs above.
+                    </div>
+                  ) : (
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 max-h-64 overflow-y-auto pr-1">
+                      {subjects.map((sub) => (
+                        <div
+                          key={sub.id}
+                          className="flex items-center justify-between p-3 rounded-xl bg-[#FAF7F0] border border-[#E4DAC7]"
+                        >
+                          <div>
+                            <div className="flex items-center gap-2">
+                              <span className="font-mono-num text-[11px] font-semibold px-2 py-0.5 rounded-md bg-[#4F5D2F]/12 text-[#3A4620]">
+                                {sub.code}
+                              </span>
+                              <span className="text-sm font-semibold text-[#1F2418]">
+                                {sub.name}
+                              </span>
+                            </div>
+                            <p className="text-xs text-[#5C6152] mt-1">
+                              {sub.type} · Weight: <span className="font-mono-num">{sub.weight}h</span>
+                            </p>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => handleRemoveSubject(sub.id)}
+                            className="p-1.5 rounded-lg text-[#5C6152] hover:text-[#B8543B] hover:bg-[#B8543B]/10 cursor-pointer"
+                            title="Remove course"
+                          >
+                            <Trash2 className="w-4 h-4" />
+                          </button>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              </motion.div>
+            )}
+
+            {step === 3 && (
+              <motion.div
+                key="step3"
+                initial={{ opacity: 0, x: 14 }}
+                animate={{ opacity: 1, x: 0 }}
+                exit={{ opacity: 0, x: -14 }}
+                transition={{ duration: 0.22 }}
+              >
+                <WeeklyTimetableBuilder
+                  subjects={subjects}
+                  timeSlots={timeSlots}
+                  timetable={timetable}
+                  onChangeTimetable={setTimetable}
+                  onChangeTimeSlots={setTimeSlots}
+                  onOpenPdfDetector={() => setShowPdfDetector(true)}
+                />
+              </motion.div>
+            )}
+
+            {step === 4 && (
+              <motion.div
+                key="step4"
+                initial={{ opacity: 0, x: 14 }}
+                animate={{ opacity: 1, x: 0 }}
+                exit={{ opacity: 0, x: -14 }}
+                transition={{ duration: 0.22 }}
+                className="space-y-5"
+              >
+                <div>
+                  <h3 className="font-display text-xl font-semibold text-[#1F2418]">
+                    Starting Fresh or Mid-Semester?
+                  </h3>
+                  <p className="text-xs text-[#5C6152] mt-1">
+                    If classes have already begun, enter your current Attended and Total Conducted hours per course so 75% math starts accurately.
+                  </p>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <button
+                    type="button"
+                    onClick={() => setSyncMode('fresh')}
+                    className={`p-4 rounded-2xl border text-left transition-all cursor-pointer ${
+                      syncMode === 'fresh'
+                        ? 'bg-[#4F5D2F]/12 border-[#4F5D2F]'
+                        : 'bg-[#F4EFE6]/65 border-[#E4DAC7] hover:border-[#8E9B6E]'
+                    }`}
+                  >
+                    <p className="text-sm font-semibold text-[#1F2418]">Starting Fresh</p>
+                    <p className="text-xs text-[#5C6152] mt-0.5">
+                      Zero classes conducted yet. Log everything from today onward.
+                    </p>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setSyncMode('mid')}
+                    className={`p-4 rounded-2xl border text-left transition-all cursor-pointer ${
+                      syncMode === 'mid'
+                        ? 'bg-[#4F5D2F]/12 border-[#4F5D2F]'
+                        : 'bg-[#F4EFE6]/65 border-[#E4DAC7] hover:border-[#8E9B6E]'
+                    }`}
+                  >
+                    <p className="text-sm font-semibold text-[#1F2418]">Mid-Semester Sync</p>
+                    <p className="text-xs text-[#5C6152] mt-0.5">
+                      Input existing Attended / Total hours from your college ERP. Daily unmarked alerts start from today.
+                    </p>
+                  </button>
+                </div>
+
+                {syncMode === 'mid' && (
+                  <div className="space-y-2.5 max-h-64 overflow-y-auto pr-1">
+                    {subjects.map((sub) => {
+                      const pct =
+                        sub.initialTotal > 0
+                          ? ((sub.initialAttended / sub.initialTotal) * 100).toFixed(1)
+                          : '—';
+                      return (
+                        <div
+                          key={sub.id}
+                          className="p-3 rounded-xl bg-[#F4EFE6]/75 border border-[#E4DAC7] flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+                        >
+                          <div>
+                            <p className="text-sm font-semibold text-[#1F2418]">
+                              {sub.name}{' '}
+                              <span className="font-mono-num text-xs text-[#5C6152]">
+                                ({sub.code})
+                              </span>
+                            </p>
+                            <p className="text-[11px] text-[#5C6152]">
+                              Session weight: {sub.weight}h · Current:{' '}
+                              <span className="font-mono-num font-semibold text-[#3A4620]">
+                                {pct}
+                                {pct !== '—' ? '%' : ''}
+                              </span>
+                            </p>
+                          </div>
+                          <div className="flex items-center gap-2">
+                            <div>
+                              <label className="block text-[10px] text-[#5C6152]">Attended (h)</label>
+                              <input
+                                type="number"
+                                min={0}
+                                value={sub.initialAttended}
+                                onChange={(e) =>
+                                  handleUpdateInitialHours(sub.id, 'initialAttended', e.target.value)
+                                }
+                                className="w-20 px-2.5 py-1.5 rounded-lg bg-[#FAF7F0] border border-[#E4DAC7] text-xs font-mono-num"
+                              />
+                            </div>
+                            <span className="text-[#5C6152] mt-4">/</span>
+                            <div>
+                              <label className="block text-[10px] text-[#5C6152]">Total (h)</label>
+                              <input
+                                type="number"
+                                min={0}
+                                value={sub.initialTotal}
+                                onChange={(e) =>
+                                  handleUpdateInitialHours(sub.id, 'initialTotal', e.target.value)
+                                }
+                                className="w-20 px-2.5 py-1.5 rounded-lg bg-[#FAF7F0] border border-[#E4DAC7] text-xs font-mono-num"
+                              />
+                            </div>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+              </motion.div>
+            )}
+          </AnimatePresence>
+
+          {/* Footer Navigation */}
+          <div className="mt-7 pt-5 border-t border-[#E4DAC7] flex items-center justify-between gap-3">
+            {step > 1 ? (
+              <button
+                type="button"
+                onClick={() => setStep((s) => Math.max(1, s - 1))}
+                className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl border border-[#E4DAC7] bg-[#FAF7F0] text-xs font-semibold text-[#3A4620] hover:border-[#4F5D2F] cursor-pointer"
+              >
+                <ArrowLeft className="w-3.5 h-3.5" />
+                <span>Back</span>
+              </button>
+            ) : (
+              <div />
+            )}
+
+            {step < 4 ? (
+              <button
+                type="button"
+                onClick={handleNext}
+                className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-[#4F5D2F] text-[#FAF7F0] text-xs sm:text-sm font-semibold hover:bg-[#3A4620] shadow-sm cursor-pointer"
+              >
+                <span>Continue</span>
+                <ArrowRight className="w-4 h-4" />
+              </button>
+            ) : (
+              <motion.button
+                type="button"
+                whileHover={{ scale: 1.02 }}
+                whileTap={{ scale: 0.97 }}
+                onClick={handleLaunchTracker}
+                className="inline-flex items-center gap-2 px-6 py-3 rounded-xl bg-[#4F5D2F] text-[#FAF7F0] text-sm font-semibold hover:bg-[#3A4620] shadow-md cursor-pointer"
+              >
+                <Sparkles className="w-4 h-4" />
+                <span>Generate My Tracker</span>
+              </motion.button>
+            )}
+          </div>
+        </motion.div>
+      </div>
+
+      <FooterBadge />
+
+      <AnimatePresence>
+        {showPdfDetector && (
+          <PdfTimetableDetectorModal
+            onClose={() => setShowPdfDetector(false)}
+            onApplyDetected={(detected) => {
+              setSubjects(detected.subjects);
+              if (detected.timeSlots?.length > 0) setTimeSlots(detected.timeSlots);
+              setTimetable(detected.timetable);
+              setFormError('');
+              setStep(3);
+            }}
+          />
+        )}
+      </AnimatePresence>
+    </div>
+  );
+}
