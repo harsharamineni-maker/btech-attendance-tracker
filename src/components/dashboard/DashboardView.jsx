@@ -9,12 +9,20 @@ import {
   Trash2,
   CheckCircle2,
   ShieldAlert,
+  CalendarDays,
+  Sparkles,
 } from 'lucide-react';
 import AttendanceOrbCanvas from '../three/AttendanceOrbCanvas';
 import SubjectCard from './SubjectCard';
 import AlertsBanner from './AlertsBanner';
 import StatusPillGroup from '../ui/StatusPill';
-import { formatPrettyDate, getDayShort, toLocalISO } from '../../utils/dateUtils';
+import {
+  diffDaysLocal,
+  formatPrettyDate,
+  getDayShort,
+  getHolidayForDate,
+  getTodayLocal,
+} from '../../utils/dateUtils';
 import { getEntryWeight, STATUS_COLORS } from '../../utils/attendanceMath';
 
 export default function DashboardView({
@@ -30,20 +38,32 @@ export default function DashboardView({
   onResolveUnmarked,
   onResolveAllUnmarkedPresent,
   onOpenExtraModal,
+  onJumpToCalendarDate,
 }) {
   const [inspectedSubjectId, setInspectedSubjectId] = useState(null);
   const orbSectionRef = useRef(null);
 
-  const todayIso = toLocalISO();
+  const todayIso = getTodayLocal();
   const todayDay = getDayShort(todayIso);
+  const semStart = state.profile?.semesterStart || '';
+  const semEnd = state.profile?.semesterEnd || '';
+  const isBeforeSemesterStart = Boolean(semStart && todayIso < semStart);
+  const isAfterSemesterEnd = Boolean(semEnd && todayIso > semEnd);
+  const isActiveSemesterDay = !isBeforeSemesterStart && !isAfterSemesterEnd;
+  const todayHoliday = getHolidayForDate(todayIso, state.holidays || []);
+  const daysUntilSemesterStart = isBeforeSemesterStart ? diffDaysLocal(todayIso, semStart) : 0;
+
   const slotMap = Object.fromEntries(state.timeSlots.map((s, idx) => [s.id, { ...s, idx }]));
   const subjectMap = Object.fromEntries(state.subjects.map((s) => [s.id, s]));
 
-  const todaySchedule = [...(state.timetable[todayDay] || [])].sort((a, b) => {
-    const idxA = slotMap[a.slotId]?.idx ?? 99;
-    const idxB = slotMap[b.slotId]?.idx ?? 99;
-    return idxA - idxB;
-  });
+  const todaySchedule =
+    isActiveSemesterDay && !todayHoliday
+      ? [...(state.timetable[todayDay] || [])].sort((a, b) => {
+          const idxA = slotMap[a.slotId]?.idx ?? 99;
+          const idxB = slotMap[b.slotId]?.idx ?? 99;
+          return idxA - idxB;
+        })
+      : [];
 
   const todayLogs = state.logs[todayIso] || [];
   const todayExtraLogs = todayLogs.filter((l) => l.isExtra);
@@ -97,7 +117,9 @@ export default function DashboardView({
     : '—';
 
   const orbSubline = inspectedStats
-    ? inspectedStats.total === 0
+    ? inspectedStats.totalSemesterSessions > 0
+      ? `${inspectedStats.totalRemainingSessions} remaining / ${inspectedStats.totalSemesterSessions} total`
+      : inspectedStats.total === 0
       ? 'No classes logged'
       : inspectedStats.percentage + 1e-9 >= targetPct
       ? inspectedStats.safeSkipsSessions > 0
@@ -335,8 +357,16 @@ export default function DashboardView({
                 Today’s Interactive Schedule
               </h2>
               <p className="text-xs text-[#5C6152] font-mono-num">
-                {formatPrettyDate(todayIso)} · {todaySchedule.length} scheduled{' '}
-                {todaySchedule.length === 1 ? 'block' : 'blocks'}
+                {formatPrettyDate(todayIso, true)} ·{' '}
+                {isBeforeSemesterStart
+                  ? `Starts ${formatPrettyDate(semStart, true)}`
+                  : isAfterSemesterEnd
+                  ? `Completed ${formatPrettyDate(semEnd, true)}`
+                  : todayHoliday
+                  ? `Holiday · ${todayHoliday.label}`
+                  : `${todaySchedule.length} scheduled ${
+                      todaySchedule.length === 1 ? 'block' : 'blocks'
+                    }`}
               </p>
             </div>
           </div>
@@ -351,7 +381,67 @@ export default function DashboardView({
           </button>
         </div>
 
-        {todaySchedule.length === 0 && todayExtraLogs.length === 0 ? (
+        {isBeforeSemesterStart ? (
+          <div className="p-5 sm:p-6 rounded-2xl bg-[#4F5D2F]/8 border border-[#4F5D2F]/25 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+            <div className="flex items-start gap-3">
+              <div className="p-2.5 rounded-xl bg-[#4F5D2F]/12 text-[#4F5D2F] shrink-0">
+                <Sparkles className="w-5 h-5" />
+              </div>
+              <div className="space-y-1">
+                <p className="text-sm font-semibold text-[#1F2418]">
+                  Semester begins on {formatPrettyDate(semStart, true)} — in{' '}
+                  <span className="font-mono-num text-[#4F5D2F]">
+                    {daysUntilSemesterStart} day{daysUntilSemesterStart === 1 ? '' : 's'}
+                  </span>
+                  .
+                </p>
+                <p className="text-xs text-[#5C6152]">
+                  Previewing full semester schedule. Regular classes will appear here automatically once the semester opens.
+                </p>
+              </div>
+            </div>
+            {onJumpToCalendarDate && (
+              <button
+                type="button"
+                onClick={() => onJumpToCalendarDate(semStart)}
+                className="inline-flex items-center justify-center gap-1.5 px-4 py-2 rounded-full bg-[#FAF7F0] border border-[#4F5D2F]/35 text-xs font-semibold text-[#3A4620] hover:bg-[#4F5D2F] hover:text-[#FAF7F0] transition-colors shrink-0 cursor-pointer"
+              >
+                <CalendarDays className="w-3.5 h-3.5" />
+                <span>Jump to {formatPrettyDate(semStart)}</span>
+              </button>
+            )}
+          </div>
+        ) : isAfterSemesterEnd ? (
+          <div className="p-5 sm:p-6 rounded-2xl bg-[#8E9B6E]/12 border border-[#8E9B6E]/35 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+            <div className="space-y-1">
+              <p className="text-sm font-semibold text-[#1F2418]">
+                Semester completed on {formatPrettyDate(semEnd, true)}.
+              </p>
+              <p className="text-xs text-[#5C6152]">
+                Regular schedule has wrapped up. You can still review or edit past attendance logs in Calendar History.
+              </p>
+            </div>
+            {onJumpToCalendarDate && (
+              <button
+                type="button"
+                onClick={() => onJumpToCalendarDate(semEnd)}
+                className="inline-flex items-center justify-center gap-1.5 px-4 py-2 rounded-full bg-[#FAF7F0] border border-[#E4DAC7] text-xs font-semibold text-[#3A4620] hover:border-[#4F5D2F] shrink-0 cursor-pointer"
+              >
+                <CalendarDays className="w-3.5 h-3.5" />
+                <span>Open Calendar History</span>
+              </button>
+            )}
+          </div>
+        ) : todayHoliday && todayExtraLogs.length === 0 ? (
+          <div className="p-6 rounded-2xl bg-[#8E9B6E]/12 border border-dashed border-[#8E9B6E]/45 text-center space-y-2">
+            <p className="text-sm font-medium text-[#3A4620]">
+              Holiday: {todayHoliday.label} — no regular classes counted today.
+            </p>
+            <p className="text-xs text-[#5C6152]">
+              You can still log an Extra / Makeup class if a session was conducted.
+            </p>
+          </div>
+        ) : todaySchedule.length === 0 && todayExtraLogs.length === 0 ? (
           <div className="p-6 rounded-2xl bg-[#F4EFE6]/70 border border-dashed border-[#E4DAC7] text-center space-y-2">
             <p className="text-sm font-medium text-[#3A4620]">
               {todayDay === 'Sun'

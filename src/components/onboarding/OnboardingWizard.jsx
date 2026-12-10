@@ -20,7 +20,7 @@ import AmbientHeroCanvas from '../three/AmbientHeroCanvas';
 import WeeklyTimetableBuilder from '../timetable/WeeklyTimetableBuilder';
 import PdfTimetableDetectorModal from '../timetable/PdfTimetableDetectorModal';
 import FooterBadge from '../ui/FooterBadge';
-import { toLocalISO } from '../../utils/dateUtils';
+import { getTodayLocal } from '../../utils/dateUtils';
 
 const STEPS = [
   { id: 1, title: 'Semester Setup', icon: Calendar },
@@ -42,6 +42,7 @@ export default function OnboardingWizard({
   const [timeSlots, setTimeSlots] = useState(initialState.timeSlots);
   const [timetable, setTimetable] = useState(initialState.timetable);
   const [syncMode, setSyncMode] = useState('fresh');
+  const [syncDate, setSyncDate] = useState(getTodayLocal());
   const [launching, setLaunching] = useState(false);
   const [showPdfDetector, setShowPdfDetector] = useState(false);
 
@@ -117,19 +118,31 @@ export default function OnboardingWizard({
       syncMode === 'fresh'
         ? subjects.map((s) => ({ ...s, initialAttended: 0, initialTotal: 0 }))
         : subjects;
-    const todayIso = toLocalISO();
+    const semStart = profile.semesterStart || getTodayLocal();
+    const hasInitialCounts =
+      syncMode === 'mid' &&
+      finalizedSubjects.some(
+        (s) => (Number(s.initialTotal) || 0) > 0 || (Number(s.initialAttended) || 0) > 0
+      );
+    const effectiveSync = syncDate || getTodayLocal();
+    const trackingStartDate = hasInitialCounts
+      ? effectiveSync > semStart
+        ? effectiveSync
+        : semStart
+      : semStart;
 
     setTimeout(() => {
       onComplete({
         ...initialState,
         profile: {
           ...profile,
-          trackingStartDate: todayIso,
+          trackingStartDate,
           onboardingCompleted: true,
         },
         subjects: finalizedSubjects,
         timeSlots,
         timetable,
+        holidays: initialState.holidays || [],
       });
     }, 650);
   };
@@ -603,7 +616,24 @@ export default function OnboardingWizard({
                 </div>
 
                 {syncMode === 'mid' && (
-                  <div className="space-y-2.5 max-h-64 overflow-y-auto pr-1">
+                  <div className="space-y-3">
+                    <div className="p-3 rounded-xl bg-[#4F5D2F]/8 border border-[#4F5D2F]/20 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                      <div>
+                        <p className="text-xs font-semibold text-[#1F2418]">
+                          Sync Cutoff Date (Classes already in ERP before this date)
+                        </p>
+                        <p className="text-[11px] text-[#5C6152]">
+                          Scheduled forecast & unmarked alerts resume from this date onward.
+                        </p>
+                      </div>
+                      <input
+                        type="date"
+                        value={syncDate}
+                        onChange={(e) => setSyncDate(e.target.value)}
+                        className="px-3 py-1.5 rounded-lg bg-[#FAF7F0] border border-[#E4DAC7] text-xs font-mono-num shrink-0"
+                      />
+                    </div>
+                    <div className="space-y-2.5 max-h-56 overflow-y-auto pr-1">
                     {subjects.map((sub) => {
                       const pct =
                         sub.initialTotal > 0
@@ -659,6 +689,7 @@ export default function OnboardingWizard({
                         </div>
                       );
                     })}
+                    </div>
                   </div>
                 )}
               </motion.div>
@@ -715,6 +746,13 @@ export default function OnboardingWizard({
               setSubjects(detected.subjects);
               if (detected.timeSlots?.length > 0) setTimeSlots(detected.timeSlots);
               setTimetable(detected.timetable);
+              if (detected.semesterDates?.semesterStart || detected.semesterDates?.semesterEnd) {
+                setProfile((p) => ({
+                  ...p,
+                  semesterStart: detected.semesterDates.semesterStart || p.semesterStart,
+                  semesterEnd: detected.semesterDates.semesterEnd || p.semesterEnd,
+                }));
+              }
               setFormError('');
               setStep(3);
             }}

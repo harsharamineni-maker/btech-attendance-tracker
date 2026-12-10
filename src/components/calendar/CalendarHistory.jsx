@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { motion } from 'framer-motion';
 import {
   Calendar as CalendarIcon,
@@ -10,12 +10,17 @@ import {
   Flame,
   CheckCircle2,
   ShieldAlert,
+  Palmtree,
 } from 'lucide-react';
 import {
+  formatLocalDate,
   formatMonthYear,
   formatPrettyDate,
   getDayShort,
-  toLocalISO,
+  getHolidayForDate,
+  getTodayLocal,
+  isWithinSemester,
+  parseLocalDate,
 } from '../../utils/dateUtils';
 import {
   getDayLogSummary,
@@ -30,16 +35,36 @@ export default function CalendarHistory({
   state,
   subjectSummary,
   streak,
+  initialFocusDate = null,
   onLogScheduledClass,
   onDeleteExtraLog,
   onOpenExtraModalForDate,
+  onToggleHoliday,
 }) {
-  const todayIso = toLocalISO();
-  const [selectedDate, setSelectedDate] = useState(todayIso);
+  const todayIso = getTodayLocal();
+  const semStart = state.profile?.semesterStart || '';
+  const semEnd = state.profile?.semesterEnd || '';
 
-  const initialDate = new Date();
-  const [viewYear, setViewYear] = useState(initialDate.getFullYear());
-  const [viewMonth, setViewMonth] = useState(initialDate.getMonth());
+  const defaultAnchorIso = useMemo(() => {
+    if (initialFocusDate) return initialFocusDate;
+    if (semStart && todayIso < semStart) return semStart;
+    if (semEnd && todayIso > semEnd) return semEnd;
+    return todayIso;
+  }, [initialFocusDate, semStart, semEnd, todayIso]);
+
+  const [selectedDate, setSelectedDate] = useState(defaultAnchorIso);
+
+  const initialAnchorDate = parseLocalDate(defaultAnchorIso);
+  const [viewYear, setViewYear] = useState(initialAnchorDate.getFullYear());
+  const [viewMonth, setViewMonth] = useState(initialAnchorDate.getMonth());
+
+  useEffect(() => {
+    if (!initialFocusDate) return;
+    const dt = parseLocalDate(initialFocusDate);
+    setSelectedDate(initialFocusDate);
+    setViewYear(dt.getFullYear());
+    setViewMonth(dt.getMonth());
+  }, [initialFocusDate]);
 
   const subjectMap = useMemo(
     () => Object.fromEntries(state.subjects.map((s) => [s.id, s])),
@@ -63,7 +88,7 @@ export default function CalendarHistory({
       const dt = new Date(viewYear, viewMonth, day);
       cells.push({
         day,
-        iso: toLocalISO(dt),
+        iso: formatLocalDate(dt),
       });
     }
     return cells;
@@ -88,11 +113,15 @@ export default function CalendarHistory({
   };
 
   const selectedDayName = getDayShort(selectedDate);
+  const selectedInSemester = isWithinSemester(selectedDate, state.profile);
+  const selectedHoliday = getHolidayForDate(selectedDate, state.holidays || []);
+
   const scheduledForSelected = useMemo(() => {
+    if (!selectedInSemester || selectedHoliday) return [];
     return [...(state.timetable[selectedDayName] || [])].sort(
       (a, b) => (slotMap[a.slotId]?.idx ?? 99) - (slotMap[b.slotId]?.idx ?? 99)
     );
-  }, [state.timetable, selectedDayName, slotMap]);
+  }, [state.timetable, selectedDayName, slotMap, selectedInSemester, selectedHoliday]);
 
   const logsForSelected = state.logs[selectedDate] || [];
   const extraLogsForSelected = logsForSelected.filter((l) => l.isExtra);
@@ -139,14 +168,15 @@ export default function CalendarHistory({
               <button
                 type="button"
                 onClick={() => {
-                  const now = new Date();
-                  setViewYear(now.getFullYear());
-                  setViewMonth(now.getMonth());
-                  setSelectedDate(todayIso);
+                  const anchor = semStart && todayIso < semStart ? semStart : todayIso;
+                  const dt = parseLocalDate(anchor);
+                  setViewYear(dt.getFullYear());
+                  setViewMonth(dt.getMonth());
+                  setSelectedDate(anchor);
                 }}
                 className="px-3 py-1.5 rounded-xl bg-[#F4EFE6] border border-[#E4DAC7] text-xs font-semibold text-[#3A4620] hover:border-[#4F5D2F] cursor-pointer"
               >
-                Today
+                {semStart && todayIso < semStart ? 'Sem Start' : 'Today'}
               </button>
               <button
                 type="button"
@@ -176,31 +206,57 @@ export default function CalendarHistory({
               const summary = getDayLogSummary(state.logs[cell.iso]);
               const isSelected = selectedDate === cell.iso;
               const isToday = todayIso === cell.iso;
+              const inSemester = isWithinSemester(cell.iso, state.profile);
+              const isBoundary = cell.iso === semStart || cell.iso === semEnd;
+              const holiday = getHolidayForDate(cell.iso, state.holidays || []);
 
               return (
                 <button
                   key={cell.iso}
                   type="button"
                   onClick={() => setSelectedDate(cell.iso)}
+                  title={
+                    holiday
+                      ? `Holiday: ${holiday.label}`
+                      : cell.iso === semStart
+                      ? 'Semester Start Date'
+                      : cell.iso === semEnd
+                      ? 'Semester End Date'
+                      : undefined
+                  }
                   className={`relative h-11 sm:h-12 rounded-xl border flex flex-col items-center justify-center transition-all cursor-pointer ${
                     isSelected
                       ? 'bg-[#4F5D2F] text-[#FAF7F0] border-[#3A4620] shadow-sm'
+                      : holiday
+                      ? 'bg-[#C98A2E]/12 text-[#7A5114] border-[#C98A2E]/45 hover:border-[#C98A2E]'
+                      : isBoundary
+                      ? 'bg-[#4F5D2F]/14 text-[#1F2418] border-[#4F5D2F] ring-1 ring-[#4F5D2F]/35'
                       : isToday
                       ? 'bg-[#4F5D2F]/12 text-[#1F2418] border-[#4F5D2F]/45'
+                      : !inSemester
+                      ? 'bg-[#F4EFE6]/30 text-[#8A8D80] border-[#E4DAC7]/45 opacity-60 hover:opacity-90'
                       : 'bg-[#F4EFE6]/65 text-[#1F2418] border-[#E4DAC7]/80 hover:border-[#8E9B6E]'
                   }`}
                 >
                   <span className="font-mono-num text-xs font-semibold">{cell.day}</span>
-                  {summary && (
+                  {holiday && !summary ? (
                     <span
-                      className="w-2 h-2 rounded-full mt-1"
-                      style={{
-                        backgroundColor: isSelected
-                          ? '#FAF7F0'
-                          : dotColors[summary.dotType] || '#8E9B6E',
-                      }}
-                      title={`${summary.present}P · ${summary.absent}A · ${summary.cancelled}C`}
+                      className={`w-1.5 h-1.5 rounded-full mt-1 ${
+                        isSelected ? 'bg-[#FAF7F0]' : 'bg-[#C98A2E]'
+                      }`}
                     />
+                  ) : (
+                    summary && (
+                      <span
+                        className="w-2 h-2 rounded-full mt-1"
+                        style={{
+                          backgroundColor: isSelected
+                            ? '#FAF7F0'
+                            : dotColors[summary.dotType] || '#8E9B6E',
+                        }}
+                        title={`${summary.present}P · ${summary.absent}A · ${summary.cancelled}C`}
+                      />
+                    )
                   )}
                 </button>
               );
@@ -208,14 +264,14 @@ export default function CalendarHistory({
           </div>
 
           {/* Dot Legend */}
-          <div className="pt-2 border-t border-[#E4DAC7]/75 flex flex-wrap items-center gap-4 text-[11px] text-[#5C6152]">
+          <div className="pt-2 border-t border-[#E4DAC7]/75 flex flex-wrap items-center gap-3.5 text-[11px] text-[#5C6152]">
             <span className="inline-flex items-center gap-1.5">
               <span className="w-2.5 h-2.5 rounded-full bg-[#4F5D2F]" />
               All Present / OD
             </span>
             <span className="inline-flex items-center gap-1.5">
               <span className="w-2.5 h-2.5 rounded-full bg-[#C98A2E]" />
-              Mixed Day
+              Mixed / Holiday
             </span>
             <span className="inline-flex items-center gap-1.5">
               <span className="w-2.5 h-2.5 rounded-full bg-[#B8543B]" />
@@ -225,34 +281,73 @@ export default function CalendarHistory({
               <span className="w-2.5 h-2.5 rounded-full bg-[#8E9B6E]" />
               Cancelled
             </span>
+            {semStart && semEnd && (
+              <span className="inline-flex items-center gap-1.5 font-mono-num text-[10px] text-[#3A4620]">
+                <span className="w-2.5 h-2.5 rounded-sm border border-[#4F5D2F] bg-[#4F5D2F]/14" />
+                Sem: {formatPrettyDate(semStart)} – {formatPrettyDate(semEnd)}
+              </span>
+            )}
           </div>
         </div>
 
         {/* Selected Day Editor Panel */}
         <div className="lg:col-span-5 editorial-card rounded-3xl p-5 sm:p-6 flex flex-col justify-between gap-4">
           <div className="space-y-4">
-            <div className="flex items-start justify-between gap-2">
+            <div className="flex flex-wrap items-start justify-between gap-2">
               <div>
                 <p className="text-[11px] uppercase tracking-wider text-[#5C6152] font-semibold">
                   Day Inspector
                 </p>
                 <h3 className="font-display text-xl font-semibold text-[#1F2418]">
-                  {formatPrettyDate(selectedDate)}
+                  {formatPrettyDate(selectedDate, true)}
                 </h3>
               </div>
-              <button
-                type="button"
-                onClick={() => onOpenExtraModalForDate(selectedDate)}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-[#4F5D2F] text-[#FAF7F0] text-xs font-semibold hover:bg-[#3A4620] cursor-pointer"
-              >
-                <PlusCircle className="w-3.5 h-3.5" />
-                <span>Add Extra</span>
-              </button>
+              <div className="flex items-center gap-1.5">
+                {onToggleHoliday && (
+                  <button
+                    type="button"
+                    onClick={() => onToggleHoliday(selectedDate, selectedHoliday)}
+                    className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full border text-xs font-semibold transition-colors cursor-pointer ${
+                      selectedHoliday
+                        ? 'bg-[#C98A2E] text-[#FAF7F0] border-[#A8701F]'
+                        : 'bg-[#F4EFE6] text-[#3A4620] border-[#E4DAC7] hover:border-[#C98A2E]'
+                    }`}
+                  >
+                    <Palmtree className="w-3.5 h-3.5" />
+                    <span>{selectedHoliday ? 'Holiday (Undo)' : 'Mark Holiday'}</span>
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => onOpenExtraModalForDate(selectedDate)}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-[#4F5D2F] text-[#FAF7F0] text-xs font-semibold hover:bg-[#3A4620] cursor-pointer"
+                >
+                  <PlusCircle className="w-3.5 h-3.5" />
+                  <span>Add Extra</span>
+                </button>
+              </div>
             </div>
+
+            {selectedHoliday && (
+              <div className="px-3.5 py-2.5 rounded-xl bg-[#C98A2E]/12 border border-[#C98A2E]/35 text-xs text-[#7A5114]">
+                <strong>Holiday: {selectedHoliday.label}</strong> — regular classes on this date are excluded from Conducted, Unmarked, and Remaining counts.
+              </div>
+            )}
+
+            {!selectedInSemester && (
+              <div className="px-3.5 py-2.5 rounded-xl bg-[#F4EFE6] border border-[#E4DAC7] text-xs text-[#5C6152]">
+                Outside active semester ({semStart ? formatPrettyDate(semStart) : '—'} to{' '}
+                {semEnd ? formatPrettyDate(semEnd) : '—'}). Regular schedule is paused; extra logs remain editable.
+              </div>
+            )}
 
             {scheduledForSelected.length === 0 && extraLogsForSelected.length === 0 ? (
               <div className="p-5 rounded-2xl bg-[#F4EFE6]/75 border border-dashed border-[#E4DAC7] text-center text-xs text-[#5C6152]">
-                No regular classes scheduled on {selectedDayName}. Click “Add Extra” to log a makeup session on this date.
+                {selectedHoliday
+                  ? `Regular classes paused for ${selectedHoliday.label}. Click “Add Extra” if a special makeup class took place.`
+                  : !selectedInSemester
+                  ? 'No regular classes scheduled outside semester dates.'
+                  : `No regular classes scheduled on ${selectedDayName}. Click “Add Extra” to log a makeup session on this date.`}
               </div>
             ) : (
               <div className="space-y-2.5 max-h-[360px] overflow-y-auto pr-1">

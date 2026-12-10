@@ -112,7 +112,9 @@ service cloud.firestore {
         const profile = data.profile && typeof data.profile === 'object' ? data.profile : {};
         const subjects = Array.isArray(data.subjects) ? data.subjects.filter(Boolean) : [];
         const logs = data.logs && typeof data.logs === 'object' ? data.logs : {};
-        const summary = getSubjectWiseSummary(subjects, logs, profile);
+        const timetable = data.timetable && typeof data.timetable === 'object' ? data.timetable : {};
+        const holidays = Array.isArray(data.holidays) ? data.holidays : [];
+        const summary = getSubjectWiseSummary(subjects, logs, profile, {}, timetable, holidays);
 
         const targetPct = Number(profile.targetPercentage) || 75;
         const name =

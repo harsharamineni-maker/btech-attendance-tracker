@@ -19,40 +19,95 @@ const IGNORE_CELL_WORDS =
 const TIME_RANGE_REGEX =
   /(\d{1,2})[:.](\d{2})\s*(AM|PM)?\s*(?:-|–|—|to)\s*(\d{1,2})[:.](\d{2})\s*(AM|PM)?/i;
 
-const COURSE_CODE_REGEX = /\b([A-Z]{2,5}[-\s]?\d{2,4}[A-Z]{0,2})\b/;
+const COURSE_CODE_REGEX = /\b([A-Z]{2,5}\s*\d{2,4}[A-Z]{0,2})\b/;
+const COMBINED_CODE_SUBJECT_REGEX =
+  /^([A-Z]{2,5}\s*\d{2,4}[A-Z]{0,2})\s*(?:[-–—:]\s*|\s+)(.+)$/i;
+
+const FOOTER_START_REGEX = /^(note|source|remarks|prepared\s+by|disclaimer)\s*:/i;
+
+const MONTHS = {
+  jan: 1,
+  january: 1,
+  feb: 2,
+  february: 2,
+  mar: 3,
+  march: 3,
+  apr: 4,
+  april: 4,
+  may: 5,
+  jun: 6,
+  june: 6,
+  jul: 7,
+  july: 7,
+  aug: 8,
+  august: 8,
+  sep: 9,
+  sept: 9,
+  september: 9,
+  oct: 10,
+  october: 10,
+  nov: 11,
+  november: 11,
+  dec: 12,
+  december: 12,
+};
 
 /**
- * Normalize a matched time range into 24h HH:MM strings.
+ * Normalize a matched time range into 24h HH:MM strings + durationMinutes.
+ * Inherits AM/PM from end time when omitted on start time (e.g. 4:00-5:55 PM -> 16:00-17:55).
  */
-function normalizeTimeMatch(match) {
+export function normalizeTimeMatch(match) {
   let sh = parseInt(match[1], 10);
   const sm = parseInt(match[2], 10);
-  const sAmPm = (match[3] || '').toUpperCase();
+  let sAmPm = (match[3] || '').toUpperCase();
   let eh = parseInt(match[4], 10);
   const em = parseInt(match[5], 10);
   const eAmPm = (match[6] || '').toUpperCase();
 
   if (Number.isNaN(sh) || Number.isNaN(eh) || sm > 59 || em > 59) return null;
 
+  // Inherit AM/PM from end time if start omits it
+  if (!sAmPm && eAmPm) {
+    if (eAmPm === 'AM') {
+      sAmPm = 'AM';
+    } else if (eAmPm === 'PM') {
+      // If start is 8..11 and end is 12..1 or 12..5 (crossing noon), start is AM
+      if (sh >= 8 && sh <= 11 && (eh === 12 || eh < sh)) {
+        sAmPm = 'AM';
+      } else {
+        sAmPm = 'PM';
+      }
+    }
+  }
+
   if (sAmPm === 'PM' && sh < 12) sh += 12;
   if (sAmPm === 'AM' && sh === 12) sh = 0;
   if (eAmPm === 'PM' && eh < 12) eh += 12;
   if (eAmPm === 'AM' && eh === 12) eh = 0;
 
-  // College heuristic: 01:00..06:59 without AM/PM is afternoon (13:00..18:59)
-  if (!sAmPm && sh >= 1 && sh <= 6) sh += 12;
-  if (!eAmPm && eh >= 1 && eh <= 7) eh += 12;
+  // Fallback college heuristic when neither side specifies AM/PM
+  if (!sAmPm && !eAmPm) {
+    if (sh >= 1 && sh <= 6) sh += 12;
+    if (eh >= 1 && eh <= 7) eh += 12;
+  }
 
   if (eh < sh && eh < 12) eh += 12;
   if (sh > 23 || eh > 23) return null;
 
+  const minutesStart = sh * 60 + sm;
+  const minutesEnd = eh * 60 + em;
+  const durationMinutes = Math.max(0, minutesEnd - minutesStart);
+
   const startTime = `${String(sh).padStart(2, '0')}:${String(sm).padStart(2, '0')}`;
   const endTime = `${String(eh).padStart(2, '0')}:${String(em).padStart(2, '0')}`;
+
   return {
     startTime,
     endTime,
     label: `${startTime} – ${endTime}`,
-    minutesStart: sh * 60 + sm,
+    minutesStart,
+    minutesEnd,
+    durationMinutes,
   };
 }
 
@@ -61,6 +116,55 @@ function matchDayToken(text) {
   if (trimmed.length > 16) return null;
   for (const item of DAY_PATTERNS) {
     if (item.regex.test(trimmed)) return item.day;
+  }
+  return null;
+}
+
+function parseDateToken(str) {
+  // Match "4 January 2027" or "04 Jan 2027"
+  const named = str.match(/(\d{1,2})\s+([A-Za-z]+)\s+(\d{4})/);
+  if (named) {
+    const day = parseInt(named[1], 10);
+    const month = MONTHS[named[2].toLowerCase()];
+    const year = parseInt(named[3], 10);
+    if (month && day >= 1 && day <= 31) {
+      return `${year}-${String(month).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
+    }
+  }
+  // Match YYYY-MM-DD
+  const iso = str.match(/(\d{4})-(\d{2})-(\d{2})/);
+  if (iso) return iso[0];
+  // Match DD/MM/YYYY or DD-MM-YYYY
+  const dmy = str.match(/(\d{1,2})[\/-](\d{1,2})[\/-](\d{4})/);
+  if (dmy) {
+    const day = parseInt(dmy[1], 10);
+    const month = parseInt(dmy[2], 10);
+    const year = parseInt(dmy[3], 10);
+    if (month >= 1 && month <= 12 && day >= 1 && day <= 31) {
+      return `${year}-${String(month).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
+    }
+  }
+  return null;
+}
+
+/**
+ * Auto-extract semester start/end dates from metadata lines like
+ * "Semester dates: 4 January 2027 - 10 May 2027".
+ */
+export function extractSemesterDates(lines) {
+  for (const line of lines) {
+    const text = line.text.trim();
+    if (!/(semester|term|session|duration)\s*(dates?|period)?/i.test(text) && !/\d{4}\s*(?:-|–|to)\s*.*\d{4}/.test(text)) {
+      continue;
+    }
+    const parts = text.split(/\s*(?:-|–|—|\bto\b)\s*/i);
+    if (parts.length >= 2) {
+      const start = parseDateToken(parts[0]);
+      const end = parseDateToken(parts[1]);
+      if (start && end && start < end) {
+        return { semesterStart: start, semesterEnd: end };
+      }
+    }
   }
   return null;
 }
@@ -87,8 +191,8 @@ export async function extractPdfPages(file) {
       if (!str) return;
       const [, , , , tx, ty] = item.transform;
       const x = tx;
-      const y = viewport.height - ty;
-      const width = Math.max(8, item.width || str.length * 5);
+      const y = viewport.height - ty; // Convert bottom-up PDF Y to top-down visual Y
+      const width = Math.max(6, item.width || str.length * 5);
       const height = Math.max(8, item.height || 10);
       tokens.push({
         str,
@@ -101,16 +205,16 @@ export async function extractPdfPages(file) {
       });
     });
 
-    // Merge tokens that are on the exact same baseline and almost touching (< 6px gap)
-    tokens.sort((a, b) => (Math.abs(a.y - b.y) < 4 ? a.x - b.x : a.y - b.y));
+    // Merge tokens that share the exact baseline and almost touch (<= 7px gap)
+    tokens.sort((a, b) => (Math.abs(a.y - b.y) < 3.5 ? a.x - b.x : a.y - b.y));
     const merged = [];
     for (const tok of tokens) {
       const prev = merged[merged.length - 1];
       if (
         prev &&
-        Math.abs(prev.y - tok.y) < 4 &&
-        tok.x - (prev.x + prev.width) >= -3 &&
-        tok.x - (prev.x + prev.width) <= 8
+        Math.abs(prev.y - tok.y) < 3.5 &&
+        tok.x - (prev.x + prev.width) >= -2 &&
+        tok.x - (prev.x + prev.width) <= 7
       ) {
         prev.str = `${prev.str} ${tok.str}`.replace(/\s+/g, ' ').trim();
         prev.width = tok.x + tok.width - prev.x;
@@ -132,116 +236,199 @@ export async function extractPdfPages(file) {
 }
 
 /**
- * Group tokens into horizontal text lines for legend & fallback parsing.
+ * Group tokens into visual horizontal lines within a column/page.
  */
 function groupTokensIntoLines(tokens) {
   const sorted = [...tokens].sort((a, b) =>
-    Math.abs(a.y - b.y) < 5 ? a.x - b.x : a.y - b.y
+    Math.abs(a.y - b.y) < 4.5 ? a.x - b.x : a.y - b.y
   );
   const lines = [];
   for (const tok of sorted) {
     const last = lines[lines.length - 1];
-    if (last && Math.abs(last.y - tok.y) < 5) {
+    if (last && Math.abs(last.y - tok.y) < 4.5) {
       last.tokens.push(tok);
-      last.text = last.tokens.map((t) => t.str).join(' ');
+      last.text = last.tokens.map((t) => t.str).join(' ').replace(/\s+/g, ' ').trim();
+      last.maxX = Math.max(last.maxX, tok.x + tok.width);
     } else {
-      lines.push({ y: tok.y, tokens: [tok], text: tok.str });
+      lines.push({
+        y: tok.y,
+        minX: tok.x,
+        maxX: tok.x + tok.width,
+        tokens: [tok],
+        text: tok.str,
+      });
     }
   }
   return lines;
 }
 
 /**
- * Parse course legend entries like "CS201 - Data Structures (Lecture)" or "CS201L: DSA Lab (2h)".
+ * Cluster tokens into vertical columns using DAY column anchors or vertical X-gutters.
+ * Prevents right-column sections (e.g. TUTORIALS) from interleaving with left-column LECTURES.
  */
-function extractCourseLegend(lines) {
-  const legend = {};
+function clusterTokensByColumns(tokens, pageWidth) {
+  // Find distinct "DAY" header tokens or Day-row tokens aligned in vertical columns
+  const dayHeaderTokens = tokens.filter((t) => /^day$/i.test(t.str.trim()));
+  const dayAnchorClusters = [];
 
-  for (const line of lines) {
-    const text = line.text.trim();
-    // Skip lines that look like day schedule rows or time ranges
-    if (TIME_RANGE_REGEX.test(text) && !/legend|course|subject/i.test(text)) {
-      // Allow legend line only if it explicitly has "Code - Name" format without day token
-      if (DAY_PATTERNS.some((d) => d.regex.test(text))) continue;
-    }
+  if (dayHeaderTokens.length >= 2) {
+    const sortedHeaders = [...dayHeaderTokens].sort((a, b) => a.x - b.x);
+    sortedHeaders.forEach((h) => {
+      const last = dayAnchorClusters[dayAnchorClusters.length - 1];
+      if (!last || h.x - last.x > 110) {
+        dayAnchorClusters.push({ x: h.x, minY: h.y });
+      }
+    });
+  }
 
-    const legendMatch = text.match(
-      /^([A-Z]{2,5}[-\s]?\d{2,4}[A-Z]{0,2})\s*(?:[-–—:|])\s*(.+)$/
-    );
-    if (legendMatch) {
-      const code = legendMatch[1].replace(/\s+/g, '').toUpperCase();
-      let rest = legendMatch[2].trim();
+  // Fallback: detect distinct clusters of Day tokens (Mon..Fri) separated horizontally > 140pt
+  if (dayAnchorClusters.length < 2) {
+    const dayRowTokens = tokens.filter((t) => matchDayToken(t.str));
+    const sortedDayToks = [...dayRowTokens].sort((a, b) => a.x - b.x);
+    const clusters = [];
+    sortedDayToks.forEach((dt) => {
+      const matchCluster = clusters.find((c) => Math.abs(c.avgX - dt.x) < 60);
+      if (matchCluster) {
+        matchCluster.items.push(dt);
+        matchCluster.avgX =
+          matchCluster.items.reduce((s, item) => s + item.x, 0) /
+          matchCluster.items.length;
+      } else {
+        clusters.push({ avgX: dt.x, items: [dt] });
+      }
+    });
+    const strongClusters = clusters
+      .filter((c) => c.items.length >= 2)
+      .sort((a, b) => a.avgX - b.avgX);
 
-      // Infer type & weight from parenthetical hints
-      let type = inferSubjectType(code, rest);
-      let weight = type === 'Lab' ? 2 : 1;
-
-      const hrMatch = rest.match(/\(?\b([1-4])\s*(?:h|hr|hrs|hour|hours)\b\)?/i);
-      if (hrMatch) weight = parseInt(hrMatch[1], 10);
-
-      // Clean parenthetical metadata from display name
-      const cleanName = rest
-        .replace(/\((?:lecture|lab|tutorial|practical|[\d\s]+h(?:rs?)?[^)]*)\)/gi, '')
-        .replace(/\s+/g, ' ')
-        .trim();
-
-      if (cleanName.length >= 3) {
-        legend[code] = { code, name: cleanName, type, weight };
+    if (strongClusters.length >= 2) {
+      // Check that they aren't a 2D matrix (where days are spread across top row)
+      const firstSpreadY =
+        Math.max(...strongClusters[0].items.map((i) => i.y)) -
+        Math.min(...strongClusters[0].items.map((i) => i.y));
+      if (firstSpreadY > 40) {
+        dayAnchorClusters.length = 0;
+        strongClusters.forEach((c) => dayAnchorClusters.push({ x: c.avgX }));
       }
     }
   }
 
-  return legend;
+  if (dayAnchorClusters.length < 2) {
+    return [tokens];
+  }
+
+  // Compute column split X boundaries just left of each subsequent DAY column anchor
+  const splitXs = [];
+  for (let i = 1; i < dayAnchorClusters.length; i += 1) {
+    splitXs.push(dayAnchorClusters[i].x - 16);
+  }
+
+  // Exclude full-width metadata / footer lines from column clustering if they span across splitXs
+  const fullLines = groupTokensIntoLines(tokens);
+  const fullWidthLineYs = new Set(
+    fullLines
+      .filter(
+        (l) =>
+          (l.maxX - l.minX > pageWidth * 0.6 && FOOTER_START_REGEX.test(l.text)) ||
+          /semester\s+dates?/i.test(l.text)
+      )
+      .map((l) => Math.round(l.y))
+  );
+
+  const columns = Array.from({ length: splitXs.length + 1 }, () => []);
+  tokens.forEach((tok) => {
+    if (fullWidthLineYs.has(Math.round(tok.y))) return;
+    let colIdx = 0;
+    while (colIdx < splitXs.length && tok.x >= splitXs[colIdx]) {
+      colIdx += 1;
+    }
+    columns[colIdx].push(tok);
+  });
+
+  return columns.filter((col) => col.length > 0);
 }
 
-function inferSubjectType(code = '', nameOrCell = '') {
-  const combined = `${code} ${nameOrCell}`.toLowerCase();
-  if (
-    /\b(lab|laboratory|practical|prac|workshop)\b/.test(combined) ||
-    /[0-9]l$/i.test(code.trim())
-  ) {
+/**
+ * Parse a section banner line ("LECTURES", "TUTORIALS", "PRACTICALS/LABS").
+ */
+function detectSectionBanner(lineText) {
+  const clean = lineText.trim();
+  if (TIME_RANGE_REGEX.test(clean) || clean.length > 48) return null;
+  if (/^(practicals?\s*\/\s*labs?|practicals?|labs?|laboratory)(\s+schedule)?$/i.test(clean)) {
     return 'Lab';
   }
-  if (/\b(tut|tutorial)\b/.test(combined) || /[0-9]t$/i.test(code.trim())) {
+  if (/^(tutorials?)(\s+schedule)?$/i.test(clean)) {
     return 'Tutorial';
   }
-  return 'Lecture';
+  if (/^(lectures?)(\s+schedule)?$/i.test(clean)) {
+    return 'Lecture';
+  }
+  return null;
 }
 
-function parseCellText(rawText, legend) {
-  const cleaned = rawText.replace(/\s+/g, ' ').trim();
+/**
+ * Detect a table header line such as:
+ * - 4-column: "DAY | TIME | COURSE CODE | SUBJECT" -> resets to Lecture
+ * - 3-column: "DAY | TIME | CODE + SUBJECT" (or COURSE) -> Tutorial or Lab
+ */
+function detectTableHeader(line) {
+  const text = line.text.trim();
+  if (TIME_RANGE_REGEX.test(text)) return null;
+  const hasDay = /\bday\b/i.test(text);
+  const hasTime = /\btime\b/i.test(text);
+  if (!hasDay || !hasTime) return null;
+
+  const hasCourseCodeCol = /\bcourse\s*code\b/i.test(text) || /\bcode\b/i.test(text);
+  const hasSubjectCol = /\b(subject|course\s*name|title)\b/i.test(text);
+
+  if (hasCourseCodeCol && hasSubjectCol && !/\+/.test(text)) {
+    return { kind: '4col', resetSection: 'Lecture' };
+  }
+  return { kind: '3col', resetSection: null };
+}
+
+/**
+ * Parse combined or separated "CODE + SUBJECT" strings into { code, name }.
+ */
+function parseCodeAndSubject(rawText) {
+  const cleaned = rawText
+    .replace(/\s+/g, ' ')
+    .replace(/^[-–—:|,\s]+/, '')
+    .trim();
   if (!cleaned || IGNORE_CELL_WORDS.test(cleaned)) return null;
 
-  const codeMatch = cleaned.match(COURSE_CODE_REGEX);
-  const code = codeMatch ? codeMatch[1].replace(/\s+/g, '').toUpperCase() : null;
-
-  let name = cleaned;
-  if (code && legend[code]) {
-    name = legend[code].name;
-  } else if (code) {
-    const stripped = cleaned
-      .replace(codeMatch[0], '')
-      .replace(/^[-–—:|,\s]+|[-–—:|,\s]+$/g, '')
-      .replace(/\((?:\d+h[^)]*|lab|lecture|tutorial)\)/gi, '')
+  const combinedMatch = cleaned.match(COMBINED_CODE_SUBJECT_REGEX);
+  if (combinedMatch) {
+    const code = combinedMatch[1].replace(/\s+/g, '').toUpperCase();
+    const name = combinedMatch[2]
+      .replace(/^[-–—:|,\s]+/, '')
+      .replace(/\s+/g, ' ')
       .trim();
-    name = stripped.length >= 3 ? stripped : code;
+    return { code, name: name || code };
   }
 
-  const legendEntry = code ? legend[code] : null;
-  const type = legendEntry?.type || inferSubjectType(code || '', cleaned);
+  // Handle line where code is alone (and title wraps onto next line)
+  const codeOnly = cleaned.match(/^([A-Z]{2,5}\s*\d{2,4}[A-Z]{0,2})$/i);
+  if (codeOnly) {
+    return {
+      code: codeOnly[1].replace(/\s+/g, '').toUpperCase(),
+      name: '',
+    };
+  }
 
-  let explicitHours = null;
-  const hrMatch = cleaned.match(/\b([2-4])\s*(?:h|hr|hrs|hour|hours)\b/i);
-  if (hrMatch) explicitHours = parseInt(hrMatch[1], 10);
-
-  const weight = legendEntry?.weight || explicitHours || (type === 'Lab' ? 2 : 1);
+  const anyCode = cleaned.match(COURSE_CODE_REGEX);
+  if (anyCode) {
+    const code = anyCode[1].replace(/\s+/g, '').toUpperCase();
+    const name = cleaned
+      .replace(anyCode[0], '')
+      .replace(/^[-–—:|,\s]+|[-–—:|,\s]+$/g, '')
+      .trim();
+    return { code, name: name || code };
+  }
 
   return {
-    code: code || makeShortCode(name),
-    name,
-    type,
-    weight,
-    explicitHours,
+    code: makeShortCode(cleaned),
+    name: cleaned,
   };
 }
 
@@ -259,10 +446,263 @@ function makeShortCode(name) {
     .toUpperCase();
 }
 
+function inferSubjectTypeFromText(code = '', text = '') {
+  const combined = `${code} ${text}`.toLowerCase();
+  if (/\b(lab|laboratory|practical|prac|workshop)\b/.test(combined)) {
+    return 'Lab';
+  }
+  if (/\b(tut|tutorial)\b/.test(combined)) {
+    return 'Tutorial';
+  }
+  if (/\b(lecture)\b/.test(combined)) {
+    return 'Lecture';
+  }
+  return null;
+}
+
 /**
- * Detect 2D grid orientation & extract (Day, TimeSlot, Course, Duration) tuples.
+ * Parse a single vertical column's lines using section banners, table headers,
+ * hard duration safeguards, wrapped continuation merging, and footer ignoring.
  */
-function detectFromGrid(tokens, legend) {
+function parseColumnLines(lines) {
+  let activeSection = null; // 'Lecture' | 'Tutorial' | 'Lab'
+  let columnMode = null; // '4col' | '3col'
+  let currentDay = null;
+  let lastRow = null;
+  let inFooterNote = false;
+  const rows = [];
+
+  for (const line of lines) {
+    const text = line.text.trim();
+    if (!text) continue;
+
+    // Ignore footer lines starting with Note: or Source: (and their wrapped lines)
+    if (FOOTER_START_REGEX.test(text)) {
+      inFooterNote = true;
+      lastRow = null;
+      continue;
+    }
+
+    // Section banner resets footer state and updates activeSection
+    const banner = detectSectionBanner(text);
+    if (banner) {
+      activeSection = banner;
+      inFooterNote = false;
+      currentDay = null;
+      lastRow = null;
+      continue;
+    }
+
+    // Table column header resets footer state & clarifies section
+    const header = detectTableHeader(line);
+    if (header) {
+      columnMode = header.kind;
+      if (header.resetSection) {
+        activeSection = header.resetSection;
+      }
+      inFooterNote = false;
+      currentDay = null;
+      lastRow = null;
+      continue;
+    }
+
+    if (inFooterNote) continue;
+    if (/semester\s+dates?/i.test(text) || /^page\s+\d+/i.test(text)) continue;
+
+    const timeMatch = text.match(TIME_RANGE_REGEX);
+    if (timeMatch) {
+      const normalizedTime = normalizeTimeMatch(timeMatch);
+      if (!normalizedTime) continue;
+
+      const matchIdx = text.indexOf(timeMatch[0]);
+      const beforeTime = text.slice(0, matchIdx).trim();
+      const afterTime = text.slice(matchIdx + timeMatch[0].length).trim();
+
+      if (beforeTime) {
+        const dayFound = matchDayToken(beforeTime);
+        if (dayFound) currentDay = dayFound;
+      }
+
+      if (!currentDay) continue;
+      if (!afterTime || IGNORE_CELL_WORDS.test(afterTime)) {
+        lastRow = null;
+        continue;
+      }
+
+      const parsedCourse = parseCodeAndSubject(afterTime);
+      if (!parsedCourse) {
+        lastRow = null;
+        continue;
+      }
+
+      // Determine type & weight with hard time-range duration safeguard
+      const explicitInRow = inferSubjectTypeFromText(parsedCourse.code, afterTime);
+      let type = activeSection || 'Lecture';
+      if (normalizedTime.durationMinutes >= 90) {
+        if (explicitInRow === 'Lecture' || explicitInRow === 'Tutorial') {
+          type = explicitInRow;
+        } else {
+          type = 'Lab';
+        }
+      } else {
+        if (activeSection === 'Tutorial') {
+          type = 'Tutorial';
+        } else if (activeSection === 'Lecture' || columnMode === '4col') {
+          type = 'Lecture';
+        } else if (explicitInRow) {
+          type = explicitInRow;
+        } else if (normalizedTime.minutesStart >= 14 * 60 && normalizedTime.minutesStart < 16 * 60) {
+          type = 'Tutorial';
+        } else {
+          type = 'Lecture';
+        }
+      }
+
+      const weight =
+        type === 'Lab'
+          ? Math.max(2, Math.round(normalizedTime.durationMinutes / 60) || 2)
+          : 1;
+
+      const rowObj = {
+        day: currentDay,
+        time: normalizedTime,
+        code: parsedCourse.code,
+        name: parsedCourse.name,
+        type,
+        weight,
+        lastY: line.y,
+      };
+      rows.push(rowObj);
+      lastRow = rowObj;
+      continue;
+    }
+
+    // No time match on this line: check if it's a standalone Day label or a wrapped continuation
+    const standaloneDay = matchDayToken(text);
+    if (standaloneDay) {
+      currentDay = standaloneDay;
+      lastRow = null;
+      continue;
+    }
+
+    // Merge wrapped continuation line into previous row's subject title
+    if (
+      lastRow &&
+      line.y - lastRow.lastY <= 24 &&
+      !IGNORE_CELL_WORDS.test(text) &&
+      !/^\d+$/.test(text)
+    ) {
+      lastRow.name = lastRow.name ? `${lastRow.name} ${text}` : text;
+      lastRow.lastY = line.y;
+    }
+  }
+
+  return rows;
+}
+
+/**
+ * Detect multi-column / multi-section row-based timetables (like VNIT CSE).
+ */
+function detectMultiSectionColumns(pages) {
+  const allEntries = [];
+  let semesterDates = null;
+
+  for (const page of pages) {
+    const fullPageLines = groupTokensIntoLines(page.tokens);
+    if (!semesterDates) {
+      semesterDates = extractSemesterDates(fullPageLines);
+    }
+
+    const columns = clusterTokensByColumns(page.tokens, page.width);
+    columns.forEach((colTokens) => {
+      const colLines = groupTokensIntoLines(colTokens);
+      const parsedRows = parseColumnLines(colLines);
+      allEntries.push(...parsedRows);
+    });
+  }
+
+  if (allEntries.length === 0) return null;
+
+  // Build sorted, unique normalized time slots without collisions
+  const slotByLabel = new Map();
+  allEntries.forEach((row) => {
+    if (!slotByLabel.has(row.time.label)) {
+      slotByLabel.set(row.time.label, row.time);
+    }
+  });
+
+  const sortedSlots = [...slotByLabel.values()].sort((a, b) =>
+    a.minutesStart !== b.minutesStart
+      ? a.minutesStart - b.minutesStart
+      : a.minutesEnd - b.minutesEnd
+  );
+
+  const timeSlots = sortedSlots.map((t, idx) => ({
+    id: `slot_pdf_${idx + 1}`,
+    label: t.label,
+    startTime: t.startTime,
+    endTime: t.endTime,
+    durationMinutes: t.durationMinutes,
+  }));
+
+  const slotIdByLabel = Object.fromEntries(timeSlots.map((s) => [s.label, s.id]));
+
+  const rawEntries = allEntries.map((row) => ({
+    day: row.day,
+    slotId: slotIdByLabel[row.time.label],
+    code: row.code,
+    name: row.name || row.code,
+    type: row.type,
+    weight: row.weight,
+    durationSlots: 1,
+    durationMinutes: row.time.durationMinutes,
+  }));
+
+  return {
+    strategy: 'Multi-Section Column Parser',
+    confidence: 'high',
+    semesterDates,
+    timeSlots,
+    rawEntries,
+  };
+}
+
+/**
+ * Parse course legend entries like "CS201 - Data Structures (Lecture)".
+ */
+function extractCourseLegend(lines) {
+  const legend = {};
+  for (const line of lines) {
+    const text = line.text.trim();
+    if (TIME_RANGE_REGEX.test(text) && !/legend|course|subject/i.test(text)) {
+      if (DAY_PATTERNS.some((d) => d.regex.test(text))) continue;
+    }
+    const legendMatch = text.match(
+      /^([A-Z]{2,5}[-\s]?\d{2,4}[A-Z]{0,2})\s*(?:[-–—:|])\s*(.+)$/
+    );
+    if (legendMatch) {
+      const code = legendMatch[1].replace(/\s+/g, '').toUpperCase();
+      const rest = legendMatch[2].trim();
+      const type = inferSubjectTypeFromText(code, rest) || (/[0-9]l$/i.test(code) ? 'Lab' : 'Lecture');
+      let weight = type === 'Lab' ? 2 : 1;
+      const hrMatch = rest.match(/\(?\b([1-4])\s*(?:h|hr|hrs|hour|hours)\b\)?/i);
+      if (hrMatch) weight = parseInt(hrMatch[1], 10);
+      const cleanName = rest
+        .replace(/\((?:lecture|lab|tutorial|practical|[\d\s]+h(?:rs?)?[^)]*)\)/gi, '')
+        .replace(/\s+/g, ' ')
+        .trim();
+      if (cleanName.length >= 3) {
+        legend[code] = { code, name: cleanName, type, weight };
+      }
+    }
+  }
+  return legend;
+}
+
+/**
+ * Fallback 2D matrix grid detector (Days as Rows vs Time Slots as Columns, or vice versa).
+ */
+function detectFromMatrixGrid(tokens, legend, semesterDates) {
   const dayTokens = [];
   const timeTokens = [];
 
@@ -281,11 +721,8 @@ function detectFromGrid(tokens, legend) {
     }
   }
 
-  if (dayTokens.length < 2 || timeTokens.length < 2) {
-    return null;
-  }
+  if (dayTokens.length < 2 || timeTokens.length < 2) return null;
 
-  // Deduplicate day tokens by unique day (keep first/header occurrence)
   const uniqueDays = [];
   const seenDays = new Set();
   for (const dt of dayTokens) {
@@ -295,7 +732,6 @@ function detectFromGrid(tokens, legend) {
     }
   }
 
-  // Deduplicate time tokens by label
   const uniqueTimes = [];
   const seenTimes = new Set();
   for (const tt of timeTokens) {
@@ -305,8 +741,6 @@ function detectFromGrid(tokens, legend) {
     }
   }
 
-  // Determine orientation:
-  // Days as rows => day tokens vary more in Y than in X; Time tokens vary more in X than in Y
   const daySpreadX =
     Math.max(...uniqueDays.map((d) => d.cx)) - Math.min(...uniqueDays.map((d) => d.cx));
   const daySpreadY =
@@ -318,12 +752,8 @@ function detectFromGrid(tokens, legend) {
 
   const daysAreRows = daySpreadY >= daySpreadX && timeSpreadX >= timeSpreadY;
   const daysAreCols = daySpreadX > daySpreadY && timeSpreadY > timeSpreadX;
+  if (!daysAreRows && !daysAreCols) return null;
 
-  if (!daysAreRows && !daysAreCols) {
-    return null;
-  }
-
-  // Sort headers spatially along their axis
   const sortedDays = [...uniqueDays].sort((a, b) =>
     daysAreRows ? a.cy - b.cy : a.cx - b.cx
   );
@@ -331,7 +761,6 @@ function detectFromGrid(tokens, legend) {
     daysAreRows ? a.cx - b.cx : a.cy - b.cy
   );
 
-  // Build spatial intervals for each axis
   const buildIntervals = (headers, coordKey) =>
     headers.map((h, idx) => {
       const prev = idx > 0 ? headers[idx - 1][coordKey] : h[coordKey] - 60;
@@ -346,20 +775,15 @@ function detectFromGrid(tokens, legend) {
   const dayIntervals = buildIntervals(sortedDays, daysAreRows ? 'cy' : 'cx');
   const timeIntervals = buildIntervals(sortedTimes, daysAreRows ? 'cx' : 'cy');
 
-  const gridMinX = daysAreRows
-    ? sortedTimes[0].x - 25
-    : sortedDays[0].x - 30;
+  const gridMinX = daysAreRows ? sortedTimes[0].x - 25 : sortedDays[0].x - 30;
   const gridMaxX = daysAreRows
     ? sortedTimes[sortedTimes.length - 1].x + sortedTimes[sortedTimes.length - 1].width + 55
     : sortedDays[sortedDays.length - 1].x + sortedDays[sortedDays.length - 1].width + 55;
-  const gridMinY = daysAreRows
-    ? sortedDays[0].y - 25
-    : sortedTimes[0].y - 25;
+  const gridMinY = daysAreRows ? sortedDays[0].y - 25 : sortedTimes[0].y - 25;
   const gridMaxY = daysAreRows
     ? sortedDays[sortedDays.length - 1].y + 35
     : sortedTimes[sortedTimes.length - 1].y + 35;
 
-  // Filter body tokens inside the grid excluding header tokens themselves
   const headerSet = new Set([...sortedDays, ...sortedTimes]);
   const bodyTokens = tokens.filter(
     (tok) =>
@@ -372,44 +796,32 @@ function detectFromGrid(tokens, legend) {
       !matchDayToken(tok.str)
   );
 
-  // Bucket tokens into [dayIdx][timeIdx]
   const buckets = {};
   for (const tok of bodyTokens) {
     const dayCoord = daysAreRows ? tok.cy : tok.cx;
     const timeCoord = daysAreRows ? tok.cx : tok.cy;
-
     let dIdx = dayIntervals.findIndex((iv) => dayCoord >= iv.min && dayCoord <= iv.max);
-    if (dIdx === -1) {
-      dIdx = findNearestIdx(dayIntervals, dayCoord, daysAreRows ? 'cy' : 'cx');
-    }
-
+    if (dIdx === -1) dIdx = findNearestIdx(dayIntervals, dayCoord, daysAreRows ? 'cy' : 'cx');
     let tIdx = timeIntervals.findIndex((iv) => timeCoord >= iv.min && timeCoord <= iv.max);
-    if (tIdx === -1) {
-      tIdx = findNearestIdx(timeIntervals, timeCoord, daysAreRows ? 'cx' : 'cy');
-    }
-
+    if (tIdx === -1) tIdx = findNearestIdx(timeIntervals, timeCoord, daysAreRows ? 'cx' : 'cy');
     if (dIdx === -1 || tIdx === -1) continue;
     const key = `${dIdx}_${tIdx}`;
     if (!buckets[key]) buckets[key] = [];
     buckets[key].push(tok);
   }
 
-  // Detect columns that are purely LUNCH / BREAK across most days so we skip creating timetable slots for lunch
   const nonBreakTimeIndices = [];
-  timeIntervals.forEach((iv, tIdx) => {
+  timeIntervals.forEach((_, tIdx) => {
     let breakCount = 0;
     let totalCells = 0;
-    dayIntervals.forEach((_, dIdx) => {
+    dayIntervals.forEach((__, dIdx) => {
       const toks = buckets[`${dIdx}_${tIdx}`];
       if (!toks || toks.length === 0) return;
       totalCells += 1;
       const joined = toks.map((t) => t.str).join(' ').trim();
-      if (/^(lunch|break|recess|tea\s*break)$/i.test(joined)) {
-        breakCount += 1;
-      }
+      if (/^(lunch|break|recess|tea\s*break)$/i.test(joined)) breakCount += 1;
     });
-    const isBreakCol = totalCells > 0 && breakCount / totalCells >= 0.5;
-    if (!isBreakCol) {
+    if (!(totalCells > 0 && breakCount / totalCells >= 0.5)) {
       nonBreakTimeIndices.push(tIdx);
     }
   });
@@ -422,6 +834,7 @@ function detectFromGrid(tokens, legend) {
       label: tObj.label,
       startTime: tObj.startTime,
       endTime: tObj.endTime,
+      durationMinutes: tObj.durationMinutes,
     };
     timeIdxToSlot[tIdx] = { slot, slotOrderIdx: orderIdx };
     return slot;
@@ -441,26 +854,40 @@ function detectFromGrid(tokens, legend) {
         .sort((a, b) => (Math.abs(a.y - b.y) < 5 ? a.x - b.x : a.y - b.y))
         .map((t) => t.str)
         .join(' ');
+      if (!cellText || IGNORE_CELL_WORDS.test(cellText)) return;
 
-      const parsed = parseCellText(cellText, legend);
+      const parsed = parseCodeAndSubject(cellText);
       if (!parsed) return;
 
-      // Determine multi-slot duration if cell spans into next non-break slot(s) or is a Lab
+      const legendEntry = legend[parsed.code];
+      const name = legendEntry?.name || parsed.name || parsed.code;
+      const type =
+        legendEntry?.type ||
+        inferSubjectTypeFromText(parsed.code, cellText) ||
+        (/[0-9]l$/i.test(parsed.code) ? 'Lab' : 'Lecture');
+
       let durationSlots = 1;
       const minX = Math.min(...toks.map((t) => t.x));
       const maxX = Math.max(...toks.map((t) => t.x + t.width));
+      const hrMatch = cellText.match(/\b([2-4])\s*(?:h|hr|hrs|hour|hours)\b/i);
+      const explicitHours = hrMatch ? parseInt(hrMatch[1], 10) : null;
 
       if (daysAreRows) {
-        // Check if text horizontally crosses midpoint into next time column, or if next bucket is empty & subject is Lab
-        for (let look = orderIdx + 1; look < nonBreakTimeIndices.length && look < orderIdx + 3; look += 1) {
+        for (
+          let look = orderIdx + 1;
+          look < nonBreakTimeIndices.length && look < orderIdx + 3;
+          look += 1
+        ) {
           const nextTIdx = nonBreakTimeIndices[look];
           const nextToks = buckets[`${dIdx}_${nextTIdx}`];
           const nextInterval = timeIntervals[nextTIdx];
           const crossesBoundary = maxX > nextInterval.min + 8 && minX < nextInterval.max;
           const isExplicitSpan =
-            parsed.explicitHours && parsed.explicitHours >= look - orderIdx + 1 && (!nextToks || nextToks.length === 0);
+            explicitHours &&
+            explicitHours >= look - orderIdx + 1 &&
+            (!nextToks || nextToks.length === 0);
           const isEmptyLabNeighbor =
-            parsed.type === 'Lab' &&
+            type === 'Lab' &&
             look === orderIdx + 1 &&
             (!nextToks || nextToks.length === 0) &&
             nextTIdx === tIdx + 1;
@@ -471,19 +898,26 @@ function detectFromGrid(tokens, legend) {
             break;
           }
         }
-      } else if (parsed.explicitHours && parsed.explicitHours > 1) {
-        durationSlots = Math.min(3, parsed.explicitHours);
+      } else if (explicitHours && explicitHours > 1) {
+        durationSlots = Math.min(3, explicitHours);
       }
 
       if (durationSlots > 1) {
         skipUntilOrderIdx = orderIdx + durationSlots;
       }
 
+      const weight =
+        durationSlots > 1 ? durationSlots : legendEntry?.weight || (type === 'Lab' ? 2 : 1);
+
       rawEntries.push({
         day: dayName,
         slotId: timeIdxToSlot[tIdx].slot.id,
+        code: parsed.code,
+        name,
+        type,
+        weight,
         durationSlots,
-        parsed,
+        durationMinutes: sortedTimes[tIdx].durationMinutes * durationSlots,
       });
     });
   });
@@ -493,6 +927,7 @@ function detectFromGrid(tokens, legend) {
   return {
     strategy: daysAreRows ? 'Grid (Days as Rows)' : 'Grid (Days as Columns)',
     confidence: 'high',
+    semesterDates,
     timeSlots: finalTimeSlots,
     rawEntries,
   };
@@ -512,88 +947,42 @@ function findNearestIdx(intervals, coord, key) {
 }
 
 /**
- * Fallback line-by-line parser for list-style timetable PDFs.
+ * Materialize raw detected entries into separate subjects keyed by `${code}::${type}`
+ * and a clean Mon–Sat timetable. Supports optional "Count Tutorials together with Lectures"
+ * while keeping Labs strictly separate.
  */
-function detectFromLines(lines, legend) {
-  let currentDay = null;
-  const rawEntries = [];
-  const slotMapByLabel = new Map();
+export function materializeSchedule(
+  detection,
+  { countTutorialsWithLectures = false } = {}
+) {
+  const subjectByKey = new Map();
 
-  for (const line of lines) {
-    const text = line.text.trim();
-    if (!text) continue;
+  detection.rawEntries.forEach((entry) => {
+    const effectiveType =
+      countTutorialsWithLectures && entry.type === 'Tutorial' ? 'Lecture' : entry.type;
+    const key = `${entry.code}::${effectiveType}`;
 
-    // Check if line starts with or is a Day heading
-    for (const item of DAY_PATTERNS) {
-      if (item.regex.test(text)) {
-        const tCheck = text.match(TIME_RANGE_REGEX);
-        if (!tCheck || text.indexOf(tCheck[0]) > 2) {
-          currentDay = item.day;
-        }
-        break;
+    if (!subjectByKey.has(key)) {
+      const baseName = entry.name || entry.code;
+      let displayName = baseName;
+      if (effectiveType === 'Tutorial' && !/\btutorial\b/i.test(baseName)) {
+        displayName = `${baseName} (Tutorial)`;
+      } else if (effectiveType === 'Lab' && !/\b(lab|practical)\b/i.test(baseName)) {
+        displayName = `${baseName} (Lab)`;
       }
-    }
 
-    const tMatch = text.match(TIME_RANGE_REGEX);
-    if (tMatch && currentDay) {
-      const normalized = normalizeTimeMatch(tMatch);
-      if (!normalized) continue;
-
-      const remainder = text
-        .replace(tMatch[0], '')
-        .replace(/\b(mon|monday|tue|tues|tuesday|wed|wednesday|thu|thur|thurs|thursday|fri|friday|sat|saturday)\b/gi, '')
-        .replace(/^[-–—:|,\s]+|[-–—:|,\s]+$/g, '')
-        .trim();
-
-      const parsed = parseCellText(remainder, legend);
-      if (!parsed) continue;
-
-      if (!slotMapByLabel.has(normalized.label)) {
-        slotMapByLabel.set(normalized.label, {
-          id: `slot_pdf_${slotMapByLabel.size + 1}`,
-          ...normalized,
-        });
-      }
-      const slot = slotMapByLabel.get(normalized.label);
-      rawEntries.push({
-        day: currentDay,
-        slotId: slot.id,
-        durationSlots: parsed.explicitHours || (parsed.type === 'Lab' ? 2 : 1),
-        parsed,
-      });
-    }
-  }
-
-  if (rawEntries.length === 0) return null;
-
-  const timeSlots = [...slotMapByLabel.values()]
-    .sort((a, b) => a.minutesStart - b.minutesStart)
-    .map(({ id, label, startTime, endTime }) => ({ id, label, startTime, endTime }));
-
-  return {
-    strategy: 'Line-by-Line Schedule Parser',
-    confidence: 'medium',
-    timeSlots,
-    rawEntries,
-  };
-}
-
-/**
- * Convert raw detected entries into normalized { subjects, timeSlots, timetable }.
- */
-function materializeSchedule(detection) {
-  const subjectByCode = new Map();
-
-  detection.rawEntries.forEach(({ durationSlots, parsed }) => {
-    const key = parsed.code || parsed.name.toUpperCase();
-    if (!subjectByCode.has(key)) {
       const weight =
-        durationSlots > 1 ? durationSlots : parsed.weight || (parsed.type === 'Lab' ? 2 : 1);
-      subjectByCode.set(key, {
-        id: `sub_pdf_${subjectByCode.size + 1}_${key.replace(/[^A-Z0-9]/gi, '').toLowerCase()}`,
-        name: parsed.name,
-        code: parsed.code,
-        type: parsed.type,
+        effectiveType === 'Lab'
+          ? Math.max(2, Number(entry.weight) || Number(entry.durationSlots) || 2)
+          : 1;
+
+      subjectByKey.set(key, {
+        id: `sub_pdf_${subjectByKey.size + 1}_${key.replace(/[^A-Z0-9]/gi, '_').toLowerCase()}`,
+        subjectKey: key,
+        code: entry.code,
+        name: displayName,
+        baseName,
+        type: effectiveType,
         weight,
         initialAttended: 0,
         initialTotal: 0,
@@ -610,27 +999,34 @@ function materializeSchedule(detection) {
     Sat: [],
   };
 
-  detection.rawEntries.forEach(({ day, slotId, durationSlots, parsed }, idx) => {
-    if (!DAYS_MON_SAT.includes(day)) return;
-    const key = parsed.code || parsed.name.toUpperCase();
-    const sub = subjectByCode.get(key);
+  detection.rawEntries.forEach((entry, idx) => {
+    if (!DAYS_MON_SAT.includes(entry.day)) return;
+    const effectiveType =
+      countTutorialsWithLectures && entry.type === 'Tutorial' ? 'Lecture' : entry.type;
+    const key = `${entry.code}::${effectiveType}`;
+    const sub = subjectByKey.get(key);
     if (!sub) return;
 
-    const alreadyInSlot = timetable[day].some((e) => e.slotId === slotId);
-    if (alreadyInSlot) return;
+    const alreadySame = timetable[entry.day].some(
+      (e) => e.slotId === entry.slotId && e.subjectId === sub.id
+    );
+    if (alreadySame) return;
 
-    timetable[day].push({
-      id: `tt_pdf_${day.toLowerCase()}_${idx + 1}`,
-      slotId,
+    timetable[entry.day].push({
+      id: `tt_pdf_${entry.day.toLowerCase()}_${idx + 1}`,
+      slotId: entry.slotId,
       subjectId: sub.id,
-      durationSlots: Math.max(1, durationSlots || 1),
+      durationSlots: Math.max(1, Number(entry.durationSlots) || 1),
+      customWeight: sub.weight > 1 && (Number(entry.durationSlots) || 1) === 1 ? sub.weight : null,
     });
   });
 
   return {
     strategy: detection.strategy,
     confidence: detection.confidence,
-    subjects: [...subjectByCode.values()],
+    semesterDates: detection.semesterDates || null,
+    rawEntries: detection.rawEntries,
+    subjects: [...subjectByKey.values()],
     timeSlots: detection.timeSlots,
     timetable,
   };
@@ -648,19 +1044,17 @@ async function detectWithGeminiAI(file, extractedText, apiKey) {
   }
   const base64Pdf = btoa(binary);
 
-  const prompt = `You are a B.Tech college timetable extraction AI. Extract the weekly Mon-Sat class schedule, time slots, and subjects from this PDF.
+  const prompt = `You are a B.Tech college timetable extraction AI. Extract the weekly Mon-Sat class schedule, time slots, subjects, and semester dates from this PDF.
 Return ONLY valid JSON (no markdown fences) with this exact structure:
 {
-  "timeSlots": [{ "id": "slot_1", "label": "09:00 – 10:00", "startTime": "09:00", "endTime": "10:00" }],
-  "subjects": [{ "id": "sub_1", "code": "CS201", "name": "Data Structures", "type": "Lecture", "weight": 1 }],
-  "timetable": {
-    "Mon": [{ "id": "tt_1", "slotId": "slot_1", "subjectId": "sub_1", "durationSlots": 1 }],
-    "Tue": [], "Wed": [], "Thu": [], "Fri": [], "Sat": []
-  }
+  "semesterDates": { "semesterStart": "YYYY-MM-DD", "semesterEnd": "YYYY-MM-DD" },
+  "timeSlots": [{ "id": "slot_1", "label": "08:00 – 08:55", "startTime": "08:00", "endTime": "08:55" }],
+  "rawEntries": [{ "day": "Mon", "slotId": "slot_1", "code": "CSLA102", "name": "Data Structures and Program Design - I", "type": "Lecture", "weight": 1, "durationSlots": 1 }]
 }
 Rules:
-- Exclude Lunch/Break slots.
-- For 2 or 3 hour Labs, set type="Lab", weight=2 or 3, and durationSlots=2 or 3.
+- Keep Lectures, Tutorials, and Labs as separate entries even when they share the same course code.
+- Exclude Lunch/Break slots and ignore Note:/Source: footer lines.
+- For >= 90 minute lab blocks, set type="Lab" and weight=2 (or hours).
 - Use 24-hour HH:MM format for startTime and endTime.
 ${extractedText ? `\nExtracted text context:\n${extractedText.slice(0, 6000)}` : ''}`;
 
@@ -699,47 +1093,62 @@ ${extractedText ? `\nExtracted text context:\n${extractedText.slice(0, 6000)}` :
 
   const data = await response.json();
   const rawJson = data?.candidates?.[0]?.content?.parts?.[0]?.text;
-  if (!rawJson) {
-    throw new Error('Gemini AI returned an empty response.');
-  }
+  if (!rawJson) throw new Error('Gemini AI returned an empty response.');
 
   const parsed = JSON.parse(rawJson);
-  const subjects = (parsed.subjects || []).map((s, idx) => ({
-    id: s.id || `sub_ai_${idx + 1}`,
-    code: (s.code || `SUB${idx + 1}`).toUpperCase(),
-    name: s.name || `Course ${idx + 1}`,
-    type: ['Lecture', 'Lab', 'Tutorial'].includes(s.type) ? s.type : 'Lecture',
-    weight: Math.max(1, Number(s.weight) || 1),
-    initialAttended: 0,
-    initialTotal: 0,
-  }));
-
-  const timetable = { Mon: [], Tue: [], Wed: [], Thu: [], Fri: [], Sat: [] };
-  DAYS_MON_SAT.forEach((day) => {
-    timetable[day] = Array.isArray(parsed.timetable?.[day])
-      ? parsed.timetable[day].map((e, idx) => ({
-          id: e.id || `tt_ai_${day}_${idx + 1}`,
-          slotId: e.slotId,
-          subjectId: e.subjectId,
-          durationSlots: Math.max(1, Number(e.durationSlots) || 1),
-        }))
-      : [];
-  });
-
-  return {
+  return materializeSchedule({
     strategy: 'Gemini Vision AI PDF Extraction',
     confidence: 'high',
-    subjects,
+    semesterDates: parsed.semesterDates || null,
     timeSlots: parsed.timeSlots || [],
-    timetable,
-  };
+    rawEntries: parsed.rawEntries || [],
+  });
 }
 
 /**
- * Main entry point: runs spatial PDF grid & legend extraction,
- * or optional Gemini AI extraction if an API key is provided.
+ * Pure spatial detection pipeline on pre-extracted PDF pages (exported for unit verification).
  */
-export async function detectTimetableFromPdf(file, { geminiApiKey = '' } = {}) {
+export function detectTimetableFromPages(
+  pages,
+  { countTutorialsWithLectures = false } = {}
+) {
+  const allTokens = pages.flatMap((p) => p.tokens);
+  const allLines = pages.flatMap((p) => groupTokensIntoLines(p.tokens));
+  const semesterDates = extractSemesterDates(allLines);
+
+  // 1. Prefer Multi-Section Column Parser when section banners or DAY+TIME headers exist
+  const multiSectionResult = detectMultiSectionColumns(pages);
+  if (multiSectionResult && multiSectionResult.rawEntries.length >= 2) {
+    return materializeSchedule(multiSectionResult, { countTutorialsWithLectures });
+  }
+
+  // 2. Fallback to 2D Matrix Grid Parser (Days vs Time Slots)
+  const legend = extractCourseLegend(allLines);
+  for (const page of pages) {
+    const gridResult = detectFromMatrixGrid(page.tokens, legend, semesterDates);
+    if (gridResult) {
+      return materializeSchedule(gridResult, { countTutorialsWithLectures });
+    }
+  }
+
+  if (allTokens.length === 0) {
+    throw new Error(
+      'This PDF appears to be a scanned image with no selectable text. Expand "Use Gemini AI" below and paste a Gemini API key to parse scanned PDFs.'
+    );
+  }
+
+  throw new Error(
+    'Could not automatically detect a Mon–Sat timetable in this PDF. Try a text-based timetable PDF or use the optional Gemini AI mode.'
+  );
+}
+
+/**
+ * Main entry point: extracts pages via PDF.js and runs multi-column / grid detection.
+ */
+export async function detectTimetableFromPdf(
+  file,
+  { geminiApiKey = '', countTutorialsWithLectures = false } = {}
+) {
   const pages = await extractPdfPages(file);
   const allTokens = pages.flatMap((p) => p.tokens);
   const allLines = pages.flatMap((p) => groupTokensIntoLines(p.tokens));
@@ -749,29 +1158,5 @@ export async function detectTimetableFromPdf(file, { geminiApiKey = '' } = {}) {
     return detectWithGeminiAI(file, rawText, geminiApiKey);
   }
 
-  if (allTokens.length === 0) {
-    throw new Error(
-      'This PDF appears to be a scanned image with no selectable text. Expand "Use Gemini AI" below and paste a Gemini API key to parse scanned PDFs.'
-    );
-  }
-
-  const legend = extractCourseLegend(allLines);
-
-  // Try page-by-page 2D grid detection first
-  for (const page of pages) {
-    const gridResult = detectFromGrid(page.tokens, legend);
-    if (gridResult) {
-      return materializeSchedule(gridResult);
-    }
-  }
-
-  // Fallback to line-by-line schedule detection
-  const lineResult = detectFromLines(allLines, legend);
-  if (lineResult) {
-    return materializeSchedule(lineResult);
-  }
-
-  throw new Error(
-    'Could not automatically detect a Mon–Sat timetable grid or time slots in this PDF. Try a text-based timetable PDF or use the optional Gemini AI mode.'
-  );
+  return detectTimetableFromPages(pages, { countTutorialsWithLectures });
 }

@@ -10,6 +10,7 @@ import {
 } from 'lucide-react';
 import { signInWithPopup } from 'firebase/auth';
 import AmbientHeroCanvas from '../three/AmbientHeroCanvas';
+import AntigravityDotsCanvas from '../three/AntigravityDotsCanvas';
 import FooterBadge from '../ui/FooterBadge';
 import { auth, googleProvider, isFirebaseConfigured } from '../../firebase';
 
@@ -42,7 +43,8 @@ export default function LoginScreen({ onLocalPreview }) {
   return (
     <div className="relative min-h-screen flex flex-col justify-between p-4 sm:p-6 overflow-hidden">
       <div className="grain-overlay" />
-      <AmbientHeroCanvas className="fixed inset-0 w-full h-full z-0 opacity-90" />
+      <AmbientHeroCanvas className="fixed inset-0 w-full h-full z-0 opacity-75" />
+      <AntigravityDotsCanvas className="fixed inset-0 w-full h-full z-0" />
 
       <div className="flex-1 flex items-center justify-center py-6">
         <motion.div

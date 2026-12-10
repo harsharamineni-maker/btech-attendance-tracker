@@ -1,4 +1,4 @@
-import { toLocalISO } from './dateUtils';
+import { formatLocalDate } from './dateUtils';
 
 export const STORAGE_KEY = 'btech_attendance_tracker_v1';
 
@@ -20,7 +20,7 @@ export function createInitialState() {
   const year = today.getFullYear();
   const semStart = `${year}-08-03`;
   const semEnd = `${year}-12-22`;
-  const todayIso = toLocalISO(today);
+  const todayIso = formatLocalDate(today);
 
   return {
     profile: {
@@ -28,7 +28,7 @@ export function createInitialState() {
       branch: 'B.Tech Computer Science',
       semesterStart: semStart,
       semesterEnd: semEnd,
-      trackingStartDate: todayIso,
+      trackingStartDate: semStart,
       targetPercentage: 75,
       overrideTarget: false,
       odCountsAsPresent: true,
@@ -45,6 +45,7 @@ export function createInitialState() {
       Sat: [],
     },
     logs: {},
+    holidays: [],
     notifications: {
       enabled: false,
       reminderTime: '18:30',
@@ -70,6 +71,7 @@ export function normalizeTrackerState(parsed) {
         ? parsed.timeSlots
         : base.timeSlots,
     logs: parsed.logs && typeof parsed.logs === 'object' ? parsed.logs : {},
+    holidays: Array.isArray(parsed.holidays) ? parsed.holidays : [],
   };
 }
 

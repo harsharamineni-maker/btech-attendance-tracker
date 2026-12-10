@@ -13,11 +13,12 @@ import {
   ShieldCheck,
   LogOut,
   Cloud,
+  Palmtree,
 } from 'lucide-react';
 import { AnimatePresence } from 'framer-motion';
 import WeeklyTimetableBuilder from '../timetable/WeeklyTimetableBuilder';
 import PdfTimetableDetectorModal from '../timetable/PdfTimetableDetectorModal';
-import { DAYS_MON_SAT, toLocalISO } from '../../utils/dateUtils';
+import { DAYS_MON_SAT, formatPrettyDate, getTodayLocal } from '../../utils/dateUtils';
 import { validateImportedState } from '../../utils/storage';
 
 export default function SettingsPanel({
@@ -37,6 +38,13 @@ export default function SettingsPanel({
   const [newSubType, setNewSubType] = useState('Lecture');
   const [newSubWeight, setNewSubWeight] = useState(1);
   const [showPdfDetector, setShowPdfDetector] = useState(false);
+  const [holidayLabel, setHolidayLabel] = useState('');
+  const [holidayStart, setHolidayStart] = useState(
+    state.profile?.semesterStart || getTodayLocal()
+  );
+  const [holidayEnd, setHolidayEnd] = useState(
+    state.profile?.semesterStart || getTodayLocal()
+  );
 
   const permissionStatus =
     typeof window !== 'undefined' && 'Notification' in window
@@ -213,7 +221,7 @@ export default function SettingsPanel({
             </div>
             <div className="sm:col-span-2">
               <label className="block text-xs font-semibold text-[#3A4620] mb-1">
-                Unmarked Class Tracking Start Date
+                Mid-Semester Sync / Tracking Start Date
               </label>
               <input
                 type="date"
@@ -222,7 +230,7 @@ export default function SettingsPanel({
                 className="w-full px-3 py-2 rounded-xl bg-[#F4EFE6]/80 border border-[#E4DAC7] text-sm font-mono-num"
               />
               <p className="text-[11px] text-[#5C6152] mt-1">
-                Alerts only flag unmarked scheduled classes from this date onward (avoiding overlap with initial ERP hours).
+                Set to Semester Start when starting fresh. If using Mid-Semester Sync, unmarked alerts & scheduled forecast begin from this date.
               </p>
             </div>
           </div>
@@ -481,6 +489,121 @@ export default function SettingsPanel({
         </div>
       </div>
 
+      {/* Holidays & Non-Teaching Breaks */}
+      <section className="editorial-card rounded-3xl p-5 sm:p-6 space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-2">
+            <Palmtree className="w-5 h-5 text-[#4F5D2F]" />
+            <div>
+              <h2 className="font-display text-xl font-semibold text-[#1F2418]">
+                Holidays & Non-Teaching Breaks
+              </h2>
+              <p className="text-xs text-[#5C6152]">
+                Single holidays or exam-week ranges added here are automatically excluded from Remaining, Unmarked, and Total Semester counts.
+              </p>
+            </div>
+          </div>
+          <span className="font-mono-num text-xs text-[#5C6152]">
+            {(state.holidays || []).length} configured
+          </span>
+        </div>
+
+        <form
+          onSubmit={(e) => {
+            e.preventDefault();
+            if (!holidayStart) return;
+            const start = holidayStart;
+            const end = holidayEnd && holidayEnd >= holidayStart ? holidayEnd : holidayStart;
+            const label = holidayLabel.trim() || (start === end ? 'College Holiday' : 'Exam / Academic Break');
+            onUpdateState((prev) => ({
+              ...prev,
+              holidays: [
+                ...(prev.holidays || []),
+                {
+                  id: `hol_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+                  label,
+                  startDate: start,
+                  endDate: end,
+                },
+              ],
+            }));
+            setHolidayLabel('');
+            onShowToast(`Added "${label}" to holidays.`);
+          }}
+          className="grid grid-cols-1 sm:grid-cols-12 gap-2.5 p-3.5 rounded-2xl bg-[#F4EFE6]/80 border border-[#E4DAC7]"
+        >
+          <input
+            type="text"
+            placeholder="Label (e.g., Republic Day or Mid-Sem Exams)"
+            value={holidayLabel}
+            onChange={(e) => setHolidayLabel(e.target.value)}
+            className="sm:col-span-5 px-3 py-2 rounded-xl bg-[#FAF7F0] border border-[#E4DAC7] text-xs"
+          />
+          <div className="sm:col-span-3">
+            <input
+              type="date"
+              value={holidayStart}
+              onChange={(e) => {
+                setHolidayStart(e.target.value);
+                if (!holidayEnd || holidayEnd < e.target.value) {
+                  setHolidayEnd(e.target.value);
+                }
+              }}
+              aria-label="Holiday start date"
+              className="w-full px-3 py-2 rounded-xl bg-[#FAF7F0] border border-[#E4DAC7] text-xs font-mono-num"
+            />
+          </div>
+          <div className="sm:col-span-2">
+            <input
+              type="date"
+              value={holidayEnd}
+              min={holidayStart}
+              onChange={(e) => setHolidayEnd(e.target.value)}
+              aria-label="Holiday end date"
+              className="w-full px-3 py-2 rounded-xl bg-[#FAF7F0] border border-[#E4DAC7] text-xs font-mono-num"
+            />
+          </div>
+          <button
+            type="submit"
+            className="sm:col-span-2 inline-flex items-center justify-center gap-1 px-3 py-2 rounded-xl bg-[#4F5D2F] text-[#FAF7F0] text-xs font-semibold hover:bg-[#3A4620] cursor-pointer"
+          >
+            <Plus className="w-3.5 h-3.5" />
+            <span>Add</span>
+          </button>
+        </form>
+
+        {(state.holidays || []).length > 0 && (
+          <div className="flex flex-wrap gap-2">
+            {(state.holidays || []).map((hol) => (
+              <div
+                key={hol.id}
+                className="inline-flex items-center gap-2 px-3 py-1.5 rounded-xl bg-[#F4EFE6] border border-[#E4DAC7] text-xs"
+              >
+                <span className="font-semibold text-[#1F2418]">{hol.label}</span>
+                <span className="font-mono-num text-[11px] text-[#5C6152]">
+                  {hol.startDate === hol.endDate
+                    ? formatPrettyDate(hol.startDate, true)
+                    : `${formatPrettyDate(hol.startDate)} – ${formatPrettyDate(hol.endDate, true)}`}
+                </span>
+                <button
+                  type="button"
+                  onClick={() =>
+                    onUpdateState((prev) => ({
+                      ...prev,
+                      holidays: (prev.holidays || []).filter((h) => h.id !== hol.id),
+                    }))
+                  }
+                  className="text-[#5C6152] hover:text-[#B8543B] cursor-pointer"
+                  aria-label={`Remove ${hol.label}`}
+                >
+                  <Trash2 className="w-3.5 h-3.5" />
+                </button>
+              </div>
+            ))}
+          </div>
+        )}
+      </section>
+
       {/* Manage Courses */}
       <section className="editorial-card rounded-3xl p-5 sm:p-6 space-y-4">
         <h2 className="font-display text-xl font-semibold text-[#1F2418]">
@@ -588,15 +711,18 @@ export default function SettingsPanel({
             onClose={() => setShowPdfDetector(false)}
             onApplyDetected={(detected) => {
               onUpdateState((prev) => {
-                const existingByCode = new Map(
-                  prev.subjects.map((s) => [s.code.trim().toUpperCase(), s])
+                const existingByKey = new Map(
+                  prev.subjects.map((s) => [
+                    `${s.code.trim().toUpperCase()}::${s.type || 'Lecture'}`,
+                    s,
+                  ])
                 );
                 const idRemap = {};
                 const mergedSubjects = [...prev.subjects];
 
                 detected.subjects.forEach((detSub) => {
-                  const codeKey = detSub.code.trim().toUpperCase();
-                  const existing = existingByCode.get(codeKey);
+                  const subKey = `${detSub.code.trim().toUpperCase()}::${detSub.type || 'Lecture'}`;
+                  const existing = existingByKey.get(subKey);
                   if (existing) {
                     idRemap[detSub.id] = existing.id;
                   } else {
@@ -615,6 +741,15 @@ export default function SettingsPanel({
 
                 return {
                   ...prev,
+                  profile: detected.semesterDates
+                    ? {
+                        ...prev.profile,
+                        semesterStart:
+                          detected.semesterDates.semesterStart || prev.profile.semesterStart,
+                        semesterEnd:
+                          detected.semesterDates.semesterEnd || prev.profile.semesterEnd,
+                      }
+                    : prev.profile,
                   subjects: mergedSubjects,
                   timeSlots:
                     detected.timeSlots?.length > 0 ? detected.timeSlots : prev.timeSlots,
@@ -622,7 +757,7 @@ export default function SettingsPanel({
                 };
               });
               onShowToast(
-                `Imported ${detected.subjects.length} courses & weekly timetable from PDF!`
+                `Imported ${detected.subjects.length} subjects & weekly timetable from PDF!`
               );
             }}
           />

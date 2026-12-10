@@ -187,6 +187,7 @@ export function buildDemoBTechState() {
     timeSlots: DEFAULT_TIME_SLOTS,
     timetable,
     logs,
+    holidays: [],
     notifications: {
       enabled: false,
       reminderTime: '18:30',

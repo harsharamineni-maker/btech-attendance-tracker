@@ -1,24 +1,41 @@
 import { useState } from 'react';
 import { motion } from 'framer-motion';
-import { PlusCircle, X } from 'lucide-react';
-import { toLocalISO } from '../../utils/dateUtils';
+import { PlusCircle, CalendarClock, X } from 'lucide-react';
+import { getTodayLocal } from '../../utils/dateUtils';
 
 export default function ExtraClassModal({
   subjects = [],
-  defaultDate = toLocalISO(),
+  subjectStatsMap = {},
+  defaultDate = getTodayLocal(),
   onClose,
   onSave,
 }) {
+  const todayIso = getTodayLocal();
   const [date, setDate] = useState(defaultDate);
   const [subjectId, setSubjectId] = useState(subjects[0]?.id || '');
   const [weight, setWeight] = useState(subjects[0]?.weight || 1);
-  const [status, setStatus] = useState('present');
+  const [status, setStatus] = useState(defaultDate > todayIso ? 'scheduled' : 'present');
   const [note, setNote] = useState('');
+
+  const isFutureDate = date > todayIso;
+  const selectedSubject = subjects.find((s) => s.id === subjectId);
+  const selectedStats = subjectId ? subjectStatsMap[subjectId] : null;
+  const currentTotalSessions = selectedStats?.totalSemesterSessions ?? 0;
+  const currentRemainingSessions = selectedStats?.totalRemainingSessions ?? 0;
 
   const handleSubjectChange = (id) => {
     setSubjectId(id);
     const sub = subjects.find((s) => s.id === id);
     if (sub) setWeight(sub.weight || 1);
+  };
+
+  const handleDateChange = (nextDate) => {
+    setDate(nextDate);
+    if (nextDate > todayIso) {
+      setStatus('scheduled');
+    } else if (status === 'scheduled') {
+      setStatus('present');
+    }
   };
 
   const handleSubmit = (e) => {
@@ -29,10 +46,17 @@ export default function ExtraClassModal({
       subjectId,
       weight: Math.max(1, Number(weight) || 1),
       status,
-      label: note.trim() || 'Extra / Makeup Class',
+      label: note.trim() || (status === 'scheduled' ? 'Upcoming Extra Class' : 'Extra / Makeup Class'),
     });
     onClose();
   };
+
+  const statusOptions = [
+    { id: 'present', label: 'Present' },
+    { id: 'absent', label: 'Absent' },
+    { id: 'od', label: 'OD / Med' },
+    { id: 'scheduled', label: 'Scheduled (Upcoming)' },
+  ];
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-[#1F2418]/40 backdrop-blur-xs">
@@ -76,11 +100,16 @@ export default function ExtraClassModal({
 
           <div className="grid grid-cols-2 gap-3">
             <div>
-              <label className="block text-xs font-semibold text-[#3A4620] mb-1">Date</label>
+              <label className="block text-xs font-semibold text-[#3A4620] mb-1">
+                Date{' '}
+                {isFutureDate && (
+                  <span className="text-[10px] font-medium text-[#4F5D2F]">(Upcoming)</span>
+                )}
+              </label>
               <input
                 type="date"
                 value={date}
-                onChange={(e) => setDate(e.target.value)}
+                onChange={(e) => handleDateChange(e.target.value)}
                 className="w-full px-3 py-2.5 rounded-xl bg-[#F4EFE6]/80 border border-[#E4DAC7] focus:outline-none focus:border-[#4F5D2F] text-sm font-mono-num"
               />
             </div>
@@ -101,17 +130,13 @@ export default function ExtraClassModal({
 
           <div>
             <label className="block text-xs font-semibold text-[#3A4620] mb-1.5">Status</label>
-            <div className="grid grid-cols-3 gap-2">
-              {[
-                { id: 'present', label: 'Present' },
-                { id: 'absent', label: 'Absent' },
-                { id: 'od', label: 'OD / Med' },
-              ].map((opt) => (
+            <div className="grid grid-cols-2 gap-2">
+              {statusOptions.map((opt) => (
                 <button
                   key={opt.id}
                   type="button"
                   onClick={() => setStatus(opt.id)}
-                  className={`py-2 rounded-xl border text-xs font-semibold transition-colors cursor-pointer ${
+                  className={`py-2 px-2.5 rounded-xl border text-xs font-semibold transition-colors cursor-pointer ${
                     status === opt.id
                       ? 'bg-[#4F5D2F] text-[#FAF7F0] border-[#3A4620]'
                       : 'bg-[#F4EFE6] text-[#3A4620] border-[#E4DAC7]'
@@ -122,6 +147,30 @@ export default function ExtraClassModal({
               ))}
             </div>
           </div>
+
+          {selectedSubject && (
+            <div className="rounded-xl px-3.5 py-2.5 bg-[#4F5D2F]/8 border border-[#4F5D2F]/20 flex items-start gap-2 text-xs text-[#3A4620]">
+              <CalendarClock className="w-4 h-4 shrink-0 mt-0.5 text-[#4F5D2F]" />
+              <div>
+                <p className="font-medium">
+                  Total semester sessions for{' '}
+                  <span className="font-mono-num font-semibold">{selectedSubject.code}</span> will
+                  update:{' '}
+                  <span className="font-mono-num font-semibold">
+                    {currentTotalSessions} → {currentTotalSessions + 1}
+                  </span>
+                </p>
+                {status === 'scheduled' && (
+                  <p className="text-[11px] text-[#5C6152] mt-0.5">
+                    Remaining till End-Sem:{' '}
+                    <span className="font-mono-num font-semibold">
+                      {currentRemainingSessions} → {currentRemainingSessions + 1}
+                    </span>
+                  </p>
+                )}
+              </div>
+            </div>
+          )}
 
           <div>
             <label className="block text-xs font-semibold text-[#3A4620] mb-1">

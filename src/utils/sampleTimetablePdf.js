@@ -1,7 +1,8 @@
 /**
- * Generates a valid, standards-compliant PDF 1.4 File containing a realistic
- * B.Tech CSE Weekly Timetable grid + Course Legend so users can test the
- * AI PDF Timetable Detector in one click or download a sample PDF.
+ * Generates a valid, standards-compliant PDF 1.4 File with a realistic 2-column
+ * multi-section B.Tech CSE timetable (VNIT CSE layout: LECTURES on left,
+ * TUTORIALS & PRACTICALS/LABS on right, shared course codes, wrapped lines,
+ * semester dates metadata, and a footer Note:).
  */
 
 function escapePdfText(str) {
@@ -39,13 +40,12 @@ function buildPdfBytes(contentStream) {
   });
 
   const trailer = `trailer\n<< /Size ${parts.length} /Root 1 0 R >>\nstartxref\n${xrefStart}\n%%EOF`;
-  const fullString = parts.join('') + xref + trailer;
-  return encoder.encode(fullString);
+  return encoder.encode(parts.join('') + xref + trailer);
 }
 
 export function createSampleTimetablePdfFile() {
   const cmds = [];
-  const text = (x, y, str, bold = false, size = 10) => {
+  const text = (x, y, str, bold = false, size = 9) => {
     cmds.push(
       `BT /${bold ? 'F2' : 'F1'} ${size} Tf 1 0 0 1 ${x} ${y} Tm (${escapePdfText(
         str
@@ -53,123 +53,108 @@ export function createSampleTimetablePdfFile() {
     );
   };
 
-  // Title
-  text(40, 550, 'B.Tech CSE Semester 4 - Official Weekly Timetable', true, 16);
-  text(40, 530, 'Department of Computer Science & Engineering', false, 10);
+  // Top Header + Semester Dates
+  text(36, 562, 'B.Tech CSE - Weekly Timetable (Section A)', true, 14);
+  text(36, 545, 'Semester dates: 4 January 2027 - 10 May 2027', false, 9.5);
 
-  // Header Time Slots (x coordinates spaced cleanly for spatial grid detection)
-  const colX = {
-    day: 40,
-    s1: 120,
-    s2: 225,
-    s3: 330,
-    lunch: 435,
-    s4: 530,
-    s5: 635,
-    s6: 735,
-  };
+  // LEFT COLUMN: LECTURES (4-column table)
+  text(36, 518, 'LECTURES', true, 11);
+  text(36, 498, 'DAY', true, 8.5);
+  text(76, 498, 'TIME', true, 8.5);
+  text(165, 498, 'COURSE CODE', true, 8.5);
+  text(235, 498, 'SUBJECT', true, 8.5);
 
-  const headerY = 490;
-  text(colX.day, headerY, 'Day', true, 10);
-  text(colX.s1, headerY, '09:00 - 10:00', true, 9.5);
-  text(colX.s2, headerY, '10:00 - 11:00', true, 9.5);
-  text(colX.s3, headerY, '11:15 - 12:15', true, 9.5);
-  text(colX.lunch, headerY, '12:15 - 13:15', true, 9.5);
-  text(colX.s4, headerY, '13:15 - 14:15', true, 9.5);
-  text(colX.s5, headerY, '14:15 - 15:15', true, 9.5);
-  text(colX.s6, headerY, '15:15 - 16:15', true, 9.5);
-
-  // Rows Mon-Sat
-  const rows = [
-    {
-      day: 'Monday',
-      y: 452,
-      cells: [
-        [colX.s1, 'CS201'],
-        [colX.s2, 'MA203'],
-        [colX.s3, 'EC204'],
-        [colX.lunch, 'LUNCH'],
-        [colX.s4, 'CS205'],
-        [colX.s5 + 35, 'CS201L (2h Lab)'], // Spans s5 & s6
-      ],
-    },
-    {
-      day: 'Tuesday',
-      y: 416,
-      cells: [
-        [colX.s1, 'EC204'],
-        [colX.s2, 'CS205'],
-        [colX.s3, 'CS201'],
-        [colX.lunch, 'LUNCH'],
-        [colX.s4, 'MA203'],
-        [colX.s5, 'CS201'],
-      ],
-    },
-    {
-      day: 'Wednesday',
-      y: 380,
-      cells: [
-        [colX.s1, 'MA203'],
-        [colX.s2, 'EC204'],
-        [colX.s3, 'CS205'],
-        [colX.lunch, 'LUNCH'],
-        [colX.s4, 'CS201'],
-        [colX.s5 + 35, 'CS201L (2h Lab)'],
-      ],
-    },
-    {
-      day: 'Thursday',
-      y: 344,
-      cells: [
-        [colX.s1, 'CS201'],
-        [colX.s2, 'CS205'],
-        [colX.s3, 'MA203'],
-        [colX.lunch, 'LUNCH'],
-        [colX.s4, 'EC204'],
-        [colX.s5 + 35, 'EC204L (2h Lab)'],
-      ],
-    },
-    {
-      day: 'Friday',
-      y: 308,
-      cells: [
-        [colX.s1, 'CS205'],
-        [colX.s2, 'MA203'],
-        [colX.s3, 'CS201'],
-        [colX.lunch, 'LUNCH'],
-        [colX.s4, 'EC204'],
-        [colX.s5 + 35, 'CS201L (2h Lab)'],
-      ],
-    },
-    {
-      day: 'Saturday',
-      y: 272,
-      cells: [
-        [colX.s1, 'CS201'],
-        [colX.s2, 'EC204'],
-        [colX.lunch, 'LUNCH'],
-      ],
-    },
+  const lectureRows = [
+    { day: 'Mon', time: '9:00-9:55 AM', code: 'MALA102', name: 'Mathematics II' },
+    { day: 'Mon', time: '10:00-10:55 AM', code: 'CSLA102', name: 'Data Structures and Program', wrap: 'Design - I' },
+    { day: 'Mon', time: '11:00-11:55 AM', code: 'CSLA103', name: 'Discrete Mathematics' },
+    { day: 'Tue', time: '8:00-8:55 AM', code: 'MALA102', name: 'Mathematics II' },
+    { day: 'Tue', time: '10:00-10:55 AM', code: 'CSLA104', name: 'Digital Logic Design' },
+    { day: 'Tue', time: '11:00-11:55 AM', code: 'ECLA101', name: 'Basics of Electronics Engineering' },
+    { day: 'Wed', time: '8:00-8:55 AM', code: 'CSLA104', name: 'Digital Logic Design' },
+    { day: 'Wed', time: '9:00-9:55 AM', code: 'MALA102', name: 'Mathematics II' },
+    { day: 'Wed', time: '10:00-10:55 AM', code: 'CSLA102', name: 'Data Structures and Program Design - I' },
+    { day: 'Wed', time: '11:00-11:55 AM', code: 'ECLA101', name: 'Basics of Electronics Engineering' },
+    { day: 'Thu', time: '8:00-8:55 AM', code: 'CSLA102', name: 'Data Structures and Program Design - I' },
+    { day: 'Thu', time: '10:00-10:55 AM', code: 'CSLA103', name: 'Discrete Mathematics' },
+    { day: 'Thu', time: '12:00-12:55 PM', code: 'CSLA104', name: 'Digital Logic Design' },
+    { day: 'Fri', time: '8:00-8:55 AM', code: 'MALA102', name: 'Mathematics II' },
+    { day: 'Fri', time: '10:00-10:55 AM', code: 'CSLA103', name: 'Discrete Mathematics' },
+    { day: 'Fri', time: '12:00-12:55 PM', code: 'ECLA101', name: 'Basics of Electronics Engineering' },
   ];
 
-  rows.forEach((row) => {
-    text(colX.day, row.y, row.day, true, 10);
-    row.cells.forEach(([x, label]) => {
-      text(x, row.y, label, false, 9.5);
-    });
+  let ly = 478;
+  lectureRows.forEach((row) => {
+    text(36, ly, row.day, false, 8.5);
+    text(76, ly, row.time, false, 8.5);
+    text(165, ly, row.code, true, 8.5);
+    text(235, ly, row.name, false, 8.5);
+    if (row.wrap) {
+      ly -= 12;
+      text(235, ly, row.wrap, false, 8.5);
+    }
+    ly -= 22;
   });
 
-  // Course Legend at bottom
-  text(40, 215, 'Course Legend:', true, 11);
-  text(40, 195, 'CS201 - Data Structures & Algorithms (Lecture)', false, 9.5);
-  text(40, 178, 'CS201L - DSA Programming Lab (Lab, 2h)', false, 9.5);
-  text(40, 161, 'MA203 - Discrete Mathematics (Tutorial)', false, 9.5);
-  text(40, 144, 'EC204 - Digital Logic Design (Lecture)', false, 9.5);
-  text(40, 127, 'EC204L - Digital Logic Lab (Lab, 2h)', false, 9.5);
-  text(40, 110, 'CS205 - Operating Systems (Lecture)', false, 9.5);
+  // RIGHT COLUMN: TUTORIALS & PRACTICALS (3-column tables)
+  const rxDay = 455;
+  const rxTime = 498;
+  const rxCourse = 585;
+
+  text(rxDay, 518, 'TUTORIALS', true, 11);
+  text(rxDay, 498, 'DAY', true, 8.5);
+  text(rxTime, 498, 'TIME', true, 8.5);
+  text(rxCourse, 498, 'CODE + SUBJECT', true, 8.5);
+
+  const tutRows = [
+    { day: 'Tue', time: '2:00-2:55 PM', course: 'MALA102-Mathematics II' },
+    { day: 'Wed', time: '3:00-3:55 PM', course: 'CSLA102 - Data Structures and Program Design - I' },
+    { day: 'Thu', time: '3:00-3:55 PM', course: 'CSLA104 - Digital Logic Design' },
+  ];
+
+  let ry = 478;
+  tutRows.forEach((row) => {
+    text(rxDay, ry, row.day, false, 8.5);
+    text(rxTime, ry, row.time, false, 8.5);
+    text(rxCourse, ry, row.course, false, 8.5);
+    ry -= 24;
+  });
+
+  // PRACTICALS / LABS section in Right Column below Tutorials
+  ry -= 18;
+  text(rxDay, ry, 'PRACTICALS / LABS', true, 11);
+  ry -= 20;
+  text(rxDay, ry, 'DAY', true, 8.5);
+  text(rxTime, ry, 'TIME', true, 8.5);
+  text(rxCourse, ry, 'CODE + SUBJECT', true, 8.5);
+  ry -= 20;
+
+  const labRows = [
+    { day: 'Mon', time: '4:00-5:55 PM', course: 'ECLA101 Basics of Electronics Engineering' },
+    { day: 'Tue', time: '4:00-5:55 PM', course: 'CSLA102 - Data Structures and Program Design - I' },
+    { day: 'Thu', time: '4:00-5:55 PM', course: 'SAA102 - Engineering Workshop' },
+    { day: 'Fri', time: '4:00-5:55 PM', course: 'CSLA103 - Discrete Mathematics' },
+  ];
+
+  labRows.forEach((row) => {
+    text(rxDay, ry, row.day, false, 8.5);
+    text(rxTime, ry, row.time, false, 8.5);
+    text(rxCourse, ry, row.course, false, 8.5);
+    ry -= 24;
+  });
+
+  // Footer Note (must NOT create a false Wednesday lab!)
+  text(
+    36,
+    54,
+    'Note: No P2 practical is assigned on Wednesday 4:00-5:55 PM for CSE Section A.',
+    false,
+    8.5
+  );
+  text(36, 40, 'Source: Academic Timetable Cell, VNIT CSE', false, 8.5);
 
   const bytes = buildPdfBytes(cmds.join('\n'));
-  return new File([bytes], 'btech-cse-sem4-timetable.pdf', {
+  return new File([bytes], 'vnit-cse-timetable.pdf', {
     type: 'application/pdf',
   });
 }

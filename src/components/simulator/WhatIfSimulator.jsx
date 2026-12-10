@@ -17,19 +17,26 @@ import {
 } from '../../utils/attendanceMath';
 import {
   addDays,
+  eachDateInRange,
   formatPrettyDate,
-  getDatesBetween,
   getDayShort,
-  toLocalISO,
+  getHolidayForDate,
+  getTodayLocal,
 } from '../../utils/dateUtils';
 
 export default function WhatIfSimulator({ state, baselineSummary }) {
-  const todayIso = toLocalISO();
+  const todayIso = getTodayLocal();
+  const semStart = state.profile?.semesterStart || '';
+  const semEnd = state.profile?.semesterEnd || '';
+
   const upcomingDates = useMemo(() => {
-    const start = addDays(todayIso, 1);
-    const end = addDays(todayIso, 14);
-    return getDatesBetween(start, end, 14);
-  }, [todayIso]);
+    const tomorrow = addDays(todayIso, 1);
+    const start = semStart && semStart > tomorrow ? semStart : tomorrow;
+    let end = addDays(start, 13);
+    if (semEnd && end > semEnd) end = semEnd;
+    if (start > end) return [];
+    return eachDateInRange(start, end, 14);
+  }, [todayIso, semStart, semEnd]);
 
   const [actions, setActions] = useState({});
 
@@ -45,13 +52,16 @@ export default function WhatIfSimulator({ state, baselineSummary }) {
 
   const upcomingDays = useMemo(() => {
     return upcomingDates.map((dateIso) => {
+      const holiday = getHolidayForDate(dateIso, state.holidays || []);
       const dayName = getDayShort(dateIso);
-      const entries = [...(state.timetable[dayName] || [])].sort(
-        (a, b) => (slotMap[a.slotId]?.idx ?? 99) - (slotMap[b.slotId]?.idx ?? 99)
-      );
-      return { dateIso, dayName, entries };
+      const entries = holiday
+        ? []
+        : [...(state.timetable[dayName] || [])].sort(
+            (a, b) => (slotMap[a.slotId]?.idx ?? 99) - (slotMap[b.slotId]?.idx ?? 99)
+          );
+      return { dateIso, dayName, entries, holiday };
     });
-  }, [upcomingDates, state.timetable, slotMap]);
+  }, [upcomingDates, state.timetable, state.holidays, slotMap]);
 
   const toggleClassAction = (dateIso, ttEntryId, mode) => {
     const key = `${dateIso}_${ttEntryId}`;
@@ -126,14 +136,16 @@ export default function WhatIfSimulator({ state, baselineSummary }) {
         if (!sub) return;
         const w = getEntryWeight(ttEntry, sub);
         if (!overrides[sub.id]) {
-          overrides[sub.id] = { extraAttended: 0, extraTotal: 0 };
+          overrides[sub.id] = { extraAttended: 0, extraTotal: 0, extraSessions: 0 };
         }
         if (act === 'skip') {
           overrides[sub.id].extraTotal += w;
+          overrides[sub.id].extraSessions += 1;
           skips += 1;
         } else if (act === 'attend') {
           overrides[sub.id].extraAttended += w;
           overrides[sub.id].extraTotal += w;
+          overrides[sub.id].extraSessions += 1;
           attends += 1;
         }
       });
@@ -143,7 +155,10 @@ export default function WhatIfSimulator({ state, baselineSummary }) {
       state.subjects,
       state.logs,
       state.profile,
-      overrides
+      overrides,
+      state.timetable,
+      state.holidays || [],
+      todayIso
     );
 
     const droppedBelow = state.subjects.filter((sub) => {

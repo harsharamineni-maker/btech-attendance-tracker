@@ -2,9 +2,9 @@ export const DAYS_MON_SAT = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
 const DAY_NAMES = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
 
 /**
- * Convert a Date object to local YYYY-MM-DD string without UTC shift.
+ * Format a local Date object into "YYYY-MM-DD" without UTC conversion.
  */
-export function toLocalISO(date = new Date()) {
+export function formatLocalDate(date = new Date()) {
   const year = date.getFullYear();
   const month = String(date.getMonth() + 1).padStart(2, '0');
   const day = String(date.getDate()).padStart(2, '0');
@@ -12,45 +12,88 @@ export function toLocalISO(date = new Date()) {
 }
 
 /**
- * Parse a YYYY-MM-DD string into a local Date at midnight.
+ * Parse a "YYYY-MM-DD" string into a local Date at midnight (never UTC).
  */
-export function parseLocalISO(isoStr) {
+export function parseLocalDate(isoStr) {
+  if (!isoStr || typeof isoStr !== 'string') return new Date();
   const [y, m, d] = isoStr.split('-').map(Number);
-  return new Date(y, m - 1, d, 0, 0, 0, 0);
+  return new Date(y, (m || 1) - 1, d || 1, 0, 0, 0, 0);
 }
 
 /**
- * Return a new YYYY-MM-DD string offset by deltaDays.
+ * Return today's local calendar date as "YYYY-MM-DD".
+ */
+export function getTodayLocal() {
+  return formatLocalDate(new Date());
+}
+
+/**
+ * Iterate day-by-day from startIso to endIso (inclusive) using local dates.
+ */
+export function eachDateInRange(startIso, endIso, maxDays = 450) {
+  const results = [];
+  if (!startIso || !endIso || startIso > endIso) return results;
+  const d = parseLocalDate(startIso);
+  let guard = 0;
+  while (guard < maxDays) {
+    const iso = formatLocalDate(d);
+    if (iso > endIso) break;
+    results.push(iso);
+    d.setDate(d.getDate() + 1);
+    guard += 1;
+  }
+  return results;
+}
+
+// Backwards-compatible aliases
+export const toLocalISO = formatLocalDate;
+export const parseLocalISO = parseLocalDate;
+export const getDatesBetween = eachDateInRange;
+
+/**
+ * Return a new YYYY-MM-DD string offset by deltaDays in local time.
  */
 export function addDays(isoStr, deltaDays) {
-  const dt = parseLocalISO(isoStr);
+  const dt = parseLocalDate(isoStr);
   dt.setDate(dt.getDate() + deltaDays);
-  return toLocalISO(dt);
+  return formatLocalDate(dt);
 }
 
 /**
- * Get short day name ('Sun' | 'Mon' | ... | 'Sat') for an ISO date string.
+ * Whole calendar day difference (toIso - fromIso) safe across DST.
+ */
+export function diffDaysLocal(fromIso, toIso) {
+  const a = parseLocalDate(fromIso);
+  const b = parseLocalDate(toIso);
+  a.setHours(12, 0, 0, 0);
+  b.setHours(12, 0, 0, 0);
+  return Math.round((b.getTime() - a.getTime()) / 86400000);
+}
+
+/**
+ * Get short day name ('Sun' | 'Mon' | ... | 'Sat') for a local ISO date string.
  */
 export function getDayShort(isoStr) {
-  const dt = parseLocalISO(isoStr);
+  const dt = parseLocalDate(isoStr);
   return DAY_NAMES[dt.getDay()];
 }
 
 /**
  * Format an ISO date string nicely (e.g., "Thu, 10 Dec").
  */
-export function formatPrettyDate(isoStr) {
+export function formatPrettyDate(isoStr, includeYear = false) {
   if (!isoStr) return '';
-  const dt = parseLocalISO(isoStr);
+  const dt = parseLocalDate(isoStr);
   return dt.toLocaleDateString('en-US', {
     weekday: 'short',
     day: 'numeric',
     month: 'short',
+    ...(includeYear ? { year: 'numeric' } : {}),
   });
 }
 
 /**
- * Format month and year (e.g., "December 2026").
+ * Format month and year (e.g., "January 2027").
  */
 export function formatMonthYear(year, monthIndex) {
   const dt = new Date(year, monthIndex, 1);
@@ -58,17 +101,25 @@ export function formatMonthYear(year, monthIndex) {
 }
 
 /**
- * Return array of ISO date strings from startIso to endIso inclusive.
+ * Check if isoStr falls within [semesterStart, semesterEnd] inclusive.
  */
-export function getDatesBetween(startIso, endIso, maxDays = 120) {
-  const results = [];
-  if (!startIso || !endIso || startIso > endIso) return results;
-  let curr = startIso;
-  let guard = 0;
-  while (curr <= endIso && guard < maxDays) {
-    results.push(curr);
-    curr = addDays(curr, 1);
-    guard += 1;
-  }
-  return results;
+export function isWithinSemester(isoStr, profile = {}) {
+  if (!isoStr) return false;
+  if (profile.semesterStart && isoStr < profile.semesterStart) return false;
+  if (profile.semesterEnd && isoStr > profile.semesterEnd) return false;
+  return true;
+}
+
+/**
+ * Find matching holiday object if isoStr falls inside any { startDate, endDate }.
+ */
+export function getHolidayForDate(isoStr, holidays = []) {
+  if (!isoStr || !Array.isArray(holidays)) return null;
+  return (
+    holidays.find((h) => {
+      if (!h?.startDate) return false;
+      const end = h.endDate || h.startDate;
+      return isoStr >= h.startDate && isoStr <= end;
+    }) || null
+  );
 }

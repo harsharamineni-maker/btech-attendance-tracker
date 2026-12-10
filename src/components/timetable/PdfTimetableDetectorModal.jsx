@@ -12,10 +12,21 @@ import {
   Layers,
   KeyRound,
   Trash2,
+  Calendar,
 } from 'lucide-react';
-import { detectTimetableFromPdf } from '../../utils/pdfTimetableDetector';
+import {
+  detectTimetableFromPdf,
+  materializeSchedule,
+} from '../../utils/pdfTimetableDetector';
 import { createSampleTimetablePdfFile } from '../../utils/sampleTimetablePdf';
 import { DAYS_MON_SAT } from '../../utils/dateUtils';
+
+const FILTER_TABS = [
+  { id: 'All', label: 'All' },
+  { id: 'Lecture', label: 'Lectures' },
+  { id: 'Tutorial', label: 'Tutorials' },
+  { id: 'Lab', label: 'Labs' },
+];
 
 export default function PdfTimetableDetectorModal({
   onClose,
@@ -30,25 +41,43 @@ export default function PdfTimetableDetectorModal({
   const [detected, setDetected] = useState(null);
   const [showAiKey, setShowAiKey] = useState(false);
   const [geminiApiKey, setGeminiApiKey] = useState('');
+  const [countTutorialsWithLectures, setCountTutorialsWithLectures] = useState(false);
+  const [typeFilter, setTypeFilter] = useState('All');
 
   const runDetection = async (file) => {
     if (!file) return;
     setError('');
     setDetected(null);
+    setTypeFilter('All');
     setFileName(file.name);
     setLoading(true);
-    setStageText('Reading PDF pages & spatial text coordinates…');
+    setStageText('Clustering PDF columns & reading visual coordinates…');
 
     try {
       await new Promise((r) => setTimeout(r, 180));
-      setStageText('Detecting weekday axes, time slots & multi-hour lab blocks…');
-      const result = await detectTimetableFromPdf(file, { geminiApiKey });
+      setStageText('Detecting Lectures, Tutorials, Labs & slot durations…');
+      const result = await detectTimetableFromPdf(file, {
+        geminiApiKey,
+        countTutorialsWithLectures,
+      });
       setDetected(result);
     } catch (err) {
       setError(err.message || 'Could not parse timetable from this PDF.');
     } finally {
       setLoading(false);
       setStageText('');
+    }
+  };
+
+  const handleToggleMergeTutorials = () => {
+    const nextVal = !countTutorialsWithLectures;
+    setCountTutorialsWithLectures(nextVal);
+    if (detected?.rawEntries) {
+      const rematerialized = materializeSchedule(detected, {
+        countTutorialsWithLectures: nextVal,
+      });
+      setDetected(rematerialized);
+      setTypeFilter('All');
     }
   };
 
@@ -87,9 +116,28 @@ export default function PdfTimetableDetectorModal({
   const updateDetectedSubject = (subId, patch) => {
     setDetected((prev) => {
       if (!prev) return prev;
+      const updatedSubjects = prev.subjects.map((s) =>
+        s.id === subId ? { ...s, ...patch } : s
+      );
+      const updatedSubMap = Object.fromEntries(updatedSubjects.map((s) => [s.id, s]));
+
+      // Keep customWeight on timetable entries synced if weight changed
+      const updatedTimetable = {};
+      DAYS_MON_SAT.forEach((d) => {
+        updatedTimetable[d] = (prev.timetable[d] || []).map((entry) => {
+          if (entry.subjectId !== subId) return entry;
+          const sub = updatedSubMap[subId];
+          return {
+            ...entry,
+            customWeight: sub.weight > 1 && entry.durationSlots === 1 ? sub.weight : null,
+          };
+        });
+      });
+
       return {
         ...prev,
-        subjects: prev.subjects.map((s) => (s.id === subId ? { ...s, ...patch } : s)),
+        subjects: updatedSubjects,
+        timetable: updatedTimetable,
       };
     });
   };
@@ -113,6 +161,19 @@ export default function PdfTimetableDetectorModal({
     ? DAYS_MON_SAT.reduce((sum, d) => sum + (detected.timetable[d]?.length || 0), 0)
     : 0;
 
+  const countsByType = detected
+    ? {
+        All: detected.subjects.length,
+        Lecture: detected.subjects.filter((s) => s.type === 'Lecture').length,
+        Tutorial: detected.subjects.filter((s) => s.type === 'Tutorial').length,
+        Lab: detected.subjects.filter((s) => s.type === 'Lab').length,
+      }
+    : { All: 0, Lecture: 0, Tutorial: 0, Lab: 0 };
+
+  const visibleSubjects = detected
+    ? detected.subjects.filter((s) => typeFilter === 'All' || s.type === typeFilter)
+    : [];
+
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-[#1F2418]/40 backdrop-blur-xs">
       <motion.div
@@ -131,7 +192,7 @@ export default function PdfTimetableDetectorModal({
                 AI PDF Timetable Detector
               </h3>
               <p className="text-xs text-[#5C6152] mt-0.5">
-                Upload your college timetable PDF — automatically detects days, time slots, subjects, and 2–3h lab blocks.
+                Multi-section & multi-column parser: separates Lectures, Tutorials, and 2h Labs even when course codes match.
               </p>
             </div>
           </div>
@@ -195,7 +256,7 @@ export default function PdfTimetableDetectorModal({
                     </button>
                   </p>
                   <p className="text-[11px] text-[#5C6152] mt-0.5">
-                    Works offline in your browser for standard text PDFs (grid or list format).
+                    Supports multi-column section PDFs (e.g. VNIT CSE) and standard grid timetables offline.
                   </p>
                 </div>
 
@@ -260,88 +321,169 @@ export default function PdfTimetableDetectorModal({
 
         {detected && (
           <div className="space-y-4 pt-1">
-            <div className="p-3.5 rounded-2xl bg-[#4F5D2F]/10 border border-[#4F5D2F]/30 flex flex-wrap items-center justify-between gap-2">
-              <div className="flex items-center gap-2">
-                <CheckCircle2 className="w-4 h-4 text-[#4F5D2F]" />
-                <span className="text-xs font-semibold text-[#1F2418]">
-                  Detected {detected.subjects.length} courses, {detected.timeSlots.length} time slots, and {totalSessions} weekly sessions
+            {/* Summary + Detected Semester Dates */}
+            <div className="p-3.5 rounded-2xl bg-[#4F5D2F]/10 border border-[#4F5D2F]/30 space-y-2">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  <CheckCircle2 className="w-4 h-4 text-[#4F5D2F]" />
+                  <span className="text-xs font-semibold text-[#1F2418]">
+                    Detected {detected.subjects.length} subjects, {detected.timeSlots.length} time slots, and {totalSessions} weekly sessions
+                  </span>
+                </div>
+                <span className="font-mono-num text-[10px] uppercase px-2.5 py-0.5 rounded-full bg-[#FAF7F0] border border-[#E4DAC7] text-[#3A4620]">
+                  {detected.strategy} · {detected.confidence}
                 </span>
               </div>
-              <span className="font-mono-num text-[10px] uppercase px-2.5 py-0.5 rounded-full bg-[#FAF7F0] border border-[#E4DAC7] text-[#3A4620]">
-                {detected.strategy} · {detected.confidence} confidence
-              </span>
+
+              {detected.semesterDates && (
+                <div className="flex items-center gap-1.5 text-[11px] text-[#3A4620] font-mono-num">
+                  <Calendar className="w-3.5 h-3.5 text-[#4F5D2F]" />
+                  <span>
+                    Semester dates detected: <strong>{detected.semesterDates.semesterStart}</strong> →{' '}
+                    <strong>{detected.semesterDates.semesterEnd}</strong> (auto-fills Step 1)
+                  </span>
+                </div>
+              )}
             </div>
 
-            <div className="space-y-2">
-              <div className="flex items-center gap-1.5 text-xs font-semibold text-[#3A4620]">
-                <BookOpen className="w-3.5 h-3.5" />
-                <span>Review & Edit Detected Courses</span>
+            {/* Tutorial Merging Toggle */}
+            <div className="p-3 rounded-2xl bg-[#F4EFE6]/85 border border-[#E4DAC7] flex flex-wrap items-center justify-between gap-3">
+              <div>
+                <p className="text-xs font-semibold text-[#1F2418]">
+                  Count Tutorials together with Lectures
+                </p>
+                <p className="text-[11px] text-[#5C6152]">
+                  {countTutorialsWithLectures
+                    ? 'Tutorials share the Lecture attendance bucket (Labs stay strictly separate with 2h weight).'
+                    : 'Lectures, Tutorials, and Labs are tracked separately for strict per-subject 75% accuracy.'}
+                </p>
               </div>
-              <div className="space-y-2 max-h-48 overflow-y-auto pr-1">
-                {detected.subjects.map((sub) => (
+              <button
+                type="button"
+                onClick={handleToggleMergeTutorials}
+                className={`px-3.5 py-1.5 rounded-full text-xs font-semibold border transition-colors cursor-pointer shrink-0 ${
+                  countTutorialsWithLectures
+                    ? 'bg-[#4F5D2F] text-[#FAF7F0] border-[#3A4620]'
+                    : 'bg-[#FAF7F0] text-[#3A4620] border-[#E4DAC7] hover:border-[#4F5D2F]'
+                }`}
+              >
+                {countTutorialsWithLectures ? 'Merged with Lectures' : 'Keep Separate (Recommended)'}
+              </button>
+            </div>
+
+            {/* Group / Filter Tabs + Detected Courses */}
+            <div className="space-y-2.5">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-1.5 text-xs font-semibold text-[#3A4620]">
+                  <BookOpen className="w-3.5 h-3.5" />
+                  <span>Review & Edit Detected Subjects</span>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-1">
+                  {FILTER_TABS.map((tab) => {
+                    const active = typeFilter === tab.id;
+                    return (
+                      <button
+                        key={tab.id}
+                        type="button"
+                        onClick={() => setTypeFilter(tab.id)}
+                        className={`px-2.5 py-1 rounded-full text-[11px] font-semibold border transition-colors cursor-pointer ${
+                          active
+                            ? 'bg-[#4F5D2F] text-[#FAF7F0] border-[#3A4620]'
+                            : 'bg-[#FAF7F0] text-[#5C6152] border-[#E4DAC7] hover:border-[#4F5D2F]'
+                        }`}
+                      >
+                        {tab.label} ({countsByType[tab.id]})
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              <div className="space-y-2 max-h-56 overflow-y-auto pr-1">
+                {visibleSubjects.map((sub) => (
                   <div
                     key={sub.id}
-                    className="grid grid-cols-12 gap-2 items-center p-2.5 rounded-xl bg-[#F4EFE6]/80 border border-[#E4DAC7]"
+                    className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 p-2.5 rounded-xl bg-[#F4EFE6]/80 border border-[#E4DAC7]"
                   >
-                    <input
-                      type="text"
-                      value={sub.code}
-                      onChange={(e) =>
-                        updateDetectedSubject(sub.id, { code: e.target.value.toUpperCase() })
-                      }
-                      className="col-span-3 sm:col-span-2 px-2 py-1.5 rounded-lg bg-[#FAF7F0] border border-[#E4DAC7] text-xs font-mono-num"
-                      title="Course Code"
-                    />
-                    <input
-                      type="text"
-                      value={sub.name}
-                      onChange={(e) =>
-                        updateDetectedSubject(sub.id, { name: e.target.value })
-                      }
-                      className="col-span-9 sm:col-span-5 px-2.5 py-1.5 rounded-lg bg-[#FAF7F0] border border-[#E4DAC7] text-xs"
-                      title="Course Name"
-                    />
-                    <select
-                      value={sub.type}
-                      onChange={(e) => {
-                        const t = e.target.value;
-                        updateDetectedSubject(sub.id, {
-                          type: t,
-                          weight: t === 'Lab' ? Math.max(2, sub.weight) : 1,
-                        });
-                      }}
-                      className="col-span-6 sm:col-span-2 px-2 py-1.5 rounded-lg bg-[#FAF7F0] border border-[#E4DAC7] text-xs"
-                    >
-                      <option value="Lecture">Lecture</option>
-                      <option value="Lab">Lab</option>
-                      <option value="Tutorial">Tutorial</option>
-                    </select>
-                    <input
-                      type="number"
-                      min={1}
-                      max={4}
-                      value={sub.weight}
-                      onChange={(e) =>
-                        updateDetectedSubject(sub.id, {
-                          weight: Math.max(1, Number(e.target.value) || 1),
-                        })
-                      }
-                      className="col-span-4 sm:col-span-2 px-2 py-1.5 rounded-lg bg-[#FAF7F0] border border-[#E4DAC7] text-xs font-mono-num text-center"
-                      title="Hours per session"
-                    />
-                    <button
-                      type="button"
-                      onClick={() => removeDetectedSubject(sub.id)}
-                      className="col-span-2 sm:col-span-1 flex justify-center p-1.5 rounded-lg text-[#5C6152] hover:text-[#B8543B] cursor-pointer"
-                      title="Remove detected course"
-                    >
-                      <Trash2 className="w-3.5 h-3.5" />
-                    </button>
+                    <div className="flex items-center gap-2 flex-1 min-w-0">
+                      <input
+                        type="text"
+                        value={sub.code}
+                        onChange={(e) =>
+                          updateDetectedSubject(sub.id, { code: e.target.value.toUpperCase() })
+                        }
+                        className="w-24 shrink-0 px-2 py-1.5 rounded-lg bg-[#FAF7F0] border border-[#E4DAC7] text-xs font-mono-num"
+                        title="Course Code"
+                      />
+                      <input
+                        type="text"
+                        value={sub.name}
+                        onChange={(e) =>
+                          updateDetectedSubject(sub.id, { name: e.target.value })
+                        }
+                        className="flex-1 min-w-0 px-2.5 py-1.5 rounded-lg bg-[#FAF7F0] border border-[#E4DAC7] text-xs"
+                        title="Course Name"
+                      />
+                    </div>
+
+                    <div className="flex items-center justify-between sm:justify-end gap-2 shrink-0">
+                      {/* One-click Type Toggle */}
+                      <div className="inline-flex rounded-lg border border-[#E4DAC7] bg-[#FAF7F0] p-0.5">
+                        {['Lecture', 'Tutorial', 'Lab'].map((t) => (
+                          <button
+                            key={t}
+                            type="button"
+                            onClick={() =>
+                              updateDetectedSubject(sub.id, {
+                                type: t,
+                                weight: t === 'Lab' ? Math.max(2, sub.weight) : 1,
+                              })
+                            }
+                            className={`px-2 py-1 rounded-md text-[10px] font-semibold transition-colors cursor-pointer ${
+                              sub.type === t
+                                ? 'bg-[#4F5D2F] text-[#FAF7F0]'
+                                : 'text-[#5C6152] hover:text-[#1F2418]'
+                            }`}
+                          >
+                            {t}
+                          </button>
+                        ))}
+                      </div>
+
+                      {/* Quick Weight Selector (1h | 2h | 3h) */}
+                      <div className="inline-flex rounded-lg border border-[#E4DAC7] bg-[#FAF7F0] p-0.5">
+                        {[1, 2, 3].map((w) => (
+                          <button
+                            key={w}
+                            type="button"
+                            onClick={() => updateDetectedSubject(sub.id, { weight: w })}
+                            className={`px-1.5 py-1 rounded-md text-[10px] font-mono-num font-semibold transition-colors cursor-pointer ${
+                              sub.weight === w
+                                ? 'bg-[#C98A2E] text-[#FAF7F0]'
+                                : 'text-[#5C6152] hover:text-[#1F2418]'
+                            }`}
+                          >
+                            {w}h
+                          </button>
+                        ))}
+                      </div>
+
+                      <button
+                        type="button"
+                        onClick={() => removeDetectedSubject(sub.id)}
+                        className="p-1.5 rounded-lg text-[#5C6152] hover:text-[#B8543B] cursor-pointer"
+                        title="Remove detected course"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
                   </div>
                 ))}
               </div>
             </div>
 
+            {/* Weekly Slots Preview */}
             <div className="space-y-2">
               <div className="flex items-center gap-1.5 text-xs font-semibold text-[#3A4620]">
                 <Layers className="w-3.5 h-3.5" />
@@ -364,13 +506,17 @@ export default function PdfTimetableDetectorModal({
                         entries.map((entry) => {
                           const sub = subMap[entry.subjectId];
                           const slot = slotMap[entry.slotId];
+                          const w = sub?.weight || entry.durationSlots || 1;
                           return (
                             <p
                               key={entry.id}
                               className="text-[10px] font-mono-num text-[#1F2418] truncate"
                             >
-                              {slot?.startTime || ''} · <strong>{sub?.code}</strong>
-                              {entry.durationSlots > 1 ? ` (${entry.durationSlots}h)` : ''}
+                              {slot?.startTime || ''} · <strong>{sub?.code}</strong>{' '}
+                              <span className="text-[#5C6152]">
+                                ({sub?.type?.slice(0, 3)}
+                                {w > 1 ? ` · ${w}h` : ''})
+                              </span>
                             </p>
                           );
                         })

@@ -31,7 +31,7 @@ import {
   getSubjectWiseSummary,
   getUnmarkedPastClasses,
 } from './utils/attendanceMath';
-import { toLocalISO } from './utils/dateUtils';
+import { formatLocalDate, getTodayLocal } from './utils/dateUtils';
 import {
   createInitialState,
   loadTrackerState,
@@ -58,6 +58,7 @@ export default function App() {
 
   const [state, setState] = useState(() => createInitialState());
   const [activeTab, setActiveTab] = useState('dashboard');
+  const [calendarFocusDate, setCalendarFocusDate] = useState(null);
   const [extraModalDate, setExtraModalDate] = useState(null);
   const [toast, setToast] = useState(null);
   const [orbPulseKey, setOrbPulseKey] = useState(0);
@@ -125,6 +126,7 @@ export default function App() {
                 timeSlots: resolvedData.timeSlots,
                 timetable: resolvedData.timetable,
                 logs: resolvedData.logs,
+                holidays: resolvedData.holidays || [],
                 notifications: resolvedData.notifications,
                 email: firebaseUser.email || '',
                 displayName:
@@ -158,6 +160,7 @@ export default function App() {
               timeSlots: initialForUser.timeSlots,
               timetable: initialForUser.timetable,
               logs: initialForUser.logs,
+              holidays: initialForUser.holidays || [],
               notifications: initialForUser.notifications,
               email: firebaseUser.email || '',
               displayName:
@@ -206,6 +209,7 @@ export default function App() {
               timeSlots: state.timeSlots,
               timetable: state.timetable,
               logs: state.logs,
+              holidays: state.holidays || [],
               notifications: state.notifications,
               email: user.email || '',
               displayName: user.displayName || state.profile?.studentName || '',
@@ -263,11 +267,20 @@ export default function App() {
     showToast('Signed out cleanly.');
   };
 
-  const todayIso = toLocalISO();
+  const todayIso = getTodayLocal();
 
   const subjectSummary = useMemo(
-    () => getSubjectWiseSummary(state.subjects, state.logs, state.profile),
-    [state.subjects, state.logs, state.profile]
+    () =>
+      getSubjectWiseSummary(
+        state.subjects,
+        state.logs,
+        state.profile,
+        {},
+        state.timetable,
+        state.holidays || [],
+        todayIso
+      ),
+    [state.subjects, state.logs, state.profile, state.timetable, state.holidays, todayIso]
   );
 
   const streak = useMemo(
@@ -282,9 +295,10 @@ export default function App() {
         state.logs,
         state.timetable,
         state.profile,
-        todayIso
+        todayIso,
+        state.holidays || []
       ),
-    [state.subjects, state.logs, state.timetable, state.profile, todayIso]
+    [state.subjects, state.logs, state.timetable, state.profile, todayIso, state.holidays]
   );
 
   const unmarkedClasses = useMemo(
@@ -294,9 +308,10 @@ export default function App() {
         state.logs,
         state.timetable,
         state.profile,
-        todayIso
+        todayIso,
+        state.holidays || []
       ),
-    [state.subjects, state.logs, state.timetable, state.profile, todayIso]
+    [state.subjects, state.logs, state.timetable, state.profile, todayIso, state.holidays]
   );
 
   useEffect(() => {
@@ -313,7 +328,7 @@ export default function App() {
       const hhmm = `${String(now.getHours()).padStart(2, '0')}:${String(
         now.getMinutes()
       ).padStart(2, '0')}`;
-      const currentDayIso = toLocalISO(now);
+      const currentDayIso = formatLocalDate(now);
       if (
         hhmm === state.notifications.reminderTime &&
         state.notifications.lastNotifiedDate !== currentDayIso
@@ -437,7 +452,41 @@ export default function App() {
         logs: { ...prev.logs, [date]: dayLogs },
       };
     });
-    showToast('Extra class logged.');
+    showToast(
+      status === 'scheduled'
+        ? 'Upcoming extra class scheduled — semester forecast updated.'
+        : 'Extra class logged.'
+    );
+  };
+
+  const handleToggleHoliday = (dateIso, existingHoliday) => {
+    setOrbPulseKey((k) => k + 1);
+    if (existingHoliday) {
+      setState((prev) => ({
+        ...prev,
+        holidays: (prev.holidays || []).filter((h) => h.id !== existingHoliday.id),
+      }));
+      showToast(`Removed holiday: ${existingHoliday.label}`);
+    } else {
+      setState((prev) => ({
+        ...prev,
+        holidays: [
+          ...(prev.holidays || []),
+          {
+            id: `hol_${dateIso}_${Date.now()}`,
+            label: 'Holiday',
+            startDate: dateIso,
+            endDate: dateIso,
+          },
+        ],
+      }));
+      showToast(`Marked ${dateIso} as Holiday.`);
+    }
+  };
+
+  const handleJumpToCalendarDate = (dateIso) => {
+    setCalendarFocusDate(dateIso);
+    setActiveTab('calendar');
   };
 
   const handleDeleteExtraLog = (dateIso, logId) => {
@@ -665,6 +714,7 @@ export default function App() {
                 onResolveUnmarked={handleResolveUnmarked}
                 onResolveAllUnmarkedPresent={handleResolveAllUnmarkedPresent}
                 onOpenExtraModal={() => setExtraModalDate(todayIso)}
+                onJumpToCalendarDate={handleJumpToCalendarDate}
               />
             </motion.div>
           )}
@@ -693,9 +743,11 @@ export default function App() {
                 state={state}
                 subjectSummary={subjectSummary}
                 streak={streak}
+                initialFocusDate={calendarFocusDate}
                 onLogScheduledClass={handleLogScheduledClass}
                 onDeleteExtraLog={handleDeleteExtraLog}
                 onOpenExtraModalForDate={(d) => setExtraModalDate(d)}
+                onToggleHoliday={handleToggleHoliday}
               />
             </motion.div>
           )}
@@ -750,6 +802,7 @@ export default function App() {
         {extraModalDate && (
           <ExtraClassModal
             subjects={state.subjects}
+            subjectStatsMap={subjectSummary.subjectStatsMap}
             defaultDate={extraModalDate}
             onClose={() => setExtraModalDate(null)}
             onSave={handleSaveExtraClass}

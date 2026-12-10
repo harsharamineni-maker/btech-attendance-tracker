@@ -134,6 +134,52 @@ export default function SubjectCard({
         <span className={adviceTone}>{adviceText}</span>
       </motion.div>
 
+      {/* Semester Forecast Strip: Remaining Till End-Sem & Total Semester Sessions */}
+      {typeof stats.totalSemesterSessions === 'number' && stats.totalSemesterSessions > 0 && (
+        <div className="rounded-xl px-3 py-2 bg-[#F4EFE6]/85 border border-[#E4DAC7]/90 space-y-1.5">
+          <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
+            <span className="font-mono-num font-semibold text-[#3A4620]">
+              {stats.totalRemainingSessions}{' '}
+              {subject.type === 'Lab'
+                ? stats.totalRemainingSessions === 1
+                  ? 'lab'
+                  : 'labs'
+                : 'left'}
+              {subject.weight > 1 ? ` · ${stats.totalRemainingHours} hrs` : ' left'}
+              <span className="font-normal text-[#5C6152]">
+                {' '}
+                of {stats.totalSemesterSessions} total
+              </span>
+            </span>
+            <span
+              className={`font-mono-num font-medium ${
+                stats.endSemSkipsLeftSessions < 0
+                  ? 'text-[#B8543B]'
+                  : stats.endSemSkipsLeftSessions === 0
+                  ? 'text-[#C98A2E]'
+                  : 'text-[#4F5D2F]'
+              }`}
+            >
+              {stats.endSemSkipsLeftSessions >= 0
+                ? `End-sem budget: ${stats.endSemSkipsLeftSessions} skip${
+                    stats.endSemSkipsLeftSessions === 1 ? '' : 's'
+                  } left`
+                : `Over budget by ${Math.abs(stats.endSemSkipsLeftSessions)}`}
+            </span>
+          </div>
+
+          {stats.isRecoveryImpossible && (
+            <div className="flex items-start gap-1.5 px-2.5 py-1.5 rounded-lg bg-[#B8543B]/12 border border-[#B8543B]/30 text-[11px] font-medium text-[#8E3B27]">
+              <ShieldAlert className="w-3.5 h-3.5 shrink-0 mt-0.5 text-[#B8543B]" />
+              <span>
+                Max possible: {stats.maxPossibleFinalPercent.toFixed(1)}% — even attending all
+                remaining classes falls below {stats.targetPct ?? 75}% (need extra classes/OD).
+              </span>
+            </div>
+          )}
+        </div>
+      )}
+
       {/* Quick Micro Log + Inspect in 3D */}
       <div className="pt-1.5 border-t border-[#E4DAC7]/75 flex flex-wrap items-center justify-between gap-2">
         {onInspect3D ? (
