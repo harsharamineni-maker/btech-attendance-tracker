@@ -41,10 +41,10 @@ import {
 import { buildDemoBTechState } from './data/demoSchedule';
 
 const BASE_TABS = [
-  { id: 'dashboard', label: 'Dashboard', icon: LayoutDashboard },
-  { id: 'simulator', label: 'What-If Simulator', icon: Sliders },
-  { id: 'calendar', label: 'Calendar & Stats', icon: CalendarDays },
-  { id: 'settings', label: 'Settings', icon: Settings },
+  { id: 'dashboard', label: 'Dashboard', mobileLabel: 'Home', icon: LayoutDashboard },
+  { id: 'simulator', label: 'What-If Simulator', mobileLabel: 'What-If', icon: Sliders },
+  { id: 'calendar', label: 'Calendar & Stats', mobileLabel: 'Calendar', icon: CalendarDays },
+  { id: 'settings', label: 'Settings', mobileLabel: 'Settings', icon: Settings },
 ];
 
 const ADMIN_UID = import.meta.env.VITE_ADMIN_UID || '';
@@ -554,7 +554,7 @@ export default function App() {
 
   if (authLoading) {
     return (
-      <div className="min-h-screen flex flex-col items-center justify-center gap-3 bg-[#F4EFE6]">
+      <div className="min-h-[100dvh] flex flex-col items-center justify-center gap-3 bg-[#F4EFE6]">
         <div className="grain-overlay" />
         <Loader2 className="w-8 h-8 text-[#4F5D2F] animate-spin" />
         <p className="font-display text-lg font-semibold text-[#1F2418]">
@@ -588,11 +588,16 @@ export default function App() {
 
   const isAdmin = Boolean(user?.uid && ADMIN_UID && user.uid === ADMIN_UID);
   const visibleTabs = isAdmin
-    ? [...BASE_TABS, { id: 'admin', label: 'Admin', icon: ShieldCheck }]
+    ? [...BASE_TABS, { id: 'admin', label: 'Admin', mobileLabel: 'Admin', icon: ShieldCheck }]
     : BASE_TABS;
 
+  const userInitial = (state.profile.studentName || user?.displayName || user?.email || 'S')
+    .trim()
+    .charAt(0)
+    .toUpperCase();
+
   return (
-    <div className="relative min-h-screen flex flex-col">
+    <div className="relative min-h-[100dvh] flex flex-col overflow-x-clip">
       <div className="grain-overlay" />
 
       {/* Fullscreen Interactive Ceramic & Frosted Glass 3D Sculpture Backdrop */}
@@ -601,16 +606,16 @@ export default function App() {
       </div>
 
       {/* Top Sticky Editorial Header */}
-      <header className="sticky top-0 z-30 backdrop-blur-md bg-[#F4EFE6]/82 border-b border-[#E4DAC7]">
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 py-3 flex flex-col lg:flex-row lg:items-center justify-between gap-3">
-          <div className="flex items-center justify-between gap-3">
-            <div className="flex items-center gap-3">
-              <div className="w-10 h-10 rounded-2xl bg-[#4F5D2F] text-[#FAF7F0] flex items-center justify-center shadow-xs shrink-0">
-                <GraduationCap className="w-5 h-5" />
+      <header className="sticky top-0 z-30 backdrop-blur-md bg-[#F4EFE6]/85 border-b border-[#E4DAC7]">
+        <div className="max-w-7xl mx-auto px-3.5 sm:px-6 py-2.5 sm:py-3 flex flex-col lg:flex-row lg:items-center justify-between gap-2.5 lg:gap-3">
+          <div className="flex items-center justify-between gap-2.5 min-w-0">
+            <div className="flex items-center gap-2.5 sm:gap-3 min-w-0">
+              <div className="w-9 h-9 sm:w-10 sm:h-10 rounded-xl sm:rounded-2xl bg-[#4F5D2F] text-[#FAF7F0] flex items-center justify-center shadow-xs shrink-0">
+                <GraduationCap className="w-4 h-4 sm:w-5 sm:h-5" />
               </div>
-              <div>
+              <div className="min-w-0">
                 <div className="flex items-center gap-2">
-                  <h1 className="font-display text-lg sm:text-xl font-semibold text-[#1F2418] leading-tight">
+                  <h1 className="font-display text-base sm:text-xl font-semibold text-[#1F2418] leading-tight truncate">
                     75% Studio
                   </h1>
                   {user && (
@@ -633,7 +638,7 @@ export default function App() {
                     </span>
                   )}
                 </div>
-                <p className="text-xs text-[#5C6152] truncate">
+                <p className="text-[11px] sm:text-xs text-[#5C6152] truncate">
                   {state.profile.studentName || user?.displayName
                     ? `${state.profile.studentName || user?.displayName} · ${
                         state.profile.branch || 'B.Tech'
@@ -643,10 +648,47 @@ export default function App() {
               </div>
             </div>
 
+            {/* Mobile-only compact Avatar + Sync + Sign-Out controls */}
+            <div className="flex md:hidden items-center gap-1.5 shrink-0">
+              {user && (
+                <span
+                  title={syncError || 'Cloud Sync'}
+                  className={`inline-flex items-center justify-center w-8 h-8 rounded-full border ${
+                    syncStatus === 'offline' && syncError
+                      ? 'bg-[#B8543B]/12 border-[#B8543B]/35 text-[#8E3B27]'
+                      : 'bg-[#FAF7F0] border-[#E4DAC7] text-[#4F5D2F]'
+                  }`}
+                >
+                  <Cloud className="w-3.5 h-3.5" />
+                </span>
+              )}
+              {user?.photoURL ? (
+                <img
+                  src={user.photoURL}
+                  alt={user.displayName || 'Student'}
+                  className="w-8 h-8 rounded-full border border-[#E4DAC7] object-cover"
+                />
+              ) : (
+                <span className="w-8 h-8 rounded-full bg-[#4F5D2F]/14 border border-[#4F5D2F]/25 text-xs font-semibold text-[#3A4620] flex items-center justify-center">
+                  {userInitial}
+                </span>
+              )}
+              <button
+                type="button"
+                onClick={handleSignOut}
+                className="inline-flex items-center justify-center w-8 h-8 rounded-full bg-[#FAF7F0] border border-[#E4DAC7] text-[#8E3B27] hover:border-[#B8543B] cursor-pointer"
+                title={user ? `Sign out (${user.email})` : 'Exit Local Mode'}
+                aria-label="Sign Out"
+              >
+                <LogOut className="w-3.5 h-3.5" />
+              </button>
+            </div>
+
+            {/* Tablet-only Sign Out pill (hidden on mobile & lg) */}
             <button
               type="button"
               onClick={handleSignOut}
-              className="lg:hidden inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-[#FAF7F0] border border-[#E4DAC7] text-xs font-semibold text-[#8E3B27] hover:border-[#B8543B] cursor-pointer"
+              className="hidden md:inline-flex lg:hidden items-center gap-1.5 px-3 py-1.5 rounded-full bg-[#FAF7F0] border border-[#E4DAC7] text-xs font-semibold text-[#8E3B27] hover:border-[#B8543B] cursor-pointer"
               title="Sign Out"
             >
               <LogOut className="w-3.5 h-3.5" />
@@ -654,7 +696,8 @@ export default function App() {
             </button>
           </div>
 
-          <div className="flex items-center justify-between lg:justify-end gap-2">
+          {/* Desktop / Tablet Top Navigation Bar */}
+          <div className="hidden md:flex items-center justify-between lg:justify-end gap-2">
             <nav className="no-scrollbar flex items-center gap-1.5 overflow-x-auto pb-0.5 lg:pb-0">
               {visibleTabs.map((tab) => {
                 const Icon = tab.icon;
@@ -691,7 +734,7 @@ export default function App() {
       </header>
 
       {/* Main Content Container */}
-      <main className="relative z-10 flex-1 w-full max-w-7xl mx-auto px-4 sm:px-6 pt-6 pb-4">
+      <main className="relative z-10 flex-1 w-full max-w-7xl mx-auto px-3.5 sm:px-6 pt-4 sm:pt-6 pb-2">
         <AnimatePresence mode="wait">
           {activeTab === 'dashboard' && (
             <motion.div
@@ -795,7 +838,42 @@ export default function App() {
         </AnimatePresence>
       </main>
 
-      <FooterBadge />
+      <FooterBadge className="pb-24 md:pb-6" />
+
+      {/* Mobile Fixed Frosted-Cream Bottom Navigation Bar */}
+      <nav
+        aria-label="Mobile Navigation"
+        className="fixed bottom-0 inset-x-0 z-40 md:hidden backdrop-blur-md bg-[#FAF7F0]/92 border-t border-[#E4DAC7] pb-[env(safe-area-inset-bottom)] shadow-[0_-8px_24px_-12px_rgba(58,70,32,0.12)]"
+      >
+        <div
+          className="grid items-center px-1.5 py-1.5"
+          style={{
+            gridTemplateColumns: `repeat(${visibleTabs.length}, minmax(0, 1fr))`,
+          }}
+        >
+          {visibleTabs.map((tab) => {
+            const Icon = tab.icon;
+            const isActive = activeTab === tab.id;
+            return (
+              <button
+                key={tab.id}
+                type="button"
+                onClick={() => setActiveTab(tab.id)}
+                className={`flex flex-col items-center justify-center gap-0.5 py-1.5 px-1 rounded-xl transition-colors cursor-pointer ${
+                  isActive
+                    ? 'text-[#3A4620] bg-[#4F5D2F]/12 font-semibold'
+                    : 'text-[#5C6152] hover:text-[#1F2418]'
+                }`}
+              >
+                <Icon className={`w-4 h-4 ${isActive ? 'text-[#4F5D2F]' : ''}`} />
+                <span className="text-[10px] leading-tight truncate max-w-full">
+                  {tab.mobileLabel || tab.label}
+                </span>
+              </button>
+            );
+          })}
+        </div>
+      </nav>
 
       {/* Extra / Makeup Class Modal */}
       <AnimatePresence>
@@ -817,7 +895,7 @@ export default function App() {
             initial={{ opacity: 0, y: 20, scale: 0.96 }}
             animate={{ opacity: 1, y: 0, scale: 1 }}
             exit={{ opacity: 0, y: 12 }}
-            className={`fixed bottom-5 right-5 z-50 max-w-sm px-4 py-3 rounded-2xl shadow-lg border flex items-center gap-2.5 text-xs font-semibold ${
+            className={`fixed bottom-20 md:bottom-5 right-4 left-4 sm:left-auto z-50 sm:max-w-sm px-4 py-3 rounded-2xl shadow-lg border flex items-center gap-2.5 text-xs font-semibold ${
               toast.tone === 'error'
                 ? 'bg-[#B8543B] text-[#FAF7F0] border-[#8E3B27]'
                 : 'bg-[#3A4620] text-[#FAF7F0] border-[#4F5D2F]'

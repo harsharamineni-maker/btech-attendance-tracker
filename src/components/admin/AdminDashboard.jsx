@@ -528,8 +528,72 @@ service cloud.firestore {
         </div>
       ) : null}
 
-      {/* Sortable Student Table */}
-      <div className="editorial-card rounded-3xl overflow-hidden">
+      {/* Mobile Stacked Student Cards (< md) */}
+      <div className="md:hidden space-y-2.5">
+        {loading ? (
+          <div className="editorial-card rounded-2xl p-6 text-center text-xs text-[#5C6152]">
+            Loading student records from Cloud Firestore…
+          </div>
+        ) : filteredAndSorted.length === 0 ? (
+          <div className="editorial-card rounded-2xl p-6 text-center text-xs text-[#5C6152]">
+            No matching student records found.
+          </div>
+        ) : (
+          filteredAndSorted.map((row) => {
+            const lowestMeta =
+              STATUS_COLORS[row.lowestStatus] || STATUS_COLORS.unlogged;
+            return (
+              <button
+                key={row.uid}
+                type="button"
+                onClick={() => setSelectedStudent(row)}
+                className="w-full text-left editorial-card rounded-2xl p-4 space-y-2.5 active:scale-[0.99] transition-transform cursor-pointer"
+              >
+                <div className="flex items-start justify-between gap-2.5">
+                  <div className="flex items-center gap-2.5 min-w-0">
+                    {row.photoURL ? (
+                      <img
+                        src={row.photoURL}
+                        alt=""
+                        className="w-9 h-9 rounded-full object-cover border border-[#E4DAC7] shrink-0"
+                      />
+                    ) : (
+                      <div className="w-9 h-9 rounded-full bg-[#4F5D2F]/15 text-[#3A4620] text-xs font-semibold flex items-center justify-center shrink-0">
+                        {row.name.slice(0, 2).toUpperCase()}
+                      </div>
+                    )}
+                    <div className="min-w-0">
+                      <p className="text-sm font-semibold text-[#1F2418] truncate">
+                        {row.name}
+                      </p>
+                      <p className="text-[11px] text-[#5C6152] truncate">{row.branch}</p>
+                    </div>
+                  </div>
+                  {row.dangerCount > 0 && (
+                    <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-mono-num font-semibold bg-[#B8543B]/14 text-[#8E3B27] border border-[#B8543B]/25 shrink-0">
+                      {row.dangerCount} &lt;75%
+                    </span>
+                  )}
+                </div>
+
+                <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-[#E4DAC7]/70 text-xs">
+                  <span className="inline-flex items-center px-2.5 py-0.5 rounded-full bg-[#F4EFE6] border border-[#E4DAC7] font-mono-num font-semibold text-[#3A4620]">
+                    Subjects ≥75%: {row.safeCount}/{row.trackedCount}
+                  </span>
+                  <span className="font-mono-num font-semibold" style={{ color: lowestMeta.hex }}>
+                    {row.lowestPct !== null
+                      ? `Lowest: ${row.lowestCode ? `${row.lowestCode} · ` : ''}${row.lowestPct.toFixed(1)}%`
+                      : 'No logs yet'}
+                  </span>
+                </div>
+              </button>
+            );
+          })
+        )}
+      </div>
+
+      {/* Desktop Sortable Student Table (md+) */}
+      <div className="hidden md:block editorial-card rounded-3xl overflow-hidden">
         <div className="overflow-x-auto">
           <table className="w-full text-left border-collapse min-w-[780px]">
             <thead>

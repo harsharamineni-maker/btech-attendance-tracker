@@ -26,7 +26,7 @@ export default function AttendanceOrbCanvas({
   showSelector = false,
   selectedSubjectId = null,
   onSelectSubject = null,
-  heightClass = 'h-[280px] sm:h-[310px]',
+  heightClass = 'h-[250px] sm:h-[300px] md:h-[340px]',
 }) {
   const containerRef = useRef(null);
   const targetStateRef = useRef({
@@ -72,8 +72,9 @@ export default function AttendanceOrbCanvas({
     const width = container.clientWidth || 340;
     const height = container.clientHeight || 290;
 
+    const getCameraZ = (w) => (w < 380 ? 7.05 : w < 640 ? 6.6 : 6.2);
     const camera = new THREE.PerspectiveCamera(40, width / height, 0.1, 50);
-    camera.position.set(0, 0, 6.2);
+    camera.position.set(0, 0, getCameraZ(width));
 
     renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
     renderer.setSize(width, height);
@@ -277,7 +278,9 @@ export default function AttendanceOrbCanvas({
       interaction.isDragging = true;
       interaction.lastX = e.clientX;
       interaction.lastY = e.clientY;
-      container.setPointerCapture?.(e.pointerId);
+      if (e.pointerType !== 'touch') {
+        container.setPointerCapture?.(e.pointerId);
+      }
     };
 
     const onPointerMove = (e) => {
@@ -328,6 +331,7 @@ export default function AttendanceOrbCanvas({
       const w = container.clientWidth || 340;
       const h = container.clientHeight || 290;
       camera.aspect = w / h;
+      camera.position.z = getCameraZ(w);
       camera.updateProjectionMatrix();
       renderer.setSize(w, h);
     };
@@ -518,7 +522,7 @@ export default function AttendanceOrbCanvas({
       <div className={`relative w-full ${heightClass} select-none`}>
         <div
           ref={containerRef}
-          className="w-full h-full cursor-grab active:cursor-grabbing touch-none"
+          className="w-full h-full cursor-grab active:cursor-grabbing touch-pan-y"
           title="Drag or flick to spin the 3D Attendance Astrolabe"
         />
 
@@ -533,7 +537,7 @@ export default function AttendanceOrbCanvas({
 
         {/* Center HUD Readout Badge */}
         <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center">
-          <div className="px-4 py-2.5 rounded-2xl bg-[#FAF7F0]/90 backdrop-blur-md border border-[#E4DAC7] shadow-sm text-center max-w-[205px]">
+          <div className="px-3.5 sm:px-4 py-2 sm:py-2.5 rounded-2xl bg-[#FAF7F0]/90 backdrop-blur-md border border-[#E4DAC7] shadow-sm text-center max-w-[210px]">
             <p className="text-[10px] uppercase tracking-[0.16em] text-[#5C6152] font-semibold truncate">
               {hudTopLabel}
             </p>
@@ -548,25 +552,25 @@ export default function AttendanceOrbCanvas({
                 className="inline-block w-2 h-2 rounded-full shrink-0"
                 style={{ backgroundColor: statusMeta.hex }}
               />
-              <span className="text-[11px] font-medium text-[#1F2418] truncate">
+              <span className="text-[11px] font-medium text-[#1F2418] truncate max-w-[175px]">
                 {hudSubline || `${statusMeta.label} · ${targetPercentage}% min`}
               </span>
             </div>
           </div>
         </div>
 
-        <span className="pointer-events-none absolute bottom-1 left-1/2 -translate-x-1/2 text-[10px] uppercase tracking-[0.15em] text-[#5C6152]/80">
+        <span className="pointer-events-none absolute bottom-1 left-1/2 -translate-x-1/2 whitespace-nowrap text-[10px] uppercase tracking-[0.15em] text-[#5C6152]/80">
           Flick or Drag 3D Astrolabe
         </span>
       </div>
 
-      {/* Subject-Wise 3D Focus Selector */}
+      {/* Subject-Wise 3D Focus Selector (horizontally scrollable on mobile) */}
       {showSelector && onSelectSubject && satellites.length > 0 && (
-        <div className="flex items-center justify-center gap-1.5 flex-wrap pt-1">
+        <div className="flex items-center justify-start sm:justify-center sm:flex-wrap gap-1.5 overflow-x-auto no-scrollbar snap-x px-1 pt-1">
           <button
             type="button"
             onClick={() => cycleSubject(-1)}
-            className="p-1.5 rounded-full bg-[#F4EFE6] border border-[#E4DAC7] text-[#3A4620] hover:border-[#4F5D2F] cursor-pointer"
+            className="hidden sm:inline-flex p-1.5 rounded-full bg-[#F4EFE6] border border-[#E4DAC7] text-[#3A4620] hover:border-[#4F5D2F] cursor-pointer shrink-0"
             title="Previous subject"
           >
             <ChevronLeft className="w-3.5 h-3.5" />
@@ -575,7 +579,7 @@ export default function AttendanceOrbCanvas({
           <button
             type="button"
             onClick={() => onSelectSubject(null)}
-            className={`px-2.5 py-1 rounded-full text-[11px] font-semibold border transition-colors cursor-pointer ${
+            className={`shrink-0 snap-start px-3 py-1.5 sm:py-1 rounded-full text-[11px] font-semibold border transition-colors cursor-pointer whitespace-nowrap ${
               selectedSubjectId === null
                 ? 'bg-[#4F5D2F] text-[#FAF7F0] border-[#3A4620]'
                 : 'bg-[#F4EFE6] text-[#3A4620] border-[#E4DAC7] hover:border-[#4F5D2F]'
@@ -592,7 +596,7 @@ export default function AttendanceOrbCanvas({
                 key={sat.id}
                 type="button"
                 onClick={() => onSelectSubject(active ? null : sat.id)}
-                className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-mono-num font-semibold border transition-colors cursor-pointer ${
+                className={`shrink-0 snap-start inline-flex items-center gap-1.5 px-3 py-1.5 sm:py-1 rounded-full text-[11px] font-mono-num font-semibold border transition-colors cursor-pointer whitespace-nowrap ${
                   active
                     ? 'bg-[#3A4620] text-[#FAF7F0] border-[#3A4620]'
                     : 'bg-[#FAF7F0] text-[#1F2418] border-[#E4DAC7] hover:border-[#4F5D2F]'
@@ -600,7 +604,7 @@ export default function AttendanceOrbCanvas({
                 title={`Inspect ${sat.name} in 3D`}
               >
                 <span
-                  className="w-1.5 h-1.5 rounded-full"
+                  className="w-1.5 h-1.5 rounded-full shrink-0"
                   style={{ backgroundColor: dotColor }}
                 />
                 <span>{sat.code}</span>
@@ -611,7 +615,7 @@ export default function AttendanceOrbCanvas({
           <button
             type="button"
             onClick={() => cycleSubject(1)}
-            className="p-1.5 rounded-full bg-[#F4EFE6] border border-[#E4DAC7] text-[#3A4620] hover:border-[#4F5D2F] cursor-pointer"
+            className="hidden sm:inline-flex p-1.5 rounded-full bg-[#F4EFE6] border border-[#E4DAC7] text-[#3A4620] hover:border-[#4F5D2F] cursor-pointer shrink-0"
             title="Next subject"
           >
             <ChevronRight className="w-3.5 h-3.5" />
@@ -621,7 +625,7 @@ export default function AttendanceOrbCanvas({
             <button
               type="button"
               onClick={() => onSelectSubject(null)}
-              className="inline-flex items-center gap-1 px-2 py-1 rounded-full text-[10px] font-medium text-[#5C6152] hover:text-[#1F2418] cursor-pointer"
+              className="shrink-0 snap-start inline-flex items-center gap-1 px-2.5 py-1.5 sm:py-1 rounded-full text-[10px] font-medium text-[#5C6152] hover:text-[#1F2418] cursor-pointer whitespace-nowrap"
               title="Reset to All Subjects"
             >
               <RotateCcw className="w-3 h-3" />

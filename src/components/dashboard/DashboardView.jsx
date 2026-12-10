@@ -148,11 +148,11 @@ export default function DashboardView({
       />
 
       {/* Hero Row: Interactive 3D Subject Astrolabe + Strictly Subject-Wise KPIs */}
-      <div ref={orbSectionRef} className="grid grid-cols-1 lg:grid-cols-12 gap-5">
+      <div ref={orbSectionRef} className="grid grid-cols-1 lg:grid-cols-12 gap-4 sm:gap-5">
         <motion.div
           initial={{ opacity: 0, y: 12 }}
           animate={{ opacity: 1, y: 0 }}
-          className="lg:col-span-7 editorial-card-elevated rounded-3xl p-5 sm:p-6 flex flex-col justify-between gap-4"
+          className="lg:col-span-7 editorial-card-elevated rounded-3xl p-4 sm:p-6 flex flex-col justify-between gap-4"
         >
           <div className="flex flex-col sm:flex-row items-center gap-5">
             <div className="w-full sm:w-[58%] shrink-0">
@@ -258,13 +258,13 @@ export default function DashboardView({
         </motion.div>
 
         {/* Right Analytics Column: Streak + Most Critical Subject Spotlight */}
-        <div className="lg:col-span-5 flex flex-col gap-5">
+        <div className="lg:col-span-5 grid grid-cols-2 lg:flex lg:flex-col gap-3 sm:gap-5">
           {/* Attendance Streak Widget */}
           <motion.div
             initial={{ opacity: 0, y: 12 }}
             animate={{ opacity: 1, y: 0 }}
             transition={{ delay: 0.05 }}
-            className="editorial-card rounded-3xl p-5 flex items-center justify-between gap-4"
+            className="col-span-2 editorial-card rounded-3xl p-4 sm:p-5 flex items-center justify-between gap-4"
           >
             <div>
               <p className="text-[11px] uppercase tracking-[0.15em] text-[#5C6152] font-semibold">
@@ -292,7 +292,7 @@ export default function DashboardView({
             initial={{ opacity: 0, y: 12 }}
             animate={{ opacity: 1, y: 0 }}
             transition={{ delay: 0.1 }}
-            className="editorial-card rounded-3xl p-5 flex-1 flex flex-col justify-between gap-3"
+            className="col-span-2 editorial-card rounded-3xl p-4 sm:p-5 flex-1 flex flex-col justify-between gap-3"
           >
             <div className="flex items-center justify-between">
               <span className="text-[11px] uppercase tracking-[0.15em] text-[#5C6152] font-semibold">
@@ -346,14 +346,14 @@ export default function DashboardView({
       </div>
 
       {/* Today's Interactive Schedule */}
-      <section className="editorial-card rounded-3xl p-5 sm:p-6 space-y-4">
+      <section className="editorial-card rounded-3xl p-4 sm:p-6 space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-3">
-          <div className="flex items-center gap-2.5">
-            <div className="p-2 rounded-xl bg-[#4F5D2F]/12 text-[#4F5D2F]">
+          <div className="flex items-center gap-2.5 min-w-0">
+            <div className="p-2 rounded-xl bg-[#4F5D2F]/12 text-[#4F5D2F] shrink-0">
               <CalendarClock className="w-5 h-5" />
             </div>
-            <div>
-              <h2 className="font-display text-xl font-semibold text-[#1F2418]">
+            <div className="min-w-0">
+              <h2 className="font-display text-lg sm:text-xl font-semibold text-[#1F2418]">
                 Today’s Interactive Schedule
               </h2>
               <p className="text-xs text-[#5C6152] font-mono-num">
@@ -374,7 +374,7 @@ export default function DashboardView({
           <button
             type="button"
             onClick={onOpenExtraModal}
-            className="inline-flex items-center gap-1.5 px-4 py-2 rounded-full bg-[#4F5D2F] text-[#FAF7F0] text-xs font-semibold hover:bg-[#3A4620] shadow-xs cursor-pointer"
+            className="w-full sm:w-auto inline-flex items-center justify-center gap-1.5 px-4 py-2.5 sm:py-2 rounded-full bg-[#4F5D2F] text-[#FAF7F0] text-xs font-semibold hover:bg-[#3A4620] shadow-xs cursor-pointer"
           >
             <PlusCircle className="w-3.5 h-3.5" />
             <span>Extra / Makeup Class</span>
@@ -466,7 +466,7 @@ export default function DashboardView({
                   key={ttEntry.id}
                   className="p-3.5 sm:p-4 rounded-2xl bg-[#F4EFE6]/75 border border-[#E4DAC7] flex flex-col md:flex-row md:items-center justify-between gap-3"
                 >
-                  <div className="flex items-start sm:items-center gap-3">
+                  <div className="flex items-start sm:items-center gap-3 min-w-0">
                     <div className="px-2.5 py-1.5 rounded-xl bg-[#FAF7F0] border border-[#E4DAC7] text-center shrink-0">
                       <p className="font-mono-num text-[11px] font-semibold text-[#3A4620]">
                         {slot?.startTime || '—'}
@@ -475,14 +475,18 @@ export default function DashboardView({
                         {weight}h block
                       </p>
                     </div>
-                    <div>
-                      <div className="flex items-center gap-2">
+                    <div className="min-w-0">
+                      <div className="flex flex-wrap items-center gap-1.5">
                         <span className="font-mono-num text-[11px] font-semibold text-[#4F5D2F]">
                           {sub.code}
                         </span>
-                        <span className="text-[11px] text-[#5C6152]">· {sub.type}</span>
+                        <span className="text-[11px] px-1.5 py-0.5 rounded bg-[#FAF7F0] border border-[#E4DAC7] text-[#5C6152]">
+                          {sub.type}
+                        </span>
                       </div>
-                      <p className="text-sm font-semibold text-[#1F2418]">{sub.name}</p>
+                      <p className="text-sm font-semibold text-[#1F2418] leading-snug mt-0.5 break-words">
+                        {sub.name}
+                      </p>
                     </div>
                   </div>
 

@@ -29,7 +29,12 @@ export default function AntigravityDotsCanvas({ className = '' }) {
     resize();
 
     const colors = ['#4F5D2F', '#8E9B6E', '#C98A2E', '#3A4620'];
-    const dotCount = Math.min(90, Math.max(48, Math.floor((width * height) / 15000)));
+    const isNarrowMobile = width < 640;
+    // Lighter grid spacing (~44–48px equivalent) on mobile for smooth 60fps battery-friendly motion
+    const spacing = isNarrowMobile ? 46 : 40;
+    const dotCount = isNarrowMobile
+      ? Math.min(36, Math.max(20, Math.floor((width * height) / (spacing * spacing * 3))))
+      : Math.min(90, Math.max(48, Math.floor((width * height) / 15000)));
     const dots = Array.from({ length: dotCount }, (_, i) => {
       const bx = Math.random() * width;
       const by = Math.random() * height;

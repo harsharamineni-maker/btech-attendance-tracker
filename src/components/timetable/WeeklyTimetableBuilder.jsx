@@ -15,6 +15,7 @@ export default function WeeklyTimetableBuilder({
   onOpenPdfDetector = null,
 }) {
   const [editingCell, setEditingCell] = useState(null);
+  const [activeMobileDay, setActiveMobileDay] = useState(DAYS_MON_SAT[0]);
   const [selectedSubjectId, setSelectedSubjectId] = useState(subjects[0]?.id || '');
   const [durationSlots, setDurationSlots] = useState(1);
   const [addingSlot, setAddingSlot] = useState(false);
@@ -141,7 +142,7 @@ export default function WeeklyTimetableBuilder({
               className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full text-xs font-semibold bg-[#4F5D2F] text-[#FAF7F0] hover:bg-[#3A4620] shadow-xs transition-colors cursor-pointer"
             >
               <FileUp className="w-3.5 h-3.5" />
-              <span>AI Import from PDF</span>
+              <span>AI Import PDF / Image</span>
             </button>
           )}
           <button
@@ -197,8 +198,133 @@ export default function WeeklyTimetableBuilder({
           Add at least one subject first so you can assign it to your weekly timetable.
         </div>
       ) : (
-        <div className="overflow-x-auto pb-2 -mx-1 px-1">
-          <table className="w-full min-w-[680px] border-separate border-spacing-1.5">
+        <>
+          {/* Mobile Day-Switcher List View (< md) */}
+          <div className="md:hidden space-y-3">
+            <div className="grid grid-cols-6 gap-1 p-1 rounded-2xl bg-[#F4EFE6] border border-[#E4DAC7]">
+              {DAYS_MON_SAT.map((day) => {
+                const count = (timetable[day] || []).length;
+                const isSelected = activeMobileDay === day;
+                return (
+                  <button
+                    key={day}
+                    type="button"
+                    onClick={() => setActiveMobileDay(day)}
+                    className={`py-2 px-1 rounded-xl text-center transition-all cursor-pointer ${
+                      isSelected
+                        ? 'bg-[#4F5D2F] text-[#FAF7F0] shadow-xs'
+                        : 'text-[#3A4620] hover:bg-[#FAF7F0]'
+                    }`}
+                  >
+                    <span className="block text-xs font-semibold">{day}</span>
+                    <span
+                      className={`block text-[10px] font-mono-num ${
+                        isSelected ? 'text-[#FAF7F0]/85' : 'text-[#5C6152]'
+                      }`}
+                    >
+                      {count}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+
+            <div className="space-y-2">
+              {timeSlots.map((slot, slotIdx) => {
+                const occ = getCellOccupancy(activeMobileDay, slotIdx);
+                if (occ && !occ.isHead) {
+                  return null;
+                }
+                if (occ && occ.isHead) {
+                  const sub = subjectMap[occ.entry.subjectId];
+                  const isLab = sub?.type === 'Lab' || occ.span > 1;
+                  return (
+                    <div
+                      key={`${activeMobileDay}_${slot.id}`}
+                      className={`p-3 rounded-2xl border flex items-center justify-between gap-2.5 ${
+                        isLab
+                          ? 'bg-[#4F5D2F]/12 border-[#4F5D2F]/35'
+                          : 'bg-[#FAF7F0] border-[#8E9B6E]/55'
+                      }`}
+                    >
+                      <button
+                        type="button"
+                        onClick={() => openCellEditor(activeMobileDay, slot.id)}
+                        className="flex-1 text-left min-w-0 cursor-pointer"
+                      >
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <span className="font-mono-num text-[11px] font-semibold text-[#5C6152]">
+                            {slot.label}
+                          </span>
+                          <span className="font-mono-num text-[11px] font-semibold px-1.5 py-0.5 rounded bg-[#E4DAC7]/60 text-[#3A4620]">
+                            {sub?.code || 'SUB'}
+                          </span>
+                        </div>
+                        <p className="text-sm font-semibold text-[#1F2418] truncate mt-0.5">
+                          {sub?.name || 'Unknown'}
+                        </p>
+                        <p className="text-[11px] text-[#5C6152]">
+                          {sub?.type} · {occ.span} slot{occ.span > 1 ? 's' : ''}
+                        </p>
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() => handleRemoveEntry(activeMobileDay, occ.entry.id)}
+                        className="p-2 rounded-xl text-[#5C6152] hover:text-[#B8543B] hover:bg-[#B8543B]/10 shrink-0 cursor-pointer"
+                        aria-label="Clear slot"
+                      >
+                        <Trash2 className="w-4 h-4" />
+                      </button>
+                    </div>
+                  );
+                }
+
+                return (
+                  <button
+                    key={`${activeMobileDay}_${slot.id}`}
+                    type="button"
+                    onClick={() => openCellEditor(activeMobileDay, slot.id)}
+                    className="w-full p-3 rounded-2xl border border-dashed border-[#E4DAC7] bg-[#FAF7F0]/70 hover:border-[#4F5D2F] flex items-center justify-between gap-2 cursor-pointer"
+                  >
+                    <div className="flex items-center gap-2.5 min-w-0">
+                      <span className="font-mono-num text-xs font-medium text-[#3A4620]">
+                        {slot.label}
+                      </span>
+                      <span className="text-xs text-[#8A8D80]">Tap to assign class</span>
+                    </div>
+                    <div className="flex items-center gap-1.5 shrink-0">
+                      {timeSlots.length > 1 && (
+                        <span
+                          role="button"
+                          tabIndex={0}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            handleDeleteSlot(slot.id);
+                          }}
+                          onKeyDown={(e) => {
+                            if (e.key === 'Enter') {
+                              e.stopPropagation();
+                              handleDeleteSlot(slot.id);
+                            }
+                          }}
+                          className="p-1.5 text-[#8A8D80] hover:text-[#B8543B]"
+                          title="Remove time slot"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </span>
+                      )}
+                      <Plus className="w-4 h-4 text-[#4F5D2F]" />
+                    </div>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          {/* Desktop / Tablet Full Mon–Sat Grid (md+) */}
+          <div className="hidden md:block overflow-x-auto pb-2 -mx-1 px-1">
+            <table className="w-full min-w-[680px] border-separate border-spacing-1.5">
             <thead>
               <tr>
                 <th className="w-32 text-left text-[11px] uppercase tracking-wider text-[#5C6152] font-semibold px-2 py-1.5">
@@ -303,14 +429,15 @@ export default function WeeklyTimetableBuilder({
               ))}
             </tbody>
           </table>
-        </div>
+          </div>
+        </>
       )}
 
       {/* Cell Assignment Modal */}
       {editingCell && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-[#1F2418]/35 backdrop-blur-xs">
-          <div className="w-full max-w-md editorial-card-elevated rounded-2xl p-5 space-y-4">
-            <div className="flex items-center justify-between">
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-[#1F2418]/35 backdrop-blur-xs">
+          <div className="w-[calc(100%-0.5rem)] max-w-md max-h-[88dvh] editorial-card-elevated rounded-2xl flex flex-col overflow-hidden">
+            <div className="px-5 pt-4 pb-3 border-b border-[#E4DAC7]/75 flex items-center justify-between shrink-0">
               <div>
                 <h4 className="font-display text-lg font-semibold text-[#1F2418]">
                   Assign {editingCell.day} Slot
@@ -328,71 +455,73 @@ export default function WeeklyTimetableBuilder({
               </button>
             </div>
 
-            <div className="space-y-2">
-              <label className="block text-xs font-medium text-[#3A4620]">Select Course</label>
-              <div className="grid grid-cols-1 gap-1.5 max-h-52 overflow-y-auto pr-1">
-                {subjects.map((sub) => {
-                  const active = selectedSubjectId === sub.id;
-                  return (
+            <div className="p-5 overflow-y-auto space-y-4 flex-1">
+              <div className="space-y-2">
+                <label className="block text-xs font-medium text-[#3A4620]">Select Course</label>
+                <div className="grid grid-cols-1 gap-1.5 max-h-52 overflow-y-auto pr-1">
+                  {subjects.map((sub) => {
+                    const active = selectedSubjectId === sub.id;
+                    return (
+                      <button
+                        key={sub.id}
+                        type="button"
+                        onClick={() => handleSelectSubjectInModal(sub.id)}
+                        className={`flex items-center justify-between px-3 py-2.5 rounded-xl border text-left transition-all cursor-pointer ${
+                          active
+                            ? 'bg-[#4F5D2F]/12 border-[#4F5D2F] text-[#1F2418]'
+                            : 'bg-[#F4EFE6]/65 border-[#E4DAC7] hover:border-[#8E9B6E]'
+                        }`}
+                      >
+                        <div className="flex items-center gap-2.5">
+                          <BookOpen className="w-4 h-4 text-[#4F5D2F] shrink-0" />
+                          <div>
+                            <p className="text-sm font-semibold leading-tight">{sub.name}</p>
+                            <p className="text-[11px] text-[#5C6152] font-mono-num">
+                              {sub.code} · {sub.type} ({sub.weight}h)
+                            </p>
+                          </div>
+                        </div>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              <div className="space-y-1.5">
+                <label className="block text-xs font-medium text-[#3A4620]">
+                  Block Duration (Slots)
+                </label>
+                <div className="flex gap-2">
+                  {[1, 2, 3].map((span) => (
                     <button
-                      key={sub.id}
+                      key={span}
                       type="button"
-                      onClick={() => handleSelectSubjectInModal(sub.id)}
-                      className={`flex items-center justify-between px-3 py-2.5 rounded-xl border text-left transition-all cursor-pointer ${
-                        active
-                          ? 'bg-[#4F5D2F]/12 border-[#4F5D2F] text-[#1F2418]'
-                          : 'bg-[#F4EFE6]/65 border-[#E4DAC7] hover:border-[#8E9B6E]'
+                      onClick={() => setDurationSlots(span)}
+                      className={`flex-1 py-2.5 sm:py-2 rounded-xl border text-xs font-medium transition-colors cursor-pointer ${
+                        durationSlots === span
+                          ? 'bg-[#4F5D2F] text-[#FAF7F0] border-[#3A4620]'
+                          : 'bg-[#F4EFE6] text-[#3A4620] border-[#E4DAC7] hover:border-[#4F5D2F]/50'
                       }`}
                     >
-                      <div className="flex items-center gap-2.5">
-                        <BookOpen className="w-4 h-4 text-[#4F5D2F] shrink-0" />
-                        <div>
-                          <p className="text-sm font-semibold leading-tight">{sub.name}</p>
-                          <p className="text-[11px] text-[#5C6152] font-mono-num">
-                            {sub.code} · {sub.type} ({sub.weight}h)
-                          </p>
-                        </div>
-                      </div>
+                      {span} {span === 1 ? 'Slot (1 hr)' : `Slots (${span} hrs)`}
                     </button>
-                  );
-                })}
+                  ))}
+                </div>
               </div>
             </div>
 
-            <div className="space-y-1.5">
-              <label className="block text-xs font-medium text-[#3A4620]">
-                Block Duration (Slots)
-              </label>
-              <div className="flex gap-2">
-                {[1, 2, 3].map((span) => (
-                  <button
-                    key={span}
-                    type="button"
-                    onClick={() => setDurationSlots(span)}
-                    className={`flex-1 py-2 rounded-xl border text-xs font-medium transition-colors cursor-pointer ${
-                      durationSlots === span
-                        ? 'bg-[#4F5D2F] text-[#FAF7F0] border-[#3A4620]'
-                        : 'bg-[#F4EFE6] text-[#3A4620] border-[#E4DAC7] hover:border-[#4F5D2F]/50'
-                    }`}
-                  >
-                    {span} {span === 1 ? 'Slot (1 hr)' : `Slots (${span} hrs)`}
-                  </button>
-                ))}
-              </div>
-            </div>
-
-            <div className="flex justify-end gap-2 pt-2">
+            <div className="px-5 py-3.5 border-t border-[#E4DAC7]/75 bg-[#FAF7F0]/90 flex justify-end gap-2 shrink-0">
               <button
                 type="button"
                 onClick={() => setEditingCell(null)}
-                className="px-4 py-2 rounded-xl text-xs font-medium text-[#5C6152] hover:bg-[#E4DAC7]/40 cursor-pointer"
+                className="px-4 py-2.5 sm:py-2 rounded-xl text-xs font-medium text-[#5C6152] hover:bg-[#E4DAC7]/40 cursor-pointer"
               >
                 Cancel
               </button>
               <button
                 type="button"
                 onClick={handleAssignCell}
-                className="px-5 py-2 rounded-xl text-xs font-semibold bg-[#4F5D2F] text-[#FAF7F0] hover:bg-[#3A4620] shadow-sm cursor-pointer"
+                className="px-5 py-2.5 sm:py-2 rounded-xl text-xs font-semibold bg-[#4F5D2F] text-[#FAF7F0] hover:bg-[#3A4620] shadow-sm cursor-pointer"
               >
                 Assign to Timetable
               </button>

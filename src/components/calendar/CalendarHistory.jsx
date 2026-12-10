@@ -189,11 +189,11 @@ export default function CalendarHistory({
             </div>
           </div>
 
-          <div className="grid grid-cols-7 gap-1.5 text-center">
+          <div className="grid grid-cols-7 gap-1 sm:gap-1.5 text-center">
             {WEEKDAYS.map((wd) => (
               <div
                 key={wd}
-                className="text-[11px] font-semibold uppercase tracking-wider text-[#5C6152] py-1"
+                className="text-[10px] sm:text-[11px] font-semibold uppercase tracking-wider text-[#5C6152] py-1"
               >
                 {wd}
               </div>
@@ -201,7 +201,7 @@ export default function CalendarHistory({
 
             {calendarCells.map((cell, idx) => {
               if (!cell) {
-                return <div key={`empty_${idx}`} className="h-11 sm:h-12" />;
+                return <div key={`empty_${idx}`} className="aspect-square sm:aspect-auto sm:h-12" />;
               }
               const summary = getDayLogSummary(state.logs[cell.iso]);
               const isSelected = selectedDate === cell.iso;
@@ -224,7 +224,7 @@ export default function CalendarHistory({
                       ? 'Semester End Date'
                       : undefined
                   }
-                  className={`relative h-11 sm:h-12 rounded-xl border flex flex-col items-center justify-center transition-all cursor-pointer ${
+                  className={`relative aspect-square sm:aspect-auto sm:h-12 rounded-xl border flex flex-col items-center justify-center transition-all cursor-pointer ${
                     isSelected
                       ? 'bg-[#4F5D2F] text-[#FAF7F0] border-[#3A4620] shadow-sm'
                       : holiday

@@ -5,6 +5,7 @@ export const STATUS_OPTIONS = [
   {
     id: 'present',
     label: 'Present',
+    mobileLabel: 'Present',
     short: 'P',
     icon: Check,
     activeClass: 'bg-[#4F5D2F] text-[#FAF7F0] border-[#3A4620] shadow-sm',
@@ -13,6 +14,7 @@ export const STATUS_OPTIONS = [
   {
     id: 'absent',
     label: 'Absent',
+    mobileLabel: 'Absent',
     short: 'A',
     icon: X,
     activeClass: 'bg-[#B8543B] text-[#FAF7F0] border-[#8E3B27] shadow-sm',
@@ -21,6 +23,7 @@ export const STATUS_OPTIONS = [
   {
     id: 'cancelled',
     label: 'Cancelled',
+    mobileLabel: 'Cancel',
     short: 'C',
     icon: Ban,
     activeClass: 'bg-[#5C6152] text-[#FAF7F0] border-[#3E4237] shadow-sm',
@@ -29,6 +32,7 @@ export const STATUS_OPTIONS = [
   {
     id: 'od',
     label: 'OD / Med',
+    mobileLabel: 'OD',
     short: 'OD',
     icon: ShieldCheck,
     activeClass: 'bg-[#C98A2E] text-[#FAF7F0] border-[#9C681B] shadow-sm',
@@ -42,7 +46,13 @@ export default function StatusPillGroup({
   compact = false,
 }) {
   return (
-    <div className="flex flex-wrap items-center gap-1.5">
+    <div
+      className={
+        compact
+          ? 'grid grid-cols-4 sm:flex sm:flex-wrap items-center gap-1.5 w-full sm:w-auto'
+          : 'grid grid-cols-4 sm:flex sm:flex-wrap items-center gap-1.5 w-full sm:w-auto'
+      }
+    >
       {STATUS_OPTIONS.map((opt) => {
         const Icon = opt.icon;
         const isActive = currentStatus === opt.id;
@@ -50,17 +60,28 @@ export default function StatusPillGroup({
           <motion.button
             key={opt.id}
             type="button"
-            whileTap={{ scale: 0.9 }}
+            whileTap={{ scale: 0.92 }}
             whileHover={{ y: -1.5, scale: 1.03 }}
             transition={{ type: 'spring', stiffness: 450, damping: 20 }}
             onClick={() => onSelect(isActive ? null : opt.id)}
             title={isActive ? `Clear ${opt.label}` : `Mark ${opt.label}`}
-            className={`inline-flex items-center gap-1 rounded-full border text-xs font-medium transition-colors cursor-pointer ${
-              compact ? 'px-2.5 py-1' : 'px-3 py-1.5'
+            className={`inline-flex items-center justify-center gap-1 rounded-xl sm:rounded-full border text-xs font-medium transition-colors cursor-pointer ${
+              compact
+                ? 'min-h-[38px] sm:min-h-0 px-2 sm:px-2.5 py-1'
+                : 'min-h-[42px] sm:min-h-0 px-1.5 sm:px-3 py-1.5'
             } ${isActive ? opt.activeClass : opt.idleClass}`}
           >
             <Icon className="w-3.5 h-3.5 shrink-0" />
-            <span>{compact ? opt.short : opt.label}</span>
+            {compact ? (
+              <span>{opt.short}</span>
+            ) : (
+              <>
+                <span className="sm:hidden text-[11px] font-semibold truncate">
+                  {opt.mobileLabel}
+                </span>
+                <span className="hidden sm:inline">{opt.label}</span>
+              </>
+            )}
           </motion.button>
         );
       })}

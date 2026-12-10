@@ -155,7 +155,7 @@ export default function OnboardingWizard({
   };
 
   return (
-    <div className="relative min-h-screen flex flex-col justify-between pt-6 px-4 sm:px-6 overflow-hidden">
+    <div className="relative min-h-[100dvh] flex flex-col justify-between pt-5 sm:pt-6 px-3.5 sm:px-6 overflow-x-clip">
       <AmbientHeroCanvas className="fixed inset-0 w-full h-full z-0 opacity-90" />
 
       <AnimatePresence>
@@ -217,8 +217,8 @@ export default function OnboardingWizard({
           </p>
         </motion.div>
 
-        {/* Stepper Pills */}
-        <div className="flex flex-wrap items-center justify-center gap-2 mb-6">
+        {/* Stepper Pills (compact numbered circles + active step on mobile, full labels on sm+) */}
+        <div className="flex flex-wrap items-center justify-center gap-1.5 sm:gap-2 mb-5 sm:mb-6">
           {STEPS.map((st) => {
             const Icon = st.icon;
             const isActive = step === st.id;
@@ -230,7 +230,7 @@ export default function OnboardingWizard({
                 onClick={() => {
                   if (st.id < step || (st.id === 3 && subjects.length > 0)) setStep(st.id);
                 }}
-                className={`inline-flex items-center gap-2 px-3.5 py-2 rounded-full text-xs font-medium border transition-all cursor-pointer ${
+                className={`inline-flex items-center gap-1.5 sm:gap-2 px-3 sm:px-3.5 py-2 rounded-full text-xs font-medium border transition-all cursor-pointer ${
                   isActive
                     ? 'bg-[#4F5D2F] text-[#FAF7F0] border-[#3A4620] shadow-sm'
                     : isDone
@@ -238,9 +238,21 @@ export default function OnboardingWizard({
                     : 'bg-[#FAF7F0]/75 text-[#5C6152] border-[#E4DAC7]'
                 }`}
               >
-                <Icon className="w-3.5 h-3.5" />
-                <span>
-                  {st.id}. {st.title}
+                <span
+                  className={`sm:hidden w-4 h-4 rounded-full text-[10px] font-mono-num font-bold flex items-center justify-center ${
+                    isActive
+                      ? 'bg-[#FAF7F0] text-[#3A4620]'
+                      : isDone
+                      ? 'bg-[#4F5D2F]/15 text-[#3A4620]'
+                      : 'bg-[#E4DAC7]/70 text-[#5C6152]'
+                  }`}
+                >
+                  {st.id}
+                </span>
+                <Icon className="hidden sm:inline w-3.5 h-3.5" />
+                <span className={isActive ? 'inline' : 'hidden sm:inline'}>
+                  <span className="hidden sm:inline">{st.id}. </span>
+                  {st.title}
                 </span>
               </button>
             );
@@ -250,7 +262,7 @@ export default function OnboardingWizard({
         {/* Main Wizard Card */}
         <motion.div
           layout
-          className="editorial-card-elevated rounded-3xl p-5 sm:p-8"
+          className="editorial-card-elevated rounded-3xl p-4 sm:p-8"
         >
           <AnimatePresence mode="wait">
             {step === 1 && (
@@ -280,7 +292,7 @@ export default function OnboardingWizard({
                       className="inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-[#FAF7F0] border border-[#4F5D2F]/40 text-[#3A4620] text-xs sm:text-sm font-semibold hover:border-[#4F5D2F] shadow-xs cursor-pointer"
                     >
                       <FileUp className="w-4 h-4 text-[#4F5D2F]" />
-                      <span>AI Detect from PDF</span>
+                      <span>AI Detect from PDF / Image</span>
                     </button>
                     <motion.button
                       type="button"
@@ -420,7 +432,7 @@ export default function OnboardingWizard({
               >
                 <div className="flex flex-wrap items-center justify-between gap-2 p-3.5 rounded-2xl bg-[#4F5D2F]/8 border border-[#4F5D2F]/20">
                   <p className="text-xs text-[#3A4620]">
-                    Have your college timetable PDF? Auto-extract courses and weekly slots instead of typing manually.
+                    Have your college timetable PDF or screenshot? Auto-extract courses and weekly slots with Vision AI instead of typing manually.
                   </p>
                   <button
                     type="button"
@@ -428,7 +440,7 @@ export default function OnboardingWizard({
                     className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full bg-[#4F5D2F] text-[#FAF7F0] text-xs font-semibold hover:bg-[#3A4620] cursor-pointer shrink-0"
                   >
                     <FileUp className="w-3.5 h-3.5" />
-                    <span>AI Import from PDF</span>
+                    <span>AI Import PDF / Image</span>
                   </button>
                 </div>
 

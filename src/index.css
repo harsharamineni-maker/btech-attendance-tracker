@@ -29,7 +29,7 @@
     background-image:
       radial-gradient(ellipse 85% 55% at 50% -10%, #F9F6EE 0%, rgba(244, 239, 230, 0.4) 55%, #EAE1D0 100%);
     color: #1F2418;
-    overflow-x: hidden;
+    overflow-x: clip;
   }
 
   h1, h2, h3, .font-display {
@@ -48,6 +48,15 @@
   option {
     background-color: #FAF7F0;
     color: #1F2418;
+  }
+}
+
+/* Prevent iOS Safari auto-zoom on mobile inputs/selects */
+@media (max-width: 767px) {
+  input:not([type="checkbox"]):not([type="radio"]),
+  select,
+  textarea {
+    font-size: 16px;
   }
 }
 

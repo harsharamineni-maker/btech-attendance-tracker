@@ -59,30 +59,31 @@ export default function ExtraClassModal({
   ];
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-[#1F2418]/40 backdrop-blur-xs">
+    <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-[#1F2418]/40 backdrop-blur-xs">
       <motion.div
         initial={{ opacity: 0, scale: 0.95, y: 8 }}
         animate={{ opacity: 1, scale: 1, y: 0 }}
         exit={{ opacity: 0, scale: 0.95 }}
-        className="w-full max-w-md editorial-card-elevated rounded-3xl p-6 space-y-5"
+        className="w-[calc(100%-1.5rem)] max-w-md max-h-[88dvh] editorial-card-elevated rounded-3xl flex flex-col overflow-hidden"
       >
-        <div className="flex items-center justify-between">
-          <div className="flex items-center gap-2">
-            <PlusCircle className="w-5 h-5 text-[#4F5D2F]" />
-            <h3 className="font-display text-xl font-semibold text-[#1F2418]">
+        <div className="px-5 sm:px-6 pt-5 pb-3.5 border-b border-[#E4DAC7]/75 flex items-center justify-between shrink-0">
+          <div className="flex items-center gap-2 min-w-0">
+            <PlusCircle className="w-5 h-5 text-[#4F5D2F] shrink-0" />
+            <h3 className="font-display text-lg sm:text-xl font-semibold text-[#1F2418] truncate">
               Log Extra / Makeup Class
             </h3>
           </div>
           <button
             type="button"
             onClick={onClose}
-            className="p-1.5 rounded-full hover:bg-[#E4DAC7]/50 text-[#5C6152] cursor-pointer"
+            className="p-1.5 rounded-full hover:bg-[#E4DAC7]/50 text-[#5C6152] cursor-pointer shrink-0"
           >
             <X className="w-4 h-4" />
           </button>
         </div>
 
-        <form onSubmit={handleSubmit} className="space-y-4">
+        <form onSubmit={handleSubmit} className="flex flex-col flex-1 min-h-0">
+          <div className="p-5 sm:p-6 overflow-y-auto space-y-4 flex-1">
           <div>
             <label className="block text-xs font-semibold text-[#3A4620] mb-1">Course</label>
             <select
@@ -185,17 +186,19 @@ export default function ExtraClassModal({
             />
           </div>
 
-          <div className="flex justify-end gap-2 pt-2">
+          </div>
+
+          <div className="px-5 sm:px-6 py-3.5 border-t border-[#E4DAC7]/75 bg-[#FAF7F0]/90 flex justify-end gap-2 shrink-0">
             <button
               type="button"
               onClick={onClose}
-              className="px-4 py-2 rounded-xl text-xs font-medium text-[#5C6152] hover:bg-[#E4DAC7]/40 cursor-pointer"
+              className="px-4 py-2.5 sm:py-2 rounded-xl text-xs font-medium text-[#5C6152] hover:bg-[#E4DAC7]/40 cursor-pointer"
             >
               Cancel
             </button>
             <button
               type="submit"
-              className="px-5 py-2 rounded-xl text-xs font-semibold bg-[#4F5D2F] text-[#FAF7F0] hover:bg-[#3A4620] shadow-sm cursor-pointer"
+              className="px-5 py-2.5 sm:py-2 rounded-xl text-xs font-semibold bg-[#4F5D2F] text-[#FAF7F0] hover:bg-[#3A4620] shadow-sm cursor-pointer"
             >
               Save Extra Class
             </button>

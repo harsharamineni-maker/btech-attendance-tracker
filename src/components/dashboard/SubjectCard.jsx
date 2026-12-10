@@ -55,12 +55,12 @@ export default function SubjectCard({
 
   return (
     <TiltCard
-      className={`p-5 flex flex-col justify-between gap-4 ${
+      className={`p-4 sm:p-5 flex flex-col justify-between gap-3.5 sm:gap-4 ${
         isInspected ? 'ring-2 ring-[#4F5D2F]/60' : ''
       }`}
     >
       {/* Header Row */}
-      <div className="flex items-start justify-between gap-3">
+      <div className="flex items-start justify-between gap-2.5 sm:gap-3">
         <div className="min-w-0">
           <div className="flex flex-wrap items-center gap-1.5 mb-1.5">
             <span className="font-mono-num text-[11px] font-semibold px-2 py-0.5 rounded-md bg-[#E4DAC7]/65 text-[#3A4620]">
@@ -70,7 +70,7 @@ export default function SubjectCard({
               {subject.type} · {subject.weight}h
             </span>
           </div>
-          <h3 className="font-display text-lg font-semibold text-[#1F2418] leading-snug">
+          <h3 className="font-display text-base sm:text-lg font-semibold text-[#1F2418] leading-snug line-clamp-2">
             {subject.name}
           </h3>
         </div>
@@ -136,36 +136,44 @@ export default function SubjectCard({
 
       {/* Semester Forecast Strip: Remaining Till End-Sem & Total Semester Sessions */}
       {typeof stats.totalSemesterSessions === 'number' && stats.totalSemesterSessions > 0 && (
-        <div className="rounded-xl px-3 py-2 bg-[#F4EFE6]/85 border border-[#E4DAC7]/90 space-y-1.5">
-          <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
-            <span className="font-mono-num font-semibold text-[#3A4620]">
-              {stats.totalRemainingSessions}{' '}
-              {subject.type === 'Lab'
-                ? stats.totalRemainingSessions === 1
-                  ? 'lab'
-                  : 'labs'
-                : 'left'}
-              {subject.weight > 1 ? ` · ${stats.totalRemainingHours} hrs` : ' left'}
-              <span className="font-normal text-[#5C6152]">
-                {' '}
-                of {stats.totalSemesterSessions} total
-              </span>
-            </span>
-            <span
-              className={`font-mono-num font-medium ${
-                stats.endSemSkipsLeftSessions < 0
-                  ? 'text-[#B8543B]'
-                  : stats.endSemSkipsLeftSessions === 0
-                  ? 'text-[#C98A2E]'
-                  : 'text-[#4F5D2F]'
-              }`}
-            >
-              {stats.endSemSkipsLeftSessions >= 0
-                ? `End-sem budget: ${stats.endSemSkipsLeftSessions} skip${
-                    stats.endSemSkipsLeftSessions === 1 ? '' : 's'
-                  } left`
-                : `Over budget by ${Math.abs(stats.endSemSkipsLeftSessions)}`}
-            </span>
+        <div className="rounded-xl px-3 py-2.5 bg-[#F4EFE6]/85 border border-[#E4DAC7]/90 space-y-2">
+          <div className="grid grid-cols-3 gap-2 text-center sm:text-left">
+            <div className="min-w-0">
+              <p className="text-[10px] uppercase tracking-wider text-[#5C6152]">Remaining</p>
+              <p className="font-mono-num text-[11px] font-semibold text-[#3A4620] truncate">
+                {stats.totalRemainingSessions}{' '}
+                {subject.type === 'Lab'
+                  ? stats.totalRemainingSessions === 1
+                    ? 'lab'
+                    : 'labs'
+                  : 'left'}
+                {subject.weight > 1 ? ` · ${stats.totalRemainingHours}h` : ''}
+              </p>
+            </div>
+            <div className="min-w-0">
+              <p className="text-[10px] uppercase tracking-wider text-[#5C6152]">Total Sem</p>
+              <p className="font-mono-num text-[11px] font-semibold text-[#1F2418] truncate">
+                {stats.totalSemesterSessions} classes
+              </p>
+            </div>
+            <div className="min-w-0 sm:text-right">
+              <p className="text-[10px] uppercase tracking-wider text-[#5C6152]">End Budget</p>
+              <p
+                className={`font-mono-num text-[11px] font-semibold truncate ${
+                  stats.endSemSkipsLeftSessions < 0
+                    ? 'text-[#B8543B]'
+                    : stats.endSemSkipsLeftSessions === 0
+                    ? 'text-[#C98A2E]'
+                    : 'text-[#4F5D2F]'
+                }`}
+              >
+                {stats.endSemSkipsLeftSessions >= 0
+                  ? `${stats.endSemSkipsLeftSessions} skip${
+                      stats.endSemSkipsLeftSessions === 1 ? '' : 's'
+                    }`
+                  : `-${Math.abs(stats.endSemSkipsLeftSessions)} over`}
+              </p>
+            </div>
           </div>
 
           {stats.isRecoveryImpossible && (

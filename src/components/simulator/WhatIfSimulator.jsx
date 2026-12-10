@@ -207,7 +207,7 @@ export default function WhatIfSimulator({ state, baselineSummary }) {
   const simLowest = simulatedSummary.lowestSubject;
 
   return (
-    <div className="space-y-6">
+    <div className="flex flex-col gap-5 sm:gap-6">
       {/* Top Subject-Wise Drop Warning / Safe Banner */}
       {skippedCount + attendedCount > 0 && (
         <div
@@ -251,9 +251,9 @@ export default function WhatIfSimulator({ state, baselineSummary }) {
         </div>
       )}
 
-      {/* Top Simulator Summary & 3D Projected Subject Astrolabe */}
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
-        <div className="lg:col-span-5 editorial-card-elevated rounded-3xl p-5 flex flex-col items-center justify-center">
+      {/* Top Simulator Summary & 3D Projected Subject Astrolabe (below selector on mobile, top on lg+) */}
+      <div className="order-2 lg:order-1 grid grid-cols-1 lg:grid-cols-12 gap-4 sm:gap-5">
+        <div className="lg:col-span-5 editorial-card-elevated rounded-3xl p-4 sm:p-5 flex flex-col items-center justify-center">
           <AttendanceOrbCanvas
             percentage={simulatedSummary.eligibilityRatioPct}
             status={simulatedSummary.status}
@@ -377,25 +377,27 @@ export default function WhatIfSimulator({ state, baselineSummary }) {
                     )}
                   </div>
 
-                  <div className="mt-2 flex items-center justify-between text-xs font-mono-num">
-                    <span className="text-[#5C6152]">
-                      {before.percentage !== null ? `${before.percentage.toFixed(1)}%` : '—'}
-                    </span>
-                    <ArrowRight className="w-3 h-3 text-[#5C6152]" />
-                    <span className="font-semibold" style={{ color: afterMeta.hex }}>
-                      {after.percentage !== null ? `${after.percentage.toFixed(1)}%` : '—'}
-                    </span>
-                  </div>
+                  <div className="mt-2.5 flex items-center justify-between gap-2">
+                    <div className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-[#FAF7F0] border border-[#E4DAC7] text-xs font-mono-num">
+                      <span className="text-[#5C6152]">
+                        {before.percentage !== null ? `${before.percentage.toFixed(1)}%` : '—'}
+                      </span>
+                      <ArrowRight className="w-3 h-3 text-[#5C6152] shrink-0" />
+                      <span className="font-semibold" style={{ color: afterMeta.hex }}>
+                        {after.percentage !== null ? `${after.percentage.toFixed(1)}%` : '—'}
+                      </span>
+                    </div>
 
-                  {after.total > 0 && (
-                    <p className="text-[11px] text-[#5C6152] mt-1">
-                      {after.percentage + 1e-9 >= after.targetPct
-                        ? after.safeSkipsSessions > 0
-                          ? `Safe skips left: ${after.safeSkipsSessions}`
-                          : 'On the edge (0 skips)'
-                        : `Must attend next ${after.mustAttendSessions}`}
-                    </p>
-                  )}
+                    {after.total > 0 && (
+                      <p className="text-[11px] text-[#5C6152] truncate">
+                        {after.percentage + 1e-9 >= after.targetPct
+                          ? after.safeSkipsSessions > 0
+                            ? `${after.safeSkipsSessions} skips left`
+                            : '0 skips left'
+                          : `Need +${after.mustAttendSessions}`}
+                      </p>
+                    )}
+                  </div>
                 </motion.div>
               );
             })}
@@ -403,8 +405,8 @@ export default function WhatIfSimulator({ state, baselineSummary }) {
         </div>
       </div>
 
-      {/* Upcoming 14-Day Schedule Selector */}
-      <section className="editorial-card rounded-3xl p-5 sm:p-6 space-y-4">
+      {/* Upcoming 14-Day Schedule Selector (above Before/After on mobile, below on lg+) */}
+      <section className="order-1 lg:order-2 editorial-card rounded-3xl p-4 sm:p-6 space-y-4">
         <div className="flex items-center gap-2">
           <CalendarX className="w-4 h-4 text-[#4F5D2F]" />
           <h3 className="font-display text-lg font-semibold text-[#1F2418]">

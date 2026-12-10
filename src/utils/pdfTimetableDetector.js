@@ -956,14 +956,16 @@ export function materializeSchedule(
   { countTutorialsWithLectures = false } = {}
 ) {
   const subjectByKey = new Map();
+  const slotById = Object.fromEntries((detection.timeSlots || []).map((s) => [s.id, s]));
 
-  detection.rawEntries.forEach((entry) => {
+  (detection.rawEntries || []).forEach((entry) => {
     const effectiveType =
       countTutorialsWithLectures && entry.type === 'Tutorial' ? 'Lecture' : entry.type;
     const key = `${entry.code}::${effectiveType}`;
+    const conf = entry.confidence || 'high';
 
     if (!subjectByKey.has(key)) {
-      const baseName = entry.name || entry.code;
+      const baseName = entry.baseName || entry.name || entry.code;
       let displayName = baseName;
       if (effectiveType === 'Tutorial' && !/\btutorial\b/i.test(baseName)) {
         displayName = `${baseName} (Tutorial)`;
@@ -986,7 +988,21 @@ export function materializeSchedule(
         weight,
         initialAttended: 0,
         initialTotal: 0,
+        hasLowConfidence: conf !== 'high',
+        confidence: conf,
+        reasons: entry.reason ? [entry.reason] : [],
       });
+    } else {
+      const existing = subjectByKey.get(key);
+      if (conf !== 'high') {
+        existing.hasLowConfidence = true;
+        if (conf === 'low' || existing.confidence === 'high') {
+          existing.confidence = conf;
+        }
+        if (entry.reason && !existing.reasons.includes(entry.reason)) {
+          existing.reasons.push(entry.reason);
+        }
+      }
     }
   });
 
@@ -999,7 +1015,7 @@ export function materializeSchedule(
     Sat: [],
   };
 
-  detection.rawEntries.forEach((entry, idx) => {
+  (detection.rawEntries || []).forEach((entry, idx) => {
     if (!DAYS_MON_SAT.includes(entry.day)) return;
     const effectiveType =
       countTutorialsWithLectures && entry.type === 'Tutorial' ? 'Lecture' : entry.type;
@@ -1012,97 +1028,500 @@ export function materializeSchedule(
     );
     if (alreadySame) return;
 
+    const slot = slotById[entry.slotId];
     timetable[entry.day].push({
       id: `tt_pdf_${entry.day.toLowerCase()}_${idx + 1}`,
       slotId: entry.slotId,
       subjectId: sub.id,
       durationSlots: Math.max(1, Number(entry.durationSlots) || 1),
       customWeight: sub.weight > 1 && (Number(entry.durationSlots) || 1) === 1 ? sub.weight : null,
+      room: entry.room || null,
+      confidence: entry.confidence || 'high',
+      reason: entry.reason || null,
+      slotLabel: slot?.label || null,
     });
   });
 
   return {
+    mode: detection.mode || 'local',
     strategy: detection.strategy,
-    confidence: detection.confidence,
+    detectedFormat: detection.detectedFormat || null,
+    confidence: detection.confidence || 'high',
+    fallbackNotice: detection.fallbackNotice || null,
+    warnings: Array.isArray(detection.warnings) ? detection.warnings : [],
+    detectedBatchesOrSections: Array.isArray(detection.detectedBatchesOrSections)
+      ? detection.detectedBatchesOrSections
+      : [],
     semesterDates: detection.semesterDates || null,
-    rawEntries: detection.rawEntries,
+    rawEntries: detection.rawEntries || [],
     subjects: [...subjectByKey.values()],
-    timeSlots: detection.timeSlots,
+    timeSlots: detection.timeSlots || [],
     timetable,
   };
 }
 
 /**
- * Optional Gemini AI parser for scanned or non-standard timetable PDFs.
+ * Compress an HTMLCanvasElement or HTMLImageElement to JPEG (<= maxDim on longest side, quality 0.82).
  */
-async function detectWithGeminiAI(file, extractedText, apiKey) {
-  const arrayBuffer = await file.arrayBuffer();
-  const bytes = new Uint8Array(arrayBuffer);
-  let binary = '';
-  for (let i = 0; i < bytes.byteLength; i += 1) {
-    binary += String.fromCharCode(bytes[i]);
-  }
-  const base64Pdf = btoa(binary);
+function compressSourceToJpeg(source, srcWidth, srcHeight, maxDim = 1600, quality = 0.82) {
+  const scale = Math.min(1, maxDim / Math.max(1, srcWidth, srcHeight));
+  const targetW = Math.max(1, Math.round(srcWidth * scale));
+  const targetH = Math.max(1, Math.round(srcHeight * scale));
 
-  const prompt = `You are a B.Tech college timetable extraction AI. Extract the weekly Mon-Sat class schedule, time slots, subjects, and semester dates from this PDF.
-Return ONLY valid JSON (no markdown fences) with this exact structure:
-{
-  "semesterDates": { "semesterStart": "YYYY-MM-DD", "semesterEnd": "YYYY-MM-DD" },
-  "timeSlots": [{ "id": "slot_1", "label": "08:00 – 08:55", "startTime": "08:00", "endTime": "08:55" }],
-  "rawEntries": [{ "day": "Mon", "slotId": "slot_1", "code": "CSLA102", "name": "Data Structures and Program Design - I", "type": "Lecture", "weight": 1, "durationSlots": 1 }]
+  const canvas = document.createElement('canvas');
+  canvas.width = targetW;
+  canvas.height = targetH;
+  const ctx = canvas.getContext('2d');
+  // White backdrop ensures transparent PNGs render cleanly as JPEG
+  ctx.fillStyle = '#FFFFFF';
+  ctx.fillRect(0, 0, targetW, targetH);
+  ctx.drawImage(source, 0, 0, targetW, targetH);
+
+  const dataUrl = canvas.toDataURL('image/jpeg', quality);
+  return {
+    dataUrl,
+    imageBase64: dataUrl.split(',')[1] || '',
+    mimeType: 'image/jpeg',
+  };
 }
-Rules:
-- Keep Lectures, Tutorials, and Labs as separate entries even when they share the same course code.
-- Exclude Lunch/Break slots and ignore Note:/Source: footer lines.
-- For >= 90 minute lab blocks, set type="Lab" and weight=2 (or hours).
-- Use 24-hour HH:MM format for startTime and endTime.
-${extractedText ? `\nExtracted text context:\n${extractedText.slice(0, 6000)}` : ''}`;
 
-  const response = await fetch(
-    `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${encodeURIComponent(
-      apiKey.trim()
-    )}`,
+function loadImageFile(file) {
+  return new Promise((resolve, reject) => {
+    const url = URL.createObjectURL(file);
+    const img = new Image();
+    img.onload = () => {
+      URL.revokeObjectURL(url);
+      resolve(img);
+    };
+    img.onerror = () => {
+      URL.revokeObjectURL(url);
+      reject(new Error('Could not decode uploaded image file.'));
+    };
+    img.src = url;
+  });
+}
+
+function extractPageTokensAndText(textContent, viewportHeight) {
+  const tokens = [];
+  textContent.items.forEach((item) => {
+    const str = (item.str || '').replace(/\s+/g, ' ').trim();
+    if (!str) return;
+    const [, , , , tx, ty] = item.transform;
+    const x = tx;
+    const y = viewportHeight - ty;
+    const width = Math.max(6, item.width || str.length * 5);
+    const height = Math.max(8, item.height || 10);
+    tokens.push({
+      str,
+      x,
+      y,
+      cx: x + width / 2,
+      cy: y,
+      width,
+      height,
+    });
+  });
+
+  tokens.sort((a, b) => (Math.abs(a.y - b.y) < 3.5 ? a.x - b.x : a.y - b.y));
+  const merged = [];
+  for (const tok of tokens) {
+    const prev = merged[merged.length - 1];
+    if (
+      prev &&
+      Math.abs(prev.y - tok.y) < 3.5 &&
+      tok.x - (prev.x + prev.width) >= -2 &&
+      tok.x - (prev.x + prev.width) <= 7
+    ) {
+      prev.str = `${prev.str} ${tok.str}`.replace(/\s+/g, ' ').trim();
+      prev.width = tok.x + tok.width - prev.x;
+      prev.cx = prev.x + prev.width / 2;
+    } else {
+      merged.push({ ...tok });
+    }
+  }
+
+  const lines = groupTokensIntoLines(merged);
+  const extractedText = lines.map((l) => l.text).join('\n');
+  return { tokens: merged, extractedText };
+}
+
+/**
+ * Prepare an uploaded PDF or image screenshot for preview, optional page picking, and Vision AI analysis.
+ */
+export async function prepareTimetableUpload(file) {
+  if (!file) throw new Error('No file provided.');
+  const nameLower = (file.name || '').toLowerCase();
+  const isPdf = file.type === 'application/pdf' || nameLower.endsWith('.pdf');
+  const isImage =
+    file.type.startsWith('image/') ||
+    /\.(png|jpe?g|webp)$/i.test(nameLower);
+
+  if (!isPdf && !isImage) {
+    throw new Error('Unsupported file format. Upload a .pdf timetable or .png / .jpg / .webp screenshot.');
+  }
+
+  if (isImage) {
+    const img = await loadImageFile(file);
+    const compressed = compressSourceToJpeg(img, img.naturalWidth || img.width, img.naturalHeight || img.height, 1600, 0.82);
+    return {
+      kind: 'image',
+      fileName: file.name || 'timetable-screenshot.jpg',
+      totalPages: 1,
+      pages: [
+        {
+          pageNumber: 1,
+          previewUrl: compressed.dataUrl,
+          imageBase64: compressed.imageBase64,
+          mimeType: compressed.mimeType,
+          extractedText: '',
+        },
+      ],
+      rawPdfPages: null,
+      pdfBytes: null,
+    };
+  }
+
+  const buffer = await file.arrayBuffer();
+  const pdfBytes = new Uint8Array(buffer);
+  const pdf = await pdfjsLib.getDocument({ data: pdfBytes.slice() }).promise;
+  const maxRenderPages = Math.min(pdf.numPages, 12);
+  const pages = [];
+
+  for (let p = 1; p <= maxRenderPages; p += 1) {
+    const page = await pdf.getPage(p);
+    const baseVp = page.getViewport({ scale: 1 });
+    const textContent = await page.getTextContent();
+    const { tokens, extractedText } = extractPageTokensAndText(textContent, baseVp.height);
+
+    // Render crisp thumbnail preview (~460px max side)
+    const thumbScale = Math.min(1.4, 460 / Math.max(1, baseVp.width, baseVp.height));
+    const thumbVp = page.getViewport({ scale: thumbScale });
+    const thumbCanvas = document.createElement('canvas');
+    thumbCanvas.width = Math.max(1, Math.round(thumbVp.width));
+    thumbCanvas.height = Math.max(1, Math.round(thumbVp.height));
+    const thumbCtx = thumbCanvas.getContext('2d');
+    thumbCtx.fillStyle = '#FFFFFF';
+    thumbCtx.fillRect(0, 0, thumbCanvas.width, thumbCanvas.height);
+    await page.render({ canvasContext: thumbCtx, viewport: thumbVp }).promise;
+    const previewUrl = thumbCanvas.toDataURL('image/jpeg', 0.78);
+
+    pages.push({
+      pageNumber: p,
+      width: baseVp.width,
+      height: baseVp.height,
+      tokens,
+      extractedText,
+      previewUrl,
+    });
+  }
+
+  return {
+    kind: 'pdf',
+    fileName: file.name || 'timetable.pdf',
+    totalPages: pdf.numPages,
+    pages,
+    rawPdfPages: pages,
+    pdfBytes,
+  };
+}
+
+/**
+ * Encode up to 4 selected pages into <=1600px JPEG base64 payloads for /api/parse-timetable.
+ */
+async function encodeSelectedPagesForVision(prepared, selectedPageNumbers) {
+  if (prepared.kind === 'image') {
+    const p = prepared.pages[0];
+    return [
+      {
+        pageNumber: 1,
+        imageBase64: p.imageBase64,
+        mimeType: p.mimeType,
+        extractedText: p.extractedText || '',
+      },
+    ];
+  }
+
+  const chosen = (selectedPageNumbers?.length
+    ? selectedPageNumbers
+    : prepared.pages.slice(0, 2).map((p) => p.pageNumber)
+  ).slice(0, 4);
+
+  const pdf = await pdfjsLib.getDocument({ data: prepared.pdfBytes.slice() }).promise;
+  const encoded = [];
+
+  for (const pageNo of chosen) {
+    const pageMeta = prepared.pages.find((p) => p.pageNumber === pageNo);
+    const page = await pdf.getPage(pageNo);
+    const baseVp = page.getViewport({ scale: 1 });
+    const renderScale = Math.min(2.5, 1600 / Math.max(1, baseVp.width, baseVp.height));
+    const vp = page.getViewport({ scale: renderScale });
+
+    const canvas = document.createElement('canvas');
+    canvas.width = Math.max(1, Math.round(vp.width));
+    canvas.height = Math.max(1, Math.round(vp.height));
+    const ctx = canvas.getContext('2d');
+    ctx.fillStyle = '#FFFFFF';
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+    await page.render({ canvasContext: ctx, viewport: vp }).promise;
+
+    const compressed = compressSourceToJpeg(canvas, canvas.width, canvas.height, 1600, 0.82);
+    encoded.push({
+      pageNumber: pageNo,
+      imageBase64: compressed.imageBase64,
+      mimeType: compressed.mimeType,
+      extractedText: pageMeta?.extractedText || '',
+    });
+  }
+
+  return encoded;
+}
+
+function normalizeClock24(rawTime) {
+  if (!rawTime || typeof rawTime !== 'string') return null;
+  const cleaned = rawTime.trim().toUpperCase();
+  const m = cleaned.match(/(\d{1,2})[:.](\d{2})\s*(AM|PM)?/i);
+  if (!m) return null;
+  let hh = parseInt(m[1], 10);
+  const mm = parseInt(m[2], 10);
+  const ampm = (m[3] || '').toUpperCase();
+  if (Number.isNaN(hh) || Number.isNaN(mm) || mm > 59) return null;
+  if (ampm === 'PM' && hh < 12) hh += 12;
+  if (ampm === 'AM' && hh === 12) hh = 0;
+  if (hh > 23) return null;
+  return {
+    hhmm: `${String(hh).padStart(2, '0')}:${String(mm).padStart(2, '0')}`,
+    minutes: hh * 60 + mm,
+  };
+}
+
+/**
+ * Post-validate, deduplicate, sort timeSlots chronologically, and normalize Gemini Vision AI JSON.
+ */
+export function normalizeVisionResponse(
+  aiJson,
+  { countTutorialsWithLectures = false } = {}
+) {
+  const subjectsMetaByKey = new Map();
+  const subjectsMetaByCode = new Map();
+
+  (Array.isArray(aiJson?.subjects) ? aiJson.subjects : []).forEach((s) => {
+    const code = (s?.code || '').replace(/\s+/g, '').toUpperCase();
+    const type = ['Lecture', 'Tutorial', 'Lab'].includes(s?.type) ? s.type : 'Lecture';
+    const name = (s?.name || code || 'Course').trim();
+    const weight = Math.max(1, Math.min(4, Number(s?.weight) || (type === 'Lab' ? 2 : 1)));
+    if (!code) return;
+    const meta = { code, name, type, weight };
+    subjectsMetaByKey.set(`${code}::${type}`, meta);
+    if (!subjectsMetaByCode.has(code)) subjectsMetaByCode.set(code, meta);
+  });
+
+  const normalizedEntries = [];
+  const dedupeSet = new Set();
+  const slotByLabel = new Map();
+
+  (Array.isArray(aiJson?.entries) ? aiJson.entries : []).forEach((ent) => {
+    const day = DAYS_MON_SAT.find((d) => d.toLowerCase() === String(ent?.day || '').slice(0, 3).toLowerCase());
+    if (!day) return;
+
+    const start = normalizeClock24(ent?.startTime);
+    let end = normalizeClock24(ent?.endTime);
+    if (!start) return;
+    if (!end || end.minutes <= start.minutes) {
+      const fallbackMins = start.minutes + 55;
+      end = {
+        hhmm: `${String(Math.floor(fallbackMins / 60) % 24).padStart(2, '0')}:${String(
+          fallbackMins % 60
+        ).padStart(2, '0')}`,
+        minutes: fallbackMins,
+      };
+    }
+
+    const durationMinutes = Math.max(30, end.minutes - start.minutes);
+    const code = (ent?.subjectCode || '').replace(/\s+/g, '').toUpperCase() || makeShortCode(ent?.subjectName || 'COURSE');
+    let type = ['Lecture', 'Tutorial', 'Lab'].includes(ent?.type) ? ent.type : 'Lecture';
+    if (durationMinutes >= 90 && type === 'Lecture' && !/\blecture\b/i.test(ent?.subjectName || '')) {
+      type = 'Lab';
+    }
+
+    const matchedMeta =
+      subjectsMetaByKey.get(`${code}::${type}`) || subjectsMetaByCode.get(code);
+    const name = (ent?.subjectName || matchedMeta?.name || code).trim();
+    const weight =
+      type === 'Lab'
+        ? Math.max(2, Number(ent?.weight) || Math.round(durationMinutes / 60) || 2)
+        : Math.max(1, Number(ent?.weight) || 1);
+
+    const dedupeKey = `${day}|${start.hhmm}|${code}|${type}`;
+    if (dedupeSet.has(dedupeKey)) return;
+    dedupeSet.add(dedupeKey);
+
+    const label = `${start.hhmm} – ${end.hhmm}`;
+    if (!slotByLabel.has(label)) {
+      slotByLabel.set(label, {
+        label,
+        startTime: start.hhmm,
+        endTime: end.hhmm,
+        minutesStart: start.minutes,
+        minutesEnd: end.minutes,
+        durationMinutes,
+      });
+    }
+
+    normalizedEntries.push({
+      day,
+      slotLabel: label,
+      code,
+      name,
+      type,
+      weight,
+      durationSlots: 1,
+      durationMinutes,
+      room: ent?.room || null,
+      confidence: ['high', 'medium', 'low'].includes(ent?.confidence) ? ent.confidence : 'high',
+      reason: ent?.reason || null,
+    });
+  });
+
+  if (normalizedEntries.length === 0) {
+    throw new Error(
+      'No Mon–Sat class sessions could be detected from the selected pages. Check your page selection or batch filter.'
+    );
+  }
+
+  const sortedSlots = [...slotByLabel.values()].sort((a, b) =>
+    a.minutesStart !== b.minutesStart
+      ? a.minutesStart - b.minutesStart
+      : a.minutesEnd - b.minutesEnd
+  );
+
+  const timeSlots = sortedSlots.map((s, idx) => ({
+    id: `slot_ai_${idx + 1}`,
+    label: s.label,
+    startTime: s.startTime,
+    endTime: s.endTime,
+    durationMinutes: s.durationMinutes,
+  }));
+
+  const slotIdByLabel = Object.fromEntries(timeSlots.map((s) => [s.label, s.id]));
+  const rawEntries = normalizedEntries.map((ent) => ({
+    ...ent,
+    slotId: slotIdByLabel[ent.slotLabel],
+  }));
+
+  const isoRegex = /^\d{4}-\d{2}-\d{2}$/;
+  const semesterStart = isoRegex.test(aiJson?.semesterStart || '') ? aiJson.semesterStart : null;
+  const semesterEnd = isoRegex.test(aiJson?.semesterEnd || '') ? aiJson.semesterEnd : null;
+  const semesterDates =
+    semesterStart || semesterEnd ? { semesterStart, semesterEnd } : null;
+
+  const formatLabels = {
+    grid: 'Grid Matrix',
+    list: 'Row List',
+    multi_column: 'Multi-Column List',
+    slot_matrix: 'Slot-Code Matrix',
+    screenshot: 'Screenshot',
+  };
+  const fmt = formatLabels[aiJson?.detectedFormat] || 'Universal Layout';
+
+  return materializeSchedule(
     {
+      mode: 'vision_ai',
+      strategy: `Vision AI · ${fmt}`,
+      detectedFormat: aiJson?.detectedFormat || 'screenshot',
+      confidence: rawEntries.some((e) => e.confidence === 'low')
+        ? 'medium'
+        : 'high',
+      warnings: Array.isArray(aiJson?.warnings) ? aiJson.warnings.filter(Boolean) : [],
+      detectedBatchesOrSections: Array.isArray(aiJson?.detectedBatchesOrSections)
+        ? aiJson.detectedBatchesOrSections.filter(Boolean)
+        : [],
+      semesterDates,
+      timeSlots,
+      rawEntries,
+    },
+    { countTutorialsWithLectures }
+  );
+}
+
+/**
+ * Analyze prepared PDF/image pages via /api/parse-timetable with graceful fallback
+ * to local spatial PDF parsing whenever AI Vision is unavailable (503/network error).
+ */
+export async function analyzePreparedTimetable(
+  prepared,
+  {
+    selectedPageNumbers = null,
+    studentFilter = '',
+    countTutorialsWithLectures = false,
+  } = {}
+) {
+  const chosenPages =
+    selectedPageNumbers && selectedPageNumbers.length > 0
+      ? selectedPageNumbers.slice(0, 4)
+      : prepared.pages.slice(0, 2).map((p) => p.pageNumber);
+
+  const encodedPages = await encodeSelectedPagesForVision(prepared, chosenPages);
+
+  let fallbackReason = '';
+  try {
+    const response = await fetch('/api/parse-timetable', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
-        contents: [
-          {
-            parts: [
-              { text: prompt },
-              {
-                inlineData: {
-                  mimeType: 'application/pdf',
-                  data: base64Pdf,
-                },
-              },
-            ],
-          },
-        ],
-        generationConfig: {
-          responseMimeType: 'application/json',
-        },
+        pages: encodedPages,
+        studentFilter: studentFilter.trim(),
       }),
-    }
-  );
+    });
 
-  if (!response.ok) {
-    const errText = await response.text();
-    throw new Error(`Gemini API error (${response.status}): ${errText.slice(0, 140)}`);
+    const data = await response.json().catch(() => ({}));
+    if (response.ok) {
+      return normalizeVisionResponse(data, { countTutorialsWithLectures });
+    }
+
+    fallbackReason = data?.error || `Server responded with ${response.status}`;
+    // If client explicitly sent invalid page count or >4MB payload, surface error directly
+    if (response.status === 400 || response.status === 413) {
+      throw new Error(fallbackReason);
+    }
+  } catch (err) {
+    if (
+      err?.message?.includes('Maximum 4 pages') ||
+      err?.message?.includes('4 MB limit') ||
+      err?.message?.includes('No Mon–Sat class sessions')
+    ) {
+      throw err;
+    }
+    fallbackReason = err?.message || 'Could not reach /api/parse-timetable';
   }
 
-  const data = await response.json();
-  const rawJson = data?.candidates?.[0]?.content?.parts?.[0]?.text;
-  if (!rawJson) throw new Error('Gemini AI returned an empty response.');
+  // Graceful fallback to local text-based PDF parser
+  if (prepared.kind === 'pdf' && prepared.rawPdfPages) {
+    const selectedRawPages = prepared.rawPdfPages.filter((p) =>
+      chosenPages.includes(p.pageNumber)
+    );
+    const hasText = selectedRawPages.some((p) => p.tokens && p.tokens.length > 0);
+    if (hasText) {
+      const localResult = detectTimetableFromPages(selectedRawPages, {
+        countTutorialsWithLectures,
+      });
+      return {
+        ...localResult,
+        mode: 'local_fallback',
+        fallbackNotice: 'AI Vision unavailable — fell back to local text parser.',
+        warnings: [
+          ...(localResult.warnings || []),
+          ...(fallbackReason ? [`Vision AI note: ${fallbackReason}`] : []),
+        ],
+      };
+    }
+    throw new Error(
+      `This PDF contains scanned images with no selectable text, and AI Vision is unavailable (${fallbackReason}). Configure GEMINI_API_KEY on the server to scan image PDFs.`
+    );
+  }
 
-  const parsed = JSON.parse(rawJson);
-  return materializeSchedule({
-    strategy: 'Gemini Vision AI PDF Extraction',
-    confidence: 'high',
-    semesterDates: parsed.semesterDates || null,
-    timeSlots: parsed.timeSlots || [],
-    rawEntries: parsed.rawEntries || [],
-  });
+  throw new Error(
+    `AI Vision is currently unavailable (${fallbackReason}). Configure GEMINI_API_KEY on the server to parse timetable screenshots.`
+  );
 }
 
 /**
@@ -1133,30 +1552,25 @@ export function detectTimetableFromPages(
 
   if (allTokens.length === 0) {
     throw new Error(
-      'This PDF appears to be a scanned image with no selectable text. Expand "Use Gemini AI" below and paste a Gemini API key to parse scanned PDFs.'
+      'This PDF appears to be a scanned image with no selectable text. Configure GEMINI_API_KEY on the server to parse scanned PDFs.'
     );
   }
 
   throw new Error(
-    'Could not automatically detect a Mon–Sat timetable in this PDF. Try a text-based timetable PDF or use the optional Gemini AI mode.'
+    'Could not automatically detect a Mon–Sat timetable in this PDF. Check your page selection or configure Vision AI on the server.'
   );
 }
 
 /**
- * Main entry point: extracts pages via PDF.js and runs multi-column / grid detection.
+ * Legacy/direct PDF convenience entry point.
  */
 export async function detectTimetableFromPdf(
   file,
-  { geminiApiKey = '', countTutorialsWithLectures = false } = {}
+  { studentFilter = '', countTutorialsWithLectures = false } = {}
 ) {
-  const pages = await extractPdfPages(file);
-  const allTokens = pages.flatMap((p) => p.tokens);
-  const allLines = pages.flatMap((p) => groupTokensIntoLines(p.tokens));
-  const rawText = allLines.map((l) => l.text).join('\n');
-
-  if (geminiApiKey && geminiApiKey.trim().length > 10) {
-    return detectWithGeminiAI(file, rawText, geminiApiKey);
-  }
-
-  return detectTimetableFromPages(pages, { countTutorialsWithLectures });
+  const prepared = await prepareTimetableUpload(file);
+  return analyzePreparedTimetable(prepared, {
+    studentFilter,
+    countTutorialsWithLectures,
+  });
 }
