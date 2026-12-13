@@ -59,9 +59,7 @@ export default function AmbientHeroCanvas({
     const camera = new THREE.PerspectiveCamera(40, width / height, 0.1, 100);
     camera.position.set(0, 0, 12.8);
 
-    renderer.setPixelRatio(
-      Math.min(window.devicePixelRatio || 1, isMobileViewport ? 1.25 : 1.75)
-    );
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.5));
     renderer.setSize(width, height);
     renderer.setClearColor(0x000000, 0);
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
@@ -106,19 +104,14 @@ export default function AmbientHeroCanvas({
       const mat = new THREE.MeshPhysicalMaterial({
         color: colorHex,
         emissive: emissiveHex,
-        emissiveIntensity: 0.08,
-        transmission: 0.88,
-        thickness: 1.6,
-        roughness: 0.08,
-        metalness: 0.0,
-        ior: 1.45,
-        clearcoat: 1.0,
-        clearcoatRoughness: 0.05,
-        iridescence: 0.35,
-        iridescenceIOR: 1.3,
-        envMapIntensity: 1.25,
+        emissiveIntensity: 0.1,
         transparent: true,
-        opacity: 0.9,
+        opacity: 0.48,
+        roughness: 0.08,
+        metalness: 0.08,
+        clearcoat: 1.0,
+        clearcoatRoughness: 0.06,
+        envMapIntensity: 1.4,
       });
       materials.push(mat);
       return mat;
@@ -130,12 +123,7 @@ export default function AmbientHeroCanvas({
     const honeyGold = makeLiquidGlassMaterial(0xdfc394, 0xf3e4c6);
 
     // 1. Fluid TorusKnot Liquid Ribbon (framed gently on upper-right edge)
-    const knotGeo = new THREE.TorusKnotGeometry(
-      1.05,
-      0.27,
-      isMobileViewport ? 72 : 120,
-      isMobileViewport ? 16 : 24
-    );
+    const knotGeo = new THREE.TorusKnotGeometry(1.05, 0.27, 72, 16);
     geometries.push(knotGeo);
     const knotMesh = new THREE.Mesh(knotGeo, sageOliveGlass);
     knotMesh.position.set(5.2, 1.65, -1.6);
@@ -154,7 +142,7 @@ export default function AmbientHeroCanvas({
     });
 
     // 2. Three Vertex-Morphing Sculpted Liquid Glass Droplets around viewport perimeter
-    const dropletDetail = isMobileViewport ? 4 : 5;
+    const dropletDetail = 2;
     const dropletSpecs = [
       {
         pos: [-5.1, -1.15, -1.4],
@@ -281,10 +269,9 @@ export default function AmbientHeroCanvas({
       if (!container) return;
       const w = container.clientWidth || window.innerWidth;
       const h = container.clientHeight || 520;
-      const mobile = w < 768;
       camera.aspect = w / h;
       camera.updateProjectionMatrix();
-      renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, mobile ? 1.25 : 1.75));
+      renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.5));
       renderer.setSize(w, h);
     };
     const resizeObserver = new ResizeObserver(handleResize);
@@ -294,17 +281,22 @@ export default function AmbientHeroCanvas({
     let isDisposed = false;
     let isInViewport = true;
     let isTabActive = typeof document !== 'undefined' ? !document.hidden : true;
+    let lastRenderTime = 0;
     const clock = new THREE.Clock();
     const cursorWorld = new THREE.Vector3();
+    const tempTargetOffset = new THREE.Vector3();
+    const tempScaleVec = new THREE.Vector3();
 
-    const animate = () => {
+    const animate = (nowMs = performance.now()) => {
       if (isDisposed || !isInViewport || !isTabActive) {
         rafId = 0;
         return;
       }
       rafId = requestAnimationFrame(animate);
+      // Throttle backdrop slightly (~45fps max) to keep scrolling silky smooth
+      if (nowMs - lastRenderTime < 22) return;
+      lastRenderTime = nowMs;
       const elapsed = clock.getElapsedTime();
-      const nowMs = performance.now();
 
       pointer.nx += (pointer.targetNx - pointer.nx) * 0.06;
       pointer.ny += (pointer.targetNy - pointer.ny) * 0.06;
@@ -349,7 +341,7 @@ export default function AmbientHeroCanvas({
         const idleY = Math.sin(elapsed * s.speed + s.phase) * s.amp;
         const scrollYOffset = scrollShift * s.depthSpeed;
 
-        const targetOffset = new THREE.Vector3(0, 0, 0);
+        tempTargetOffset.set(0, 0, 0);
 
         if (pointer.active) {
           const dx = s.basePos.x + idleX - cursorWorld.x;
@@ -357,9 +349,9 @@ export default function AmbientHeroCanvas({
           const dist = Math.hypot(dx, dy);
           if (dist < 4.4 && dist > 0.001) {
             const strength = (1 - dist / 4.4) * 0.8;
-            targetOffset.x += (dx / dist) * strength;
-            targetOffset.y += (dy / dist) * strength;
-            targetOffset.z += strength * 0.3;
+            tempTargetOffset.x += (dx / dist) * strength;
+            tempTargetOffset.y += (dy / dist) * strength;
+            tempTargetOffset.z += strength * 0.3;
           }
         }
 
@@ -374,14 +366,14 @@ export default function AmbientHeroCanvas({
           const band =
             Math.exp(-Math.pow(dist - waveRadius, 2) / 1.4) * Math.max(0, 1 - ageSec / 1.4);
           if (band > 0.01 && dist > 0.001) {
-            targetOffset.x += (dx / dist) * band * 0.7;
-            targetOffset.y += (dy / dist) * band * 0.7;
-            targetOffset.z += band * 0.45;
+            tempTargetOffset.x += (dx / dist) * band * 0.7;
+            tempTargetOffset.y += (dy / dist) * band * 0.7;
+            tempTargetOffset.z += band * 0.45;
             rippleScaleBoost += band * 0.09;
           }
         }
 
-        s.offset.lerp(targetOffset, 0.08);
+        s.offset.lerp(tempTargetOffset, 0.08);
         s.mesh.position.set(
           s.basePos.x + idleX + s.offset.x,
           s.basePos.y + idleY + s.offset.y + scrollYOffset,
@@ -389,7 +381,8 @@ export default function AmbientHeroCanvas({
         );
 
         const nextScale = s.baseScale * (1 + rippleScaleBoost);
-        s.mesh.scale.lerp(new THREE.Vector3(nextScale, nextScale, nextScale), 0.14);
+        tempScaleVec.setScalar(nextScale);
+        s.mesh.scale.lerp(tempScaleVec, 0.14);
 
         s.mesh.rotation.x += s.rotSpeed.x * 0.008;
         s.mesh.rotation.y += s.rotSpeed.y * 0.008 + pointer.nx * 0.0015;

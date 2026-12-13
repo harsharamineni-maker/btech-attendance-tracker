@@ -78,7 +78,7 @@ export default function AttendanceOrbCanvas({
     const camera = new THREE.PerspectiveCamera(40, width / height, 0.1, 50);
     camera.position.set(0, 0, getCameraZ(width));
 
-    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, width < 768 ? 1.5 : 2));
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, width < 768 ? 1.25 : 1.5));
     renderer.setSize(width, height);
     renderer.setClearColor(0x000000, 0);
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
@@ -114,22 +114,17 @@ export default function AttendanceOrbCanvas({
     const astrolabeGroup = new THREE.Group();
     scene.add(astrolabeGroup);
 
-    // 1. Outer Sculpted Blown-Crystal Optical Glass Dial Ring
-    const dialGeo = new THREE.TorusGeometry(2.02, 0.068, 24, 96);
+    // 1. Outer Sculpted Blown-Crystal Optical Glass Dial Ring (single-pass physical glass)
+    const dialGeo = new THREE.TorusGeometry(2.02, 0.068, 16, 64);
     const dialMat = new THREE.MeshPhysicalMaterial({
       color: 0xfbf7ee,
-      roughness: 0.06,
-      metalness: 0.0,
-      clearcoat: 1.0,
-      clearcoatRoughness: 0.04,
-      transmission: 0.9,
-      ior: 1.5,
-      thickness: 1.2,
-      iridescence: 0.25,
-      iridescenceIOR: 1.3,
-      envMapIntensity: 1.35,
       transparent: true,
-      opacity: 0.94,
+      opacity: 0.46,
+      roughness: 0.08,
+      metalness: 0.08,
+      clearcoat: 1.0,
+      clearcoatRoughness: 0.06,
+      envMapIntensity: 1.4,
     });
     const dialMesh = new THREE.Mesh(dialGeo, dialMat);
     astrolabeGroup.add(dialMesh);
@@ -180,21 +175,16 @@ export default function AttendanceOrbCanvas({
     astrolabeGroup.add(pinGroup);
 
     // 2. Inner Base Blown-Crystal Track Torus (wider inner opening for center lens)
-    const trackGeo = new THREE.TorusGeometry(1.62, 0.15, 28, 96);
+    const trackGeo = new THREE.TorusGeometry(1.62, 0.15, 20, 64);
     const trackMat = new THREE.MeshPhysicalMaterial({
       color: 0xf7f2e8,
-      roughness: 0.06,
-      metalness: 0.0,
-      clearcoat: 1.0,
-      clearcoatRoughness: 0.05,
-      transmission: 0.9,
-      ior: 1.5,
-      thickness: 1.2,
-      iridescence: 0.25,
-      iridescenceIOR: 1.3,
-      envMapIntensity: 1.3,
       transparent: true,
-      opacity: 0.88,
+      opacity: 0.44,
+      roughness: 0.08,
+      metalness: 0.08,
+      clearcoat: 1.0,
+      clearcoatRoughness: 0.06,
+      envMapIntensity: 1.4,
     });
     const trackMesh = new THREE.Mesh(trackGeo, trackMat);
     astrolabeGroup.add(trackMesh);
@@ -208,8 +198,8 @@ export default function AttendanceOrbCanvas({
     let progressGeo = new THREE.TorusGeometry(
       1.62,
       0.165,
-      32,
-      96,
+      22,
+      64,
       (initialPct / 100) * Math.PI * 2
     );
     const progressMat = new THREE.MeshPhysicalMaterial({
@@ -226,21 +216,19 @@ export default function AttendanceOrbCanvas({
     progressMesh.scale.y = -1;
     astrolabeGroup.add(progressMesh);
 
-    // 4. Inner Faceted Optical Crystal Core
+    // 4. Inner Faceted Optical Crystal Core (single-pass physical glass)
     const coreGeo = new THREE.IcosahedronGeometry(0.62, 1);
     const coreMat = new THREE.MeshPhysicalMaterial({
       color: 0xfaf7f0,
       emissive: currentColor,
       emissiveIntensity: 0.14,
-      roughness: 0.12,
-      metalness: 0.04,
-      clearcoat: 1.0,
-      clearcoatRoughness: 0.08,
-      transmission: 0.52,
-      ior: 1.4,
-      thickness: 0.7,
       transparent: true,
-      opacity: 0.9,
+      opacity: 0.56,
+      roughness: 0.08,
+      metalness: 0.08,
+      clearcoat: 1.0,
+      clearcoatRoughness: 0.06,
+      envMapIntensity: 1.4,
     });
     const coreMesh = new THREE.Mesh(coreGeo, coreMat);
     astrolabeGroup.add(coreMesh);
@@ -258,20 +246,17 @@ export default function AttendanceOrbCanvas({
     // 6. Jewel-Like Orbiting Liquid Glass Spheres (translucent outer glass + tinted luminous core)
     const satellitesGroup = new THREE.Group();
     astrolabeGroup.add(satellitesGroup);
-    const satShellGeo = new THREE.SphereGeometry(0.118, 20, 20);
-    const satCoreGeo = new THREE.SphereGeometry(0.066, 16, 16);
+    const satShellGeo = new THREE.SphereGeometry(0.118, 14, 14);
+    const satCoreGeo = new THREE.SphereGeometry(0.066, 12, 12);
     const satShellMat = new THREE.MeshPhysicalMaterial({
       color: 0xffffff,
-      roughness: 0.05,
-      metalness: 0.0,
-      clearcoat: 1.0,
-      clearcoatRoughness: 0.04,
-      transmission: 0.88,
-      ior: 1.48,
-      thickness: 0.35,
-      envMapIntensity: 1.4,
       transparent: true,
-      opacity: 0.92,
+      opacity: 0.45,
+      roughness: 0.08,
+      metalness: 0.08,
+      clearcoat: 1.0,
+      clearcoatRoughness: 0.06,
+      envMapIntensity: 1.4,
     });
     let satelliteNodes = [];
 
@@ -404,7 +389,7 @@ export default function AttendanceOrbCanvas({
       camera.aspect = w / h;
       camera.position.z = getCameraZ(w);
       camera.updateProjectionMatrix();
-      renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, w < 768 ? 1.5 : 2));
+      renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, w < 768 ? 1.25 : 1.5));
       renderer.setSize(w, h);
     };
     const resizeObserver = new ResizeObserver(handleResize);
@@ -418,15 +403,31 @@ export default function AttendanceOrbCanvas({
     let isDisposed = false;
     let isInViewport = true;
     let isTabActive = typeof document !== 'undefined' ? !document.hidden : true;
+    let lastRenderAt = 0;
     const clock = new THREE.Clock();
     const desiredRimColor = new THREE.Color(0x8e9b6e);
+    const tempSatColor = new THREE.Color();
+    const unitScaleVec = new THREE.Vector3(1, 1, 1);
+    const targetScaleVec = new THREE.Vector3(1, 1, 1);
 
-    const animate = () => {
+    const animate = (nowMs = performance.now()) => {
       if (isDisposed || !isInViewport || !isTabActive) {
         rafId = 0;
         return;
       }
       rafId = requestAnimationFrame(animate);
+
+      const isActiveMotion =
+        interaction.isDragging ||
+        interaction.isHovered ||
+        pulseProgress < 1 ||
+        Math.hypot(interaction.velX, interaction.velY) > 0.003;
+      const minIntervalMs = isActiveMotion ? 0 : 32; // ~30fps idle, 60fps active drag/pulse
+      if (minIntervalMs > 0 && nowMs - lastRenderAt < minIntervalMs) {
+        return;
+      }
+      lastRenderAt = nowMs;
+
       const dt = Math.min(0.05, clock.getDelta());
       const elapsed = clock.elapsedTime;
       const stateSnap = targetStateRef.current;
@@ -461,9 +462,9 @@ export default function AttendanceOrbCanvas({
           const node = satelliteNodes[i];
           node.status = sat.status;
           node.type = sat.type;
-          const targetCol = new THREE.Color(getSatelliteColorHex(sat));
-          node.mat.color.lerp(targetCol, 0.1);
-          node.mat.emissive.lerp(targetCol, 0.1);
+          tempSatColor.set(getSatelliteColorHex(sat));
+          node.mat.color.lerp(tempSatColor, 0.1);
+          node.mat.emissive.lerp(tempSatColor, 0.1);
           node.mat.emissiveIntensity = sat.status === 'danger' ? 0.38 : 0.18;
         }
       }
@@ -476,7 +477,7 @@ export default function AttendanceOrbCanvas({
           const pulse = 1.1 + Math.sin(elapsed * 4.5 + node.phase) * 0.22;
           node.sphere.scale.setScalar(pulse);
         } else {
-          node.sphere.scale.lerp(new THREE.Vector3(1, 1, 1), 0.1);
+          node.sphere.scale.lerp(unitScaleVec, 0.1);
         }
       }
 
@@ -490,8 +491,8 @@ export default function AttendanceOrbCanvas({
         const nextGeo = new THREE.TorusGeometry(
           1.62,
           0.165,
-          32,
-          96,
+          22,
+          64,
           (animatedPct / 100) * Math.PI * 2
         );
         progressMesh.geometry.dispose();
@@ -513,10 +514,8 @@ export default function AttendanceOrbCanvas({
       // Gentle scale breathe on hover + pulse bounce
       const pulseBounce = pulseProgress < 1 ? Math.sin(pulseProgress * Math.PI) * 0.045 : 0;
       const targetScale = (interaction.isHovered ? 1.04 : 1.0) + pulseBounce;
-      astrolabeGroup.scale.lerp(
-        new THREE.Vector3(targetScale, targetScale, targetScale),
-        0.1
-      );
+      targetScaleVec.setScalar(targetScale);
+      astrolabeGroup.scale.lerp(targetScaleVec, 0.1);
 
       // Physics momentum spin & gentle idle pose recovery
       if (!interaction.isDragging) {

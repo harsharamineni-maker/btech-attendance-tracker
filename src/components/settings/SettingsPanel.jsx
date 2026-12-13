@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react';
+import { lazy, Suspense, useRef, useState } from 'react';
 import {
   Bell,
   BellRing,
@@ -18,7 +18,9 @@ import {
 } from 'lucide-react';
 import { AnimatePresence } from 'framer-motion';
 import WeeklyTimetableBuilder from '../timetable/WeeklyTimetableBuilder';
-import PdfTimetableDetectorModal from '../timetable/PdfTimetableDetectorModal';
+const PdfTimetableDetectorModal = lazy(() =>
+  import('../timetable/PdfTimetableDetectorModal')
+);
 import {
   DAYS_MON_SAT,
   formatPrettyDate,
@@ -921,73 +923,75 @@ export default function SettingsPanel({
 
       <AnimatePresence>
         {showPdfDetector && (
-          <PdfTimetableDetectorModal
-            onClose={() => setShowPdfDetector(false)}
-            onApplyDetected={(detected) => {
-              onUpdateState((prev) => {
-                const existingByKey = new Map(
-                  prev.subjects.map((s) => [
-                    `${s.code.trim().toUpperCase()}::${s.type || 'Lecture'}`,
-                    s,
-                  ])
+          <Suspense fallback={null}>
+            <PdfTimetableDetectorModal
+              onClose={() => setShowPdfDetector(false)}
+              onApplyDetected={(detected) => {
+                onUpdateState((prev) => {
+                  const existingByKey = new Map(
+                    prev.subjects.map((s) => [
+                      `${s.code.trim().toUpperCase()}::${s.type || 'Lecture'}`,
+                      s,
+                    ])
+                  );
+                  const idRemap = {};
+                  const mergedSubjects = [...prev.subjects];
+
+                  detected.subjects.forEach((detSub) => {
+                    const subKey = `${detSub.code.trim().toUpperCase()}::${detSub.type || 'Lecture'}`;
+                    const existing = existingByKey.get(subKey);
+                    if (existing) {
+                      idRemap[detSub.id] = existing.id;
+                    } else {
+                      idRemap[detSub.id] = detSub.id;
+                      mergedSubjects.push(detSub);
+                    }
+                  });
+
+                  const remappedTimetable = {};
+                  DAYS_MON_SAT.forEach((day) => {
+                    remappedTimetable[day] = (detected.timetable[day] || []).map((entry) => ({
+                      ...entry,
+                      subjectId: idRemap[entry.subjectId] || entry.subjectId,
+                    }));
+                  });
+
+                  return {
+                    ...prev,
+                    profile: detected.semesterDates
+                      ? {
+                          ...prev.profile,
+                          semesterStart:
+                            detected.semesterDates.semesterStart || prev.profile.semesterStart,
+                          semesterEnd:
+                            detected.semesterDates.semesterEnd || prev.profile.semesterEnd,
+                        }
+                      : prev.profile,
+                    holidays:
+                      Array.isArray(detected.holidays) && detected.holidays.length > 0
+                        ? detected.holidays
+                        : prev.holidays,
+                    dayOverrides:
+                      detected.dayOverrides &&
+                      Object.keys(detected.dayOverrides).length > 0
+                        ? { ...(prev.dayOverrides || {}), ...detected.dayOverrides }
+                        : prev.dayOverrides,
+                    calendarEvents:
+                      Array.isArray(detected.calendarEvents) && detected.calendarEvents.length > 0
+                        ? detected.calendarEvents
+                        : prev.calendarEvents,
+                    subjects: mergedSubjects,
+                    timeSlots:
+                      detected.timeSlots?.length > 0 ? detected.timeSlots : prev.timeSlots,
+                    timetable: remappedTimetable,
+                  };
+                });
+                onShowToast(
+                  `Imported ${detected.subjects.length} courses & schedule!`
                 );
-                const idRemap = {};
-                const mergedSubjects = [...prev.subjects];
-
-                detected.subjects.forEach((detSub) => {
-                  const subKey = `${detSub.code.trim().toUpperCase()}::${detSub.type || 'Lecture'}`;
-                  const existing = existingByKey.get(subKey);
-                  if (existing) {
-                    idRemap[detSub.id] = existing.id;
-                  } else {
-                    idRemap[detSub.id] = detSub.id;
-                    mergedSubjects.push(detSub);
-                  }
-                });
-
-                const remappedTimetable = {};
-                DAYS_MON_SAT.forEach((day) => {
-                  remappedTimetable[day] = (detected.timetable[day] || []).map((entry) => ({
-                    ...entry,
-                    subjectId: idRemap[entry.subjectId] || entry.subjectId,
-                  }));
-                });
-
-                return {
-                  ...prev,
-                  profile: detected.semesterDates
-                    ? {
-                        ...prev.profile,
-                        semesterStart:
-                          detected.semesterDates.semesterStart || prev.profile.semesterStart,
-                        semesterEnd:
-                          detected.semesterDates.semesterEnd || prev.profile.semesterEnd,
-                      }
-                    : prev.profile,
-                  holidays:
-                    Array.isArray(detected.holidays) && detected.holidays.length > 0
-                      ? detected.holidays
-                      : prev.holidays,
-                  dayOverrides:
-                    detected.dayOverrides &&
-                    Object.keys(detected.dayOverrides).length > 0
-                      ? { ...(prev.dayOverrides || {}), ...detected.dayOverrides }
-                      : prev.dayOverrides,
-                  calendarEvents:
-                    Array.isArray(detected.calendarEvents) && detected.calendarEvents.length > 0
-                      ? detected.calendarEvents
-                      : prev.calendarEvents,
-                  subjects: mergedSubjects,
-                  timeSlots:
-                    detected.timeSlots?.length > 0 ? detected.timeSlots : prev.timeSlots,
-                  timetable: remappedTimetable,
-                };
-              });
-              onShowToast(
-                `Imported ${detected.subjects.length} courses & schedule!`
-              );
-            }}
-          />
+              }}
+            />
+          </Suspense>
         )}
       </AnimatePresence>
     </div>

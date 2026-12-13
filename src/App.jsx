@@ -1,4 +1,5 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { motion, AnimatePresence } from 'framer-motion';
 import {
   LayoutDashboard,
@@ -21,13 +22,23 @@ import LoginScreen from './components/auth/LoginScreen';
 import OnboardingWizard from './components/onboarding/OnboardingWizard';
 import DashboardView from './components/dashboard/DashboardView';
 import ExtraClassModal from './components/dashboard/ExtraClassModal';
-import WhatIfSimulator from './components/simulator/WhatIfSimulator';
-import CalendarHistory from './components/calendar/CalendarHistory';
-import SettingsPanel from './components/settings/SettingsPanel';
-import AdminDashboard from './components/admin/AdminDashboard';
 import FooterBadge from './components/ui/FooterBadge';
 import AmbientLightPools from './components/ui/AmbientLightPools';
 import NoticesDrawer from './components/notices/NoticesDrawer';
+
+const WhatIfSimulator = lazy(() => import('./components/simulator/WhatIfSimulator'));
+const CalendarHistory = lazy(() => import('./components/calendar/CalendarHistory'));
+const SettingsPanel = lazy(() => import('./components/settings/SettingsPanel'));
+const AdminDashboard = lazy(() => import('./components/admin/AdminDashboard'));
+
+function TabLoadingFallback() {
+  return (
+    <div className="glass-liquid-card rounded-3xl p-10 flex flex-col items-center justify-center gap-2.5 min-h-[260px]">
+      <Loader2 className="w-6 h-6 text-[#3F4F24] animate-spin" />
+      <p className="text-xs font-medium text-[#4A5042]">Loading view…</p>
+    </div>
+  );
+}
 import {
   doesNoticeMatchBranch,
   isNoticeExpired,
@@ -95,8 +106,10 @@ export default function App() {
   const cloudHydratedRef = useRef(false);
   const debounceTimerRef = useRef(null);
   const toastTimerRef = useRef(null);
+  const stateRef = useRef(state);
+  stateRef.current = state;
 
-  const showToast = (message, tone = 'info', actionLabel = null, onAction = null) => {
+  const showToast = useCallback((message, tone = 'info', actionLabel = null, onAction = null) => {
     if (toastTimerRef.current) {
       clearTimeout(toastTimerRef.current);
       toastTimerRef.current = null;
@@ -109,7 +122,17 @@ export default function App() {
     toastTimerRef.current = setTimeout(() => {
       setToast((curr) => (curr && curr.id === id ? null : curr));
     }, resolvedFn ? 6000 : 3400);
-  };
+  }, []);
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    setMobileProfileOpen(false);
+    try {
+      window.scrollTo({ top: 0, behavior: 'instant' });
+    } catch {
+      window.scrollTo(0, 0);
+    }
+  }, [activeTab]);
 
   useEffect(() => {
     if (!isFirebaseConfigured || !auth) {
@@ -360,9 +383,19 @@ export default function App() {
         state.profile,
         todayIso,
         state.holidays || [],
-        state.dayOverrides || {}
+        state.dayOverrides || {},
+        subjectSummary.subjectStatsMap
       ),
-    [state.subjects, state.logs, state.timetable, state.profile, todayIso, state.holidays, state.dayOverrides]
+    [
+      state.subjects,
+      state.logs,
+      state.timetable,
+      state.profile,
+      todayIso,
+      state.holidays,
+      state.dayOverrides,
+      subjectSummary.subjectStatsMap,
+    ]
   );
 
   const unmarkedClasses = useMemo(
@@ -477,151 +510,158 @@ export default function App() {
     });
   };
 
-  const handleQuickLogSubject = (subject, status) => {
-    setOrbPulseKey((k) => k + 1);
-    const semStart = state.profile?.semesterStart || '';
-    const semEnd = state.profile?.semesterEnd || '';
-    const isActiveSemDay =
-      (!semStart || todayIso >= semStart) &&
-      (!semEnd || todayIso <= semEnd) &&
-      !getHolidayForDate(todayIso, state.holidays || []);
+  const handleQuickLogSubject = useCallback(
+    (subject, status) => {
+      const curr = stateRef.current;
+      setOrbPulseKey((k) => k + 1);
+      const semStart = curr.profile?.semesterStart || '';
+      const semEnd = curr.profile?.semesterEnd || '';
+      const isActiveSemDay =
+        (!semStart || todayIso >= semStart) &&
+        (!semEnd || todayIso <= semEnd) &&
+        !getHolidayForDate(todayIso, curr.holidays || []);
 
-    const existingTodayLogs = state.logs[todayIso] || [];
-    let targetSlot = null;
-    if (isActiveSemDay) {
-      const slotIndexMap = Object.fromEntries(
-        (state.timeSlots || []).map((s, idx) => [s.id, idx])
-      );
-      const todayDay = getDayShort(todayIso);
-      const todayEntries = [...(state.timetable?.[todayDay] || [])]
-        .filter((e) => e.subjectId === subject.id)
-        .sort((a, b) => (slotIndexMap[a.slotId] ?? 99) - (slotIndexMap[b.slotId] ?? 99));
+      const existingTodayLogs = curr.logs[todayIso] || [];
+      let targetSlot = null;
+      if (isActiveSemDay) {
+        const slotIndexMap = Object.fromEntries(
+          (curr.timeSlots || []).map((s, idx) => [s.id, idx])
+        );
+        const todayDay = getDayShort(todayIso);
+        const todayEntries = [...(curr.timetable?.[todayDay] || [])]
+          .filter((e) => e.subjectId === subject.id)
+          .sort((a, b) => (slotIndexMap[a.slotId] ?? 99) - (slotIndexMap[b.slotId] ?? 99));
 
-      targetSlot = todayEntries.find(
-        (ttEntry) =>
-          !existingTodayLogs.some(
-            (l) =>
-              !l.isExtra &&
-              (l.timetableEntryId === ttEntry.id ||
-                (l.slotId === ttEntry.slotId && l.subjectId === ttEntry.subjectId))
-          )
-      );
-    }
-
-    const usedWeight = targetSlot
-      ? getEntryWeight(targetSlot, subject)
-      : Number(subject.weight) || 1;
-    const newLogId = targetSlot
-      ? `log_${todayIso}_${targetSlot.id}_${Date.now()}`
-      : `quick_${todayIso}_${subject.id}_${Date.now()}`;
-
-    const nowMs = Date.now();
-    const newEntry = targetSlot
-      ? {
-          id: newLogId,
-          timetableEntryId: targetSlot.id,
-          subjectId: subject.id,
-          slotId: targetSlot.slotId,
-          weight: usedWeight,
-          status,
-          isExtra: false,
-          createdAt: nowMs,
-          timestamp: nowMs,
-        }
-      : {
-          id: newLogId,
-          subjectId: subject.id,
-          weight: usedWeight,
-          status,
-          isExtra: true,
-          date: todayIso,
-          label: 'Quick log',
-          note: 'Quick log',
-          createdAt: nowMs,
-          timestamp: nowMs,
-        };
-
-    setState((prev) => {
-      const dayLogs = [...(prev.logs[todayIso] || []), newEntry];
-      return {
-        ...prev,
-        logs: { ...prev.logs, [todayIso]: dayLogs },
-      };
-    });
-
-    const statusLabel = status === 'present' ? 'Present' : 'Absent';
-    showToast(
-      `Marked ${statusLabel} · ${subject.code} (+${usedWeight}h)`,
-      'info',
-      '↺ Undo',
-      () => {
-        setOrbPulseKey((k) => k + 1);
-        setState((prev) => ({
-          ...prev,
-          logs: {
-            ...prev.logs,
-            [todayIso]: (prev.logs[todayIso] || []).filter((l) => l.id !== newLogId),
-          },
-        }));
-        setToast(null);
+        targetSlot = todayEntries.find(
+          (ttEntry) =>
+            !existingTodayLogs.some(
+              (l) =>
+                !l.isExtra &&
+                (l.timetableEntryId === ttEntry.id ||
+                  (l.slotId === ttEntry.slotId && l.subjectId === ttEntry.subjectId))
+            )
+        );
       }
-    );
-  };
 
-  const handleUndoSubjectLog = (subject) => {
-    let bestDate = null;
-    let bestEntry = null;
-    let bestScore = -1;
+      const usedWeight = targetSlot
+        ? getEntryWeight(targetSlot, subject)
+        : Number(subject.weight) || 1;
+      const newLogId = targetSlot
+        ? `log_${todayIso}_${targetSlot.id}_${Date.now()}`
+        : `quick_${todayIso}_${subject.id}_${Date.now()}`;
 
-    Object.entries(state.logs || {}).forEach(([dateKey, dayEntries]) => {
-      if (!Array.isArray(dayEntries)) return;
-      dayEntries.forEach((entry, idx) => {
-        if (entry?.subjectId !== subject.id) return;
-        const ts = Number(entry.createdAt ?? entry.timestamp ?? 0);
-        // Deterministic ordering: latest createdAt/timestamp, then latest dateKey, then later index
-        if (
-          !bestEntry ||
-          ts > bestScore ||
-          (ts === bestScore && (dateKey > bestDate || (dateKey === bestDate && idx >= 0)))
-        ) {
-          bestScore = ts;
-          bestDate = dateKey;
-          bestEntry = entry;
-        }
-      });
-    });
-
-    if (!bestEntry || !bestDate) return;
-
-    setOrbPulseKey((k) => k + 1);
-    setState((prev) => ({
-      ...prev,
-      logs: {
-        ...prev.logs,
-        [bestDate]: (prev.logs[bestDate] || []).filter((l) => l.id !== bestEntry.id),
-      },
-    }));
-
-    showToast(
-      `Undid ${bestEntry.status} · ${subject.code} (${bestEntry.weight || 1}h)`,
-      'info',
-      '↺ Redo',
-      () => {
-        setOrbPulseKey((k) => k + 1);
-        setState((prev) => {
-          const dayLogs = [...(prev.logs[bestDate] || [])];
-          if (!dayLogs.some((l) => l.id === bestEntry.id)) {
-            dayLogs.push(bestEntry);
+      const nowMs = Date.now();
+      const newEntry = targetSlot
+        ? {
+            id: newLogId,
+            timetableEntryId: targetSlot.id,
+            subjectId: subject.id,
+            slotId: targetSlot.slotId,
+            weight: usedWeight,
+            status,
+            isExtra: false,
+            createdAt: nowMs,
+            timestamp: nowMs,
           }
-          return {
-            ...prev,
-            logs: { ...prev.logs, [bestDate]: dayLogs },
+        : {
+            id: newLogId,
+            subjectId: subject.id,
+            weight: usedWeight,
+            status,
+            isExtra: true,
+            date: todayIso,
+            label: 'Quick log',
+            note: 'Quick log',
+            createdAt: nowMs,
+            timestamp: nowMs,
           };
+
+      setState((prev) => {
+        const dayLogs = [...(prev.logs[todayIso] || []), newEntry];
+        return {
+          ...prev,
+          logs: { ...prev.logs, [todayIso]: dayLogs },
+        };
+      });
+
+      const statusLabel = status === 'present' ? 'Present' : 'Absent';
+      showToast(
+        `Marked ${statusLabel} · ${subject.code} (+${usedWeight}h)`,
+        'info',
+        '↺ Undo',
+        () => {
+          setOrbPulseKey((k) => k + 1);
+          setState((prev) => ({
+            ...prev,
+            logs: {
+              ...prev.logs,
+              [todayIso]: (prev.logs[todayIso] || []).filter((l) => l.id !== newLogId),
+            },
+          }));
+          setToast(null);
+        }
+      );
+    },
+    [todayIso, showToast]
+  );
+
+  const handleUndoSubjectLog = useCallback(
+    (subject) => {
+      const curr = stateRef.current;
+      let bestDate = null;
+      let bestEntry = null;
+      let bestScore = -1;
+
+      Object.entries(curr.logs || {}).forEach(([dateKey, dayEntries]) => {
+        if (!Array.isArray(dayEntries)) return;
+        dayEntries.forEach((entry, idx) => {
+          if (entry?.subjectId !== subject.id) return;
+          const ts = Number(entry.createdAt ?? entry.timestamp ?? 0);
+          if (
+            !bestEntry ||
+            ts > bestScore ||
+            (ts === bestScore && (dateKey > bestDate || (dateKey === bestDate && idx >= 0)))
+          ) {
+            bestScore = ts;
+            bestDate = dateKey;
+            bestEntry = entry;
+          }
         });
-        setToast(null);
-      }
-    );
-  };
+      });
+
+      if (!bestEntry || !bestDate) return;
+
+      setOrbPulseKey((k) => k + 1);
+      setState((prev) => ({
+        ...prev,
+        logs: {
+          ...prev.logs,
+          [bestDate]: (prev.logs[bestDate] || []).filter((l) => l.id !== bestEntry.id),
+        },
+      }));
+
+      showToast(
+        `Undid ${bestEntry.status} · ${subject.code} (${bestEntry.weight || 1}h)`,
+        'info',
+        '↺ Redo',
+        () => {
+          setOrbPulseKey((k) => k + 1);
+          setState((prev) => {
+            const dayLogs = [...(prev.logs[bestDate] || [])];
+            if (!dayLogs.some((l) => l.id === bestEntry.id)) {
+              dayLogs.push(bestEntry);
+            }
+            return {
+              ...prev,
+              logs: { ...prev.logs, [bestDate]: dayLogs },
+            };
+          });
+          setToast(null);
+        }
+      );
+    },
+    [showToast]
+  );
 
   const handleSaveExtraClass = ({ date, subjectId, weight, status, label }) => {
     setOrbPulseKey((k) => k + 1);
@@ -926,355 +966,401 @@ export default function App() {
         <AmbientHeroCanvas className="w-full h-full" intensity={0.92} disabled={reducedGlass} />
       </div>
 
-      {/* Subtle top scroll backdrop gradient behind floating header */}
-      <div
-        aria-hidden="true"
-        className="pointer-events-none fixed top-0 inset-x-0 h-24 z-20 bg-gradient-to-b from-[#F2EDE4]/95 via-[#F2EDE4]/70 to-transparent"
-      />
-
-      {/* Slim Detached Floating Apple-Style Liquid Glass Header */}
-      <header className="sticky top-[max(0.5rem,env(safe-area-inset-top))] sm:top-3.5 z-30 w-full max-w-7xl mx-auto px-3 sm:px-6">
-        <div className="glass-liquid-chrome rounded-[22px] md:rounded-full h-14 px-3.5 sm:px-5 flex items-center justify-between gap-2.5">
-          {/* Minimal Wordmark + Student/Branch + Quiet 6px Sync Dot */}
-          <div className="flex items-center gap-2.5 min-w-0">
-            <span
-              className="w-5 h-5 rounded-full border border-[#3F4F24]/55 flex items-center justify-center shrink-0"
+      {/* Viewport-Pinned Navigation Portals (directly under document.body) */}
+      {typeof document !== 'undefined' &&
+        createPortal(
+          <>
+            {/* Subtle top scroll backdrop gradient behind pinned header */}
+            <div
               aria-hidden="true"
-            >
-              <span className="w-2 h-2 rounded-full bg-[#3F4F24]" />
-            </span>
-            <div className="min-w-0">
-              <div className="flex items-center gap-2">
-                <h1 className="font-display font-medium text-base sm:text-lg tracking-[-0.025em] text-[#161A11] leading-none truncate">
-                  Attendance
-                </h1>
-                {user && (
-                  <span
-                    title={syncTooltip}
-                    aria-label={syncTooltip}
-                    className={`w-1.5 h-1.5 rounded-full shrink-0 ${syncDotClass}`}
-                  />
-                )}
-              </div>
-              <p className="text-[11px] text-[#4A5042] truncate max-w-[160px] sm:max-w-[260px] leading-tight mt-0.5">
-                {state.profile.studentName || user?.displayName
-                  ? `${state.profile.studentName || user?.displayName} · ${
-                      state.profile.branch || 'B.Tech'
-                    }`
-                  : state.profile.branch || 'B.Tech Subject-Wise'}
-              </p>
-            </div>
-          </div>
+              className="pointer-events-none fixed top-0 inset-x-0 h-20 z-40 bg-gradient-to-b from-[#F2EDE4]/95 via-[#F2EDE4]/70 to-transparent"
+            />
 
-          {/* Mobile Right Controls: 40x40 Bell + Avatar Popover */}
-          <div className="relative flex md:hidden items-center gap-2 shrink-0">
-            {user && (
-              <button
-                type="button"
-                onClick={() => {
-                  setMobileProfileOpen(false);
-                  setNoticesOpen(true);
-                }}
-                className="relative glass-liquid-pill inline-flex items-center justify-center w-10 h-10 rounded-full text-[#161A11] cursor-pointer"
-                aria-label="Open notifications"
-              >
-                <Bell className="w-4 h-4" />
-                {unreadActiveNotices.length > 0 && (
+            {/* Desktop / Tablet Pinned Floating Header (md+) */}
+            <header className="hidden md:block fixed top-3 inset-x-4 max-w-6xl mx-auto z-50">
+              <div className="glass-liquid-chrome rounded-full h-14 px-5 flex items-center justify-between gap-2.5">
+                <div className="flex items-center gap-2.5 min-w-0">
                   <span
-                    className={`absolute top-2 right-2 w-2 h-2 rounded-full ${
-                      hasUrgentUnread ? 'bg-[#AE422B]' : 'bg-[#3F4F24]'
-                    }`}
-                  />
-                )}
-              </button>
-            )}
-            <button
-              type="button"
-              onClick={() => setMobileProfileOpen((v) => !v)}
-              className="relative inline-flex items-center justify-center w-10 h-10 rounded-full cursor-pointer"
-              aria-label="Account menu"
-              aria-expanded={mobileProfileOpen}
-            >
-              {user?.photoURL ? (
-                <img
-                  src={user.photoURL}
-                  alt={user.displayName || 'Student'}
-                  className="w-10 h-10 rounded-full border border-white/85 object-cover shadow-xs"
-                />
-              ) : (
-                <span className="glass-liquid-pill w-10 h-10 rounded-full text-xs font-semibold text-[#3A4620] flex items-center justify-center">
-                  {userInitial}
-                </span>
-              )}
-            </button>
-
-            <AnimatePresence>
-              {mobileProfileOpen && (
-                <>
-                  <div
-                    className="fixed inset-0 z-40"
-                    onClick={() => setMobileProfileOpen(false)}
+                    className="w-5 h-5 rounded-full border border-[#3F4F24]/55 flex items-center justify-center shrink-0"
                     aria-hidden="true"
-                  />
-                  <motion.div
-                    initial={{ opacity: 0, y: -6, scale: 0.95 }}
-                    animate={{ opacity: 1, y: 0, scale: 1 }}
-                    exit={{ opacity: 0, y: -6, scale: 0.95 }}
-                    transition={{ duration: 0.15 }}
-                    className="absolute right-0 top-12 z-50 w-56 glass-liquid-modal rounded-2xl p-3 space-y-2.5"
                   >
-                    <div className="min-w-0 px-1">
-                      <p className="text-xs font-semibold text-[#161A11] truncate">
-                        {state.profile.studentName || user?.displayName || 'Student'}
-                      </p>
-                      <p className="text-[11px] text-[#4A5042] truncate">
-                        {user?.email || 'Offline Local Mode'}
-                      </p>
+                    <span className="w-2 h-2 rounded-full bg-[#3F4F24]" />
+                  </span>
+                  <div className="min-w-0">
+                    <div className="flex items-center gap-2">
+                      <h1 className="font-display font-medium text-lg tracking-[-0.025em] text-[#161A11] leading-none truncate">
+                        Attendance
+                      </h1>
+                      {user && (
+                        <span
+                          title={syncTooltip}
+                          aria-label={syncTooltip}
+                          className={`w-1.5 h-1.5 rounded-full shrink-0 ${syncDotClass}`}
+                        />
+                      )}
                     </div>
+                    <p className="text-[11px] text-[#4A5042] truncate max-w-[240px] leading-tight mt-0.5">
+                      {state.profile.studentName || user?.displayName
+                        ? `${state.profile.studentName || user?.displayName} · ${
+                            state.profile.branch || 'B.Tech'
+                          }`
+                        : state.profile.branch || 'B.Tech Subject-Wise'}
+                    </p>
+                  </div>
+                </div>
+
+                <div className="flex items-center gap-2">
+                  <nav
+                    aria-label="Desktop Navigation"
+                    className="no-scrollbar flex items-center gap-1 overflow-x-auto p-1 rounded-full glass-liquid-inset"
+                  >
+                    {visibleTabs.map((tab) => {
+                      const Icon = tab.icon;
+                      const isActive = activeTab === tab.id;
+                      return (
+                        <button
+                          key={tab.id}
+                          type="button"
+                          onClick={() => setActiveTab(tab.id)}
+                          className={`relative inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-semibold whitespace-nowrap transition-colors cursor-pointer ${
+                            isActive
+                              ? 'text-[#FCF9F2]'
+                              : 'text-[#3A4620] hover:text-[#161A11]'
+                          }`}
+                        >
+                          {isActive && (
+                            <motion.span
+                              layoutId="desktop-nav-droplet"
+                              transition={{ type: 'spring', stiffness: 380, damping: 26, mass: 0.9 }}
+                              className="glass-jewel-olive absolute inset-0 rounded-full"
+                            />
+                          )}
+                          <Icon className="relative z-10 w-3.5 h-3.5" />
+                          <span className="relative z-10">{tab.label}</span>
+                        </button>
+                      );
+                    })}
+                  </nav>
+
+                  {user && (
+                    <button
+                      type="button"
+                      onClick={() => setNoticesOpen(true)}
+                      className="relative glass-liquid-pill inline-flex items-center justify-center w-8 h-8 rounded-full text-[#161A11] hover:border-[#3F4F24]/50 cursor-pointer shrink-0"
+                      title="Notices & Announcements"
+                      aria-label="Open notifications"
+                    >
+                      <Bell className="w-3.5 h-3.5" />
+                      {unreadActiveNotices.length > 0 && (
+                        <span
+                          className={`absolute top-1.5 right-1.5 w-1.5 h-1.5 rounded-full ${
+                            hasUrgentUnread ? 'bg-[#AE422B]' : 'bg-[#3F4F24]'
+                          }`}
+                        />
+                      )}
+                    </button>
+                  )}
+
+                  <button
+                    type="button"
+                    onClick={handleSignOut}
+                    className="glass-liquid-pill inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-semibold text-[#AE422B] hover:border-[#AE422B]/50 transition-colors cursor-pointer shrink-0"
+                    title={user ? `Sign out (${user.email})` : 'Exit Local Mode'}
+                  >
+                    <LogOut className="w-3.5 h-3.5" />
+                    <span className="hidden lg:inline">Sign Out</span>
+                  </button>
+                </div>
+              </div>
+            </header>
+
+            {/* Mobile Pinned Top Header (< md) */}
+            <header className="md:hidden fixed top-[max(0.5rem,env(safe-area-inset-top))] inset-x-3 z-50">
+              <div className="glass-liquid-chrome rounded-[22px] h-14 px-3.5 flex items-center justify-between gap-2.5">
+                <div className="flex items-center gap-2.5 min-w-0">
+                  <span
+                    className="w-5 h-5 rounded-full border border-[#3F4F24]/55 flex items-center justify-center shrink-0"
+                    aria-hidden="true"
+                  >
+                    <span className="w-2 h-2 rounded-full bg-[#3F4F24]" />
+                  </span>
+                  <div className="min-w-0">
+                    <div className="flex items-center gap-2">
+                      <h1 className="font-display font-medium text-base tracking-[-0.025em] text-[#161A11] leading-none truncate">
+                        Attendance
+                      </h1>
+                      {user && (
+                        <span
+                          title={syncTooltip}
+                          aria-label={syncTooltip}
+                          className={`w-1.5 h-1.5 rounded-full shrink-0 ${syncDotClass}`}
+                        />
+                      )}
+                    </div>
+                    <p className="text-[11px] text-[#4A5042] truncate max-w-[160px] leading-tight mt-0.5">
+                      {state.profile.studentName || user?.displayName
+                        ? `${state.profile.studentName || user?.displayName} · ${
+                            state.profile.branch || 'B.Tech'
+                          }`
+                        : state.profile.branch || 'B.Tech Subject-Wise'}
+                    </p>
+                  </div>
+                </div>
+
+                <div className="relative flex items-center gap-2 shrink-0">
+                  {user && (
                     <button
                       type="button"
                       onClick={() => {
                         setMobileProfileOpen(false);
-                        handleSignOut();
+                        setNoticesOpen(true);
                       }}
-                      className="w-full min-h-[40px] glass-liquid-pill rounded-xl px-3 py-2 flex items-center justify-center gap-1.5 text-xs font-semibold text-[#AE422B] cursor-pointer"
+                      className="relative glass-liquid-pill inline-flex items-center justify-center w-10 h-10 rounded-full text-[#161A11] cursor-pointer"
+                      aria-label="Open notifications"
                     >
-                      <LogOut className="w-3.5 h-3.5" />
-                      <span>Sign Out</span>
+                      <Bell className="w-4 h-4" />
+                      {unreadActiveNotices.length > 0 && (
+                        <span
+                          className={`absolute top-2 right-2 w-2 h-2 rounded-full ${
+                            hasUrgentUnread ? 'bg-[#AE422B]' : 'bg-[#3F4F24]'
+                          }`}
+                        />
+                      )}
                     </button>
-                  </motion.div>
-                </>
-              )}
-            </AnimatePresence>
-          </div>
-
-          {/* Desktop / Tablet Top Navigation Bar with Springing Liquid Droplet Pill */}
-          <div className="hidden md:flex items-center gap-2">
-            <nav className="no-scrollbar flex items-center gap-1 overflow-x-auto p-1 rounded-full glass-liquid-inset">
-              {visibleTabs.map((tab) => {
-                const Icon = tab.icon;
-                const isActive = activeTab === tab.id;
-                return (
+                  )}
                   <button
-                    key={tab.id}
                     type="button"
-                    onClick={() => setActiveTab(tab.id)}
-                    className={`relative inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-semibold whitespace-nowrap transition-colors cursor-pointer ${
-                      isActive
-                        ? 'text-[#FCF9F2]'
-                        : 'text-[#3A4620] hover:text-[#161A11]'
-                    }`}
+                    onClick={() => setMobileProfileOpen((v) => !v)}
+                    className="relative inline-flex items-center justify-center w-10 h-10 rounded-full cursor-pointer"
+                    aria-label="Account menu"
+                    aria-expanded={mobileProfileOpen}
                   >
-                    {isActive && (
-                      <motion.span
-                        layoutId="desktop-nav-droplet"
-                        transition={{ type: 'spring', stiffness: 380, damping: 26, mass: 0.9 }}
-                        className="glass-jewel-olive absolute inset-0 rounded-full"
+                    {user?.photoURL ? (
+                      <img
+                        src={user.photoURL}
+                        alt={user.displayName || 'Student'}
+                        className="w-10 h-10 rounded-full border border-white/85 object-cover shadow-xs"
                       />
+                    ) : (
+                      <span className="glass-liquid-pill w-10 h-10 rounded-full text-xs font-semibold text-[#3A4620] flex items-center justify-center">
+                        {userInitial}
+                      </span>
                     )}
-                    <Icon className="relative z-10 w-3.5 h-3.5" />
-                    <span className="relative z-10">{tab.label}</span>
                   </button>
-                );
-              })}
-            </nav>
 
-            {user && (
-              <button
-                type="button"
-                onClick={() => setNoticesOpen(true)}
-                className="relative glass-liquid-pill inline-flex items-center justify-center w-8 h-8 rounded-full text-[#161A11] hover:border-[#3F4F24]/50 cursor-pointer shrink-0"
-                title="Notices & Announcements"
-                aria-label="Open notifications"
-              >
-                <Bell className="w-3.5 h-3.5" />
-                {unreadActiveNotices.length > 0 && (
-                  <span
-                    className={`absolute top-1.5 right-1.5 w-1.5 h-1.5 rounded-full ${
-                      hasUrgentUnread ? 'bg-[#AE422B]' : 'bg-[#3F4F24]'
-                    }`}
-                  />
-                )}
-              </button>
-            )}
-
-            <button
-              type="button"
-              onClick={handleSignOut}
-              className="glass-liquid-pill inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-semibold text-[#AE422B] hover:border-[#AE422B]/50 transition-colors cursor-pointer shrink-0"
-              title={user ? `Sign out (${user.email})` : 'Exit Local Mode'}
-            >
-              <LogOut className="w-3.5 h-3.5" />
-              <span className="hidden lg:inline">Sign Out</span>
-            </button>
-          </div>
-        </div>
-      </header>
-
-      {/* Pinned Notice Hairline Strip (only active, undismissed pinned notices) */}
-      {pinnedActiveNotices.length > 0 && (
-        <div className="relative z-20 w-full max-w-7xl mx-auto px-3.5 sm:px-6 pt-3 space-y-2">
-          {pinnedActiveNotices.map((pn) => {
-            const stripeColor =
-              pn.priority === 'urgent'
-                ? '#AE422B'
-                : pn.priority === 'important'
-                ? '#B5741A'
-                : '#3F4F24';
-            return (
-              <div
-                key={pn.id}
-                style={{ borderLeft: `3px solid ${stripeColor}` }}
-                className="glass-liquid-card rounded-2xl px-4 py-2.5 flex items-center justify-between gap-3"
-              >
-                <div className="flex items-center gap-2.5 min-w-0">
-                  <Pin
-                    className="w-3.5 h-3.5 shrink-0"
-                    style={{ color: stripeColor }}
-                  />
-                  <p className="text-xs font-medium text-[#161A11] truncate">
-                    <span className="font-semibold">{pn.title}</span>
-                    {pn.body ? ` — ${pn.body}` : ''}
-                  </p>
-                </div>
-                <div className="flex items-center gap-1.5 shrink-0">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      handleMarkNoticeRead(pn.id);
-                      setNoticesOpen(true);
-                    }}
-                    className="glass-liquid-pill px-2.5 py-1 rounded-full text-[11px] font-semibold text-[#3F4F24] cursor-pointer"
-                  >
-                    Read
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => handleDismissPinnedNotice(pn.id)}
-                    className="p-1 text-[#4A5042] hover:text-[#161A11] cursor-pointer"
-                    aria-label="Dismiss pinned notice"
-                  >
-                    <X className="w-3.5 h-3.5" />
-                  </button>
+                  <AnimatePresence>
+                    {mobileProfileOpen && (
+                      <>
+                        <div
+                          className="fixed inset-0 z-40"
+                          onClick={() => setMobileProfileOpen(false)}
+                          aria-hidden="true"
+                        />
+                        <motion.div
+                          initial={{ opacity: 0, y: -6, scale: 0.95 }}
+                          animate={{ opacity: 1, y: 0, scale: 1 }}
+                          exit={{ opacity: 0, y: -6, scale: 0.95 }}
+                          transition={{ duration: 0.15 }}
+                          className="absolute right-0 top-12 z-50 w-56 glass-liquid-modal rounded-2xl p-3 space-y-2.5"
+                        >
+                          <div className="min-w-0 px-1">
+                            <p className="text-xs font-semibold text-[#161A11] truncate">
+                              {state.profile.studentName || user?.displayName || 'Student'}
+                            </p>
+                            <p className="text-[11px] text-[#4A5042] truncate">
+                              {user?.email || 'Offline Local Mode'}
+                            </p>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setMobileProfileOpen(false);
+                              handleSignOut();
+                            }}
+                            className="w-full min-h-[40px] glass-liquid-pill rounded-xl px-3 py-2 flex items-center justify-center gap-1.5 text-xs font-semibold text-[#AE422B] cursor-pointer"
+                          >
+                            <LogOut className="w-3.5 h-3.5" />
+                            <span>Sign Out</span>
+                          </button>
+                        </motion.div>
+                      </>
+                    )}
+                  </AnimatePresence>
                 </div>
               </div>
-            );
-          })}
-        </div>
-      )}
+            </header>
+          </>,
+          document.body
+        )}
 
       {/* Main Content Container */}
-      <main className="relative z-10 flex-1 w-full max-w-7xl mx-auto px-3.5 sm:px-6 pt-5 sm:pt-6 pb-2">
-        <AnimatePresence mode="wait">
-          {activeTab === 'dashboard' && (
-            <motion.div
-              key="tab_dashboard"
-              initial={{ opacity: 0, y: 8 }}
-              animate={{ opacity: 1, y: 0 }}
-              exit={{ opacity: 0, y: -6 }}
-              transition={{ duration: 0.2 }}
-            >
-              <DashboardView
-                state={state}
-                subjectSummary={subjectSummary}
-                streak={streak}
-                riskAlerts={riskAlerts}
-                unmarkedClasses={unmarkedClasses}
-                orbPulseKey={orbPulseKey}
-                onLogScheduledClass={handleLogScheduledClass}
-                onQuickLogSubject={handleQuickLogSubject}
-                onUndoSubjectLog={handleUndoSubjectLog}
-                onDeleteExtraLog={handleDeleteExtraLog}
-                onResolveUnmarked={handleResolveUnmarked}
-                onResolveAllUnmarkedPresent={handleResolveAllUnmarkedPresent}
-                onOpenExtraModal={() => setExtraModalDate(todayIso)}
-                onJumpToCalendarDate={handleJumpToCalendarDate}
-              />
-            </motion.div>
-          )}
+      <main className="relative z-10 flex-1 w-full max-w-7xl mx-auto px-3.5 sm:px-6 pt-20 md:pt-24 pb-28 md:pb-12">
+        {/* Pinned Notice Hairline Strip (only active, undismissed pinned notices) */}
+        {pinnedActiveNotices.length > 0 && (
+          <div className="mb-5 space-y-2">
+            {pinnedActiveNotices.map((pn) => {
+              const stripeColor =
+                pn.priority === 'urgent'
+                  ? '#AE422B'
+                  : pn.priority === 'important'
+                  ? '#B5741A'
+                  : '#3F4F24';
+              return (
+                <div
+                  key={pn.id}
+                  style={{ borderLeft: `3px solid ${stripeColor}` }}
+                  className="glass-liquid-card rounded-2xl px-4 py-2.5 flex items-center justify-between gap-3"
+                >
+                  <div className="flex items-center gap-2.5 min-w-0">
+                    <Pin
+                      className="w-3.5 h-3.5 shrink-0"
+                      style={{ color: stripeColor }}
+                    />
+                    <p className="text-xs font-medium text-[#161A11] truncate">
+                      <span className="font-semibold">{pn.title}</span>
+                      {pn.body ? ` — ${pn.body}` : ''}
+                    </p>
+                  </div>
+                  <div className="flex items-center gap-1.5 shrink-0">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        handleMarkNoticeRead(pn.id);
+                        setNoticesOpen(true);
+                      }}
+                      className="glass-liquid-pill px-2.5 py-1 rounded-full text-[11px] font-semibold text-[#3F4F24] cursor-pointer"
+                    >
+                      Read
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => handleDismissPinnedNotice(pn.id)}
+                      className="p-1 text-[#4A5042] hover:text-[#161A11] cursor-pointer"
+                      aria-label="Dismiss pinned notice"
+                    >
+                      <X className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        )}
 
-          {activeTab === 'simulator' && (
-            <motion.div
-              key="tab_simulator"
-              initial={{ opacity: 0, y: 8 }}
-              animate={{ opacity: 1, y: 0 }}
-              exit={{ opacity: 0, y: -6 }}
-              transition={{ duration: 0.2 }}
-            >
-              <WhatIfSimulator state={state} baselineSummary={subjectSummary} />
-            </motion.div>
-          )}
+        <Suspense fallback={<TabLoadingFallback />}>
+          <AnimatePresence mode="wait">
+            {activeTab === 'dashboard' && (
+              <motion.div
+                key="tab_dashboard"
+                initial={{ opacity: 0, y: 8 }}
+                animate={{ opacity: 1, y: 0 }}
+                exit={{ opacity: 0, y: -6 }}
+                transition={{ duration: 0.2 }}
+              >
+                <DashboardView
+                  state={state}
+                  subjectSummary={subjectSummary}
+                  streak={streak}
+                  riskAlerts={riskAlerts}
+                  unmarkedClasses={unmarkedClasses}
+                  orbPulseKey={orbPulseKey}
+                  onLogScheduledClass={handleLogScheduledClass}
+                  onQuickLogSubject={handleQuickLogSubject}
+                  onUndoSubjectLog={handleUndoSubjectLog}
+                  onDeleteExtraLog={handleDeleteExtraLog}
+                  onResolveUnmarked={handleResolveUnmarked}
+                  onResolveAllUnmarkedPresent={handleResolveAllUnmarkedPresent}
+                  onOpenExtraModal={() => setExtraModalDate(todayIso)}
+                  onJumpToCalendarDate={handleJumpToCalendarDate}
+                />
+              </motion.div>
+            )}
 
-          {activeTab === 'calendar' && (
-            <motion.div
-              key="tab_calendar"
-              initial={{ opacity: 0, y: 8 }}
-              animate={{ opacity: 1, y: 0 }}
-              exit={{ opacity: 0, y: -6 }}
-              transition={{ duration: 0.2 }}
-            >
-              <CalendarHistory
-                state={state}
-                subjectSummary={subjectSummary}
-                streak={streak}
-                initialFocusDate={calendarFocusDate}
-                onLogScheduledClass={handleLogScheduledClass}
-                onDeleteExtraLog={handleDeleteExtraLog}
-                onOpenExtraModalForDate={(d) => setExtraModalDate(d)}
-                onToggleHoliday={handleToggleHoliday}
-                onSetDayOverride={handleSetDayOverride}
-              />
-            </motion.div>
-          )}
+            {activeTab === 'simulator' && (
+              <motion.div
+                key="tab_simulator"
+                initial={{ opacity: 0, y: 8 }}
+                animate={{ opacity: 1, y: 0 }}
+                exit={{ opacity: 0, y: -6 }}
+                transition={{ duration: 0.2 }}
+              >
+                <WhatIfSimulator state={state} baselineSummary={subjectSummary} />
+              </motion.div>
+            )}
 
-          {activeTab === 'settings' && (
-            <motion.div
-              key="tab_settings"
-              initial={{ opacity: 0, y: 8 }}
-              animate={{ opacity: 1, y: 0 }}
-              exit={{ opacity: 0, y: -6 }}
-              transition={{ duration: 0.2 }}
-            >
-              <SettingsPanel
-                state={state}
-                user={user}
-                syncStatus={syncStatus}
-                reducedGlass={reducedGlass}
-                onToggleReducedGlass={() => setReducedGlass((v) => !v)}
-                onUpdateState={setState}
-                onLoadDemo={handleLoadDemo}
-                onResetOnboarding={handleResetOnboarding}
-                onSignOut={handleSignOut}
-                onShowToast={showToast}
-                onTestReminder={() =>
-                  triggerNotification(
-                    'Attendance Reminder',
-                    riskAlerts.length > 0
-                      ? riskAlerts[0].message
-                      : 'Time for your daily B.Tech attendance check-in!'
-                  )
-                }
-              />
-            </motion.div>
-          )}
+            {activeTab === 'calendar' && (
+              <motion.div
+                key="tab_calendar"
+                initial={{ opacity: 0, y: 8 }}
+                animate={{ opacity: 1, y: 0 }}
+                exit={{ opacity: 0, y: -6 }}
+                transition={{ duration: 0.2 }}
+              >
+                <CalendarHistory
+                  state={state}
+                  subjectSummary={subjectSummary}
+                  streak={streak}
+                  initialFocusDate={calendarFocusDate}
+                  onLogScheduledClass={handleLogScheduledClass}
+                  onDeleteExtraLog={handleDeleteExtraLog}
+                  onOpenExtraModalForDate={(d) => setExtraModalDate(d)}
+                  onToggleHoliday={handleToggleHoliday}
+                  onSetDayOverride={handleSetDayOverride}
+                />
+              </motion.div>
+            )}
 
-          {activeTab === 'admin' && isAdmin && (
-            <motion.div
-              key="tab_admin"
-              initial={{ opacity: 0, y: 8 }}
-              animate={{ opacity: 1, y: 0 }}
-              exit={{ opacity: 0, y: -6 }}
-              transition={{ duration: 0.2 }}
-            >
-              <AdminDashboard
-                adminUid={user?.uid}
-                adminName={user?.displayName || state.profile?.studentName || 'Administrator'}
-                notices={allNotices}
-                onShowToast={showToast}
-              />
-            </motion.div>
-          )}
-        </AnimatePresence>
+            {activeTab === 'settings' && (
+              <motion.div
+                key="tab_settings"
+                initial={{ opacity: 0, y: 8 }}
+                animate={{ opacity: 1, y: 0 }}
+                exit={{ opacity: 0, y: -6 }}
+                transition={{ duration: 0.2 }}
+              >
+                <SettingsPanel
+                  state={state}
+                  user={user}
+                  syncStatus={syncStatus}
+                  reducedGlass={reducedGlass}
+                  onToggleReducedGlass={() => setReducedGlass((v) => !v)}
+                  onUpdateState={setState}
+                  onLoadDemo={handleLoadDemo}
+                  onResetOnboarding={handleResetOnboarding}
+                  onSignOut={handleSignOut}
+                  onShowToast={showToast}
+                  onTestReminder={() =>
+                    triggerNotification(
+                      'Attendance Reminder',
+                      riskAlerts.length > 0
+                        ? riskAlerts[0].message
+                        : 'Time for your daily B.Tech attendance check-in!'
+                    )
+                  }
+                />
+              </motion.div>
+            )}
+
+            {activeTab === 'admin' && isAdmin && (
+              <motion.div
+                key="tab_admin"
+                initial={{ opacity: 0, y: 8 }}
+                animate={{ opacity: 1, y: 0 }}
+                exit={{ opacity: 0, y: -6 }}
+                transition={{ duration: 0.2 }}
+              >
+                <AdminDashboard
+                  adminUid={user?.uid}
+                  adminName={user?.displayName || state.profile?.studentName || 'Administrator'}
+                  notices={allNotices}
+                  onShowToast={showToast}
+                />
+              </motion.div>
+            )}
+          </AnimatePresence>
+        </Suspense>
+
+        <FooterBadge className="mt-10" />
       </main>
 
       {/* Student Notification Center Drawer / Mobile Sheet */}
@@ -1293,50 +1379,52 @@ export default function App() {
         onRemoveSyncedDayOverride={handleRemoveSyncedDayOverride}
       />
 
-      <FooterBadge className="pb-28 md:pb-12" />
-
-      {/* Detached Floating iOS-Style Liquid Glass Bottom Dock */}
-      <nav
-        aria-label="Mobile Navigation"
-        className="fixed bottom-[max(0.75rem,env(safe-area-inset-bottom))] inset-x-3 z-40 md:hidden rounded-[26px] px-1.5 py-1.5 glass-liquid-chrome"
-      >
-        <div
-          className="relative grid items-center gap-1"
-          style={{
-            gridTemplateColumns: `repeat(${visibleTabs.length}, minmax(0, 1fr))`,
-          }}
-        >
-          {visibleTabs.map((tab) => {
-            const Icon = tab.icon;
-            const isActive = activeTab === tab.id;
-            return (
-              <motion.button
-                key={tab.id}
-                type="button"
-                whileTap={{ scale: 0.94 }}
-                onClick={() => setActiveTab(tab.id)}
-                className={`relative min-h-[48px] flex flex-col items-center justify-center gap-0.5 py-1.5 px-1 rounded-[20px] transition-colors cursor-pointer ${
-                  isActive
-                    ? 'text-[#FAF7F0] font-semibold'
-                    : 'text-[#434A3B] hover:text-[#171C11]'
-                }`}
-              >
-                {isActive && (
-                  <motion.span
-                    layoutId="mobile-nav-droplet"
-                    transition={{ type: 'spring', stiffness: 380, damping: 26, mass: 0.9 }}
-                    className="glass-jewel-olive absolute inset-0 rounded-[20px]"
-                  />
-                )}
-                <Icon className="relative z-10 w-4 h-4" />
-                <span className="relative z-10 text-[11px] leading-tight truncate max-w-full">
-                  {tab.mobileLabel || tab.label}
-                </span>
-              </motion.button>
-            );
-          })}
-        </div>
-      </nav>
+      {/* Detached Floating Mobile Bottom Dock (portaled directly to document.body) */}
+      {typeof document !== 'undefined' &&
+        createPortal(
+          <nav
+            aria-label="Mobile Navigation"
+            className="fixed bottom-[max(0.75rem,env(safe-area-inset-bottom))] inset-x-3 z-50 md:hidden rounded-[26px] px-1.5 py-1.5 glass-liquid-chrome"
+          >
+            <div
+              className="relative grid items-center gap-1"
+              style={{
+                gridTemplateColumns: `repeat(${visibleTabs.length}, minmax(0, 1fr))`,
+              }}
+            >
+              {visibleTabs.map((tab) => {
+                const Icon = tab.icon;
+                const isActive = activeTab === tab.id;
+                return (
+                  <motion.button
+                    key={tab.id}
+                    type="button"
+                    whileTap={{ scale: 0.94 }}
+                    onClick={() => setActiveTab(tab.id)}
+                    className={`relative min-h-[48px] flex flex-col items-center justify-center gap-0.5 py-1.5 px-1 rounded-[20px] transition-colors cursor-pointer ${
+                      isActive
+                        ? 'text-[#FAF7F0] font-semibold'
+                        : 'text-[#434A3B] hover:text-[#171C11]'
+                    }`}
+                  >
+                    {isActive && (
+                      <motion.span
+                        layoutId="mobile-nav-droplet"
+                        transition={{ type: 'spring', stiffness: 380, damping: 26, mass: 0.9 }}
+                        className="glass-jewel-olive absolute inset-0 rounded-[20px]"
+                      />
+                    )}
+                    <Icon className="relative z-10 w-4 h-4" />
+                    <span className="relative z-10 text-[11px] leading-tight truncate max-w-full">
+                      {tab.mobileLabel || tab.label}
+                    </span>
+                  </motion.button>
+                );
+              })}
+            </div>
+          </nav>,
+          document.body
+        )}
 
       {/* Extra / Makeup Class Modal */}
       <AnimatePresence>
@@ -1351,50 +1439,54 @@ export default function App() {
         )}
       </AnimatePresence>
 
-      {/* 6-Second Floating Liquid Glass Undo / Redo Toast */}
-      <AnimatePresence>
-        {toast && (
-          <motion.div
-            key={toast.id}
-            initial={{ opacity: 0, y: 20, scale: 0.94 }}
-            animate={{ opacity: 1, y: 0, scale: 1 }}
-            exit={{ opacity: 0, y: 12, scale: 0.95 }}
-            transition={{ type: 'spring', stiffness: 360, damping: 26 }}
-            className={`fixed bottom-[calc(5.25rem+env(safe-area-inset-bottom))] md:bottom-6 inset-x-3 md:inset-x-auto md:left-1/2 md:-translate-x-1/2 z-50 sm:w-auto sm:min-w-[300px] sm:max-w-md px-4 py-3 rounded-2xl glass-liquid-chrome flex items-center justify-between gap-3 text-xs font-semibold ${
-              toast.tone === 'error' ? 'text-[#872E1B]' : 'text-[#14190E]'
-            }`}
-          >
-            <div className="flex items-center gap-2.5 min-w-0">
-              <BellRing
-                className={`w-4 h-4 shrink-0 ${
-                  toast.tone === 'error' ? 'text-[#AE422B]' : 'text-[#3F4F24]'
+      {/* 6-Second Floating Liquid Glass Undo / Redo Toast (portaled to document.body) */}
+      {typeof document !== 'undefined' &&
+        createPortal(
+          <AnimatePresence>
+            {toast && (
+              <motion.div
+                key={toast.id}
+                initial={{ opacity: 0, y: 20, scale: 0.94 }}
+                animate={{ opacity: 1, y: 0, scale: 1 }}
+                exit={{ opacity: 0, y: 12, scale: 0.95 }}
+                transition={{ type: 'spring', stiffness: 360, damping: 26 }}
+                className={`fixed bottom-[calc(5.25rem+env(safe-area-inset-bottom))] md:bottom-6 inset-x-3 md:inset-x-auto md:left-1/2 md:-translate-x-1/2 z-[60] sm:w-auto sm:min-w-[300px] sm:max-w-md px-4 py-3 rounded-2xl glass-liquid-chrome flex items-center justify-between gap-3 text-xs font-semibold ${
+                  toast.tone === 'error' ? 'text-[#872E1B]' : 'text-[#14190E]'
                 }`}
-              />
-              <span className="truncate">{toast.message}</span>
-            </div>
-            <div className="flex items-center gap-1.5 shrink-0">
-              {toast.onAction && (
-                <motion.button
-                  type="button"
-                  whileTap={{ scale: 0.93 }}
-                  onClick={toast.onAction}
-                  className="glass-jewel-olive px-3 py-1 rounded-full text-[11px] font-semibold cursor-pointer"
-                >
-                  {toast.actionLabel || '↺ Undo'}
-                </motion.button>
-              )}
-              <button
-                type="button"
-                onClick={() => setToast(null)}
-                aria-label="Dismiss notification"
-                className="glass-liquid-pill p-1 rounded-full text-[#434A3C] hover:text-[#14190E] cursor-pointer"
               >
-                <X className="w-3.5 h-3.5" />
-              </button>
-            </div>
-          </motion.div>
+                <div className="flex items-center gap-2.5 min-w-0">
+                  <BellRing
+                    className={`w-4 h-4 shrink-0 ${
+                      toast.tone === 'error' ? 'text-[#AE422B]' : 'text-[#3F4F24]'
+                    }`}
+                  />
+                  <span className="truncate">{toast.message}</span>
+                </div>
+                <div className="flex items-center gap-1.5 shrink-0">
+                  {toast.onAction && (
+                    <motion.button
+                      type="button"
+                      whileTap={{ scale: 0.93 }}
+                      onClick={toast.onAction}
+                      className="glass-jewel-olive px-3 py-1 rounded-full text-[11px] font-semibold cursor-pointer"
+                    >
+                      {toast.actionLabel || '↺ Undo'}
+                    </motion.button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => setToast(null)}
+                    aria-label="Dismiss notification"
+                    className="glass-liquid-pill p-1 rounded-full text-[#434A3C] hover:text-[#14190E] cursor-pointer"
+                  >
+                    <X className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+              </motion.div>
+            )}
+          </AnimatePresence>,
+          document.body
         )}
-      </AnimatePresence>
     </div>
   );
 }

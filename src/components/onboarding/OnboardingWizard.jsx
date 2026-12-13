@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { lazy, Suspense, useState } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import {
   Lock,
@@ -16,7 +16,9 @@ import {
 } from 'lucide-react';
 import AmbientHeroCanvas from '../three/AmbientHeroCanvas';
 import WeeklyTimetableBuilder from '../timetable/WeeklyTimetableBuilder';
-import PdfTimetableDetectorModal from '../timetable/PdfTimetableDetectorModal';
+const PdfTimetableDetectorModal = lazy(() =>
+  import('../timetable/PdfTimetableDetectorModal')
+);
 import FooterBadge from '../ui/FooterBadge';
 import { getTodayLocal } from '../../utils/dateUtils';
 
@@ -752,32 +754,34 @@ export default function OnboardingWizard({
 
       <AnimatePresence>
         {showPdfDetector && (
-          <PdfTimetableDetectorModal
-            onClose={() => setShowPdfDetector(false)}
-            onApplyDetected={(detected) => {
-              setSubjects(detected.subjects);
-              if (detected.timeSlots?.length > 0) setTimeSlots(detected.timeSlots);
-              setTimetable(detected.timetable);
-              if (Array.isArray(detected.holidays)) {
-                setHolidays(detected.holidays);
-              }
-              if (detected.dayOverrides && typeof detected.dayOverrides === 'object') {
-                setDayOverrides(detected.dayOverrides);
-              }
-              if (Array.isArray(detected.calendarEvents)) {
-                setCalendarEvents(detected.calendarEvents);
-              }
-              if (detected.semesterDates?.semesterStart || detected.semesterDates?.semesterEnd) {
-                setProfile((p) => ({
-                  ...p,
-                  semesterStart: detected.semesterDates.semesterStart || p.semesterStart,
-                  semesterEnd: detected.semesterDates.semesterEnd || p.semesterEnd,
-                }));
-              }
-              setFormError('');
-              setStep(3);
-            }}
-          />
+          <Suspense fallback={null}>
+            <PdfTimetableDetectorModal
+              onClose={() => setShowPdfDetector(false)}
+              onApplyDetected={(detected) => {
+                setSubjects(detected.subjects);
+                if (detected.timeSlots?.length > 0) setTimeSlots(detected.timeSlots);
+                setTimetable(detected.timetable);
+                if (Array.isArray(detected.holidays)) {
+                  setHolidays(detected.holidays);
+                }
+                if (detected.dayOverrides && typeof detected.dayOverrides === 'object') {
+                  setDayOverrides(detected.dayOverrides);
+                }
+                if (Array.isArray(detected.calendarEvents)) {
+                  setCalendarEvents(detected.calendarEvents);
+                }
+                if (detected.semesterDates?.semesterStart || detected.semesterDates?.semesterEnd) {
+                  setProfile((p) => ({
+                    ...p,
+                    semesterStart: detected.semesterDates.semesterStart || p.semesterStart,
+                    semesterEnd: detected.semesterDates.semesterEnd || p.semesterEnd,
+                  }));
+                }
+                setFormError('');
+                setStep(3);
+              }}
+            />
+          </Suspense>
         )}
       </AnimatePresence>
     </div>

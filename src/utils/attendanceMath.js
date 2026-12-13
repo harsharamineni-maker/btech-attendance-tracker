@@ -70,140 +70,48 @@ export function getEntryWeight(ttEntry, subject) {
   return Math.max(1, Number(subject.weight) || 1);
 }
 
-/**
- * Compute comprehensive per-subject Semester Forecast & current 75% stats across
- * [effectiveStart, profile.semesterEnd], excluding holidays and cancelled classes
- * and handling scheduled & logged extra classes without double-counting.
- */
-export function getSubjectSemesterForecast(
-  subject,
-  state = {},
-  todayIso = getTodayLocal(),
-  overrides = null
-) {
-  const profile = state.profile || {};
-  const logs = state.logs || {};
-  const timetable = state.timetable || {};
-  const holidays = state.holidays || [];
-  const dayOverrides = state.dayOverrides || {};
+function createEmptyAccumulator(subject, effectiveStart) {
+  return {
+    subject,
+    effectiveStart,
+    conductedHours: 0,
+    conductedSessions: 0,
+    attendedHours: 0,
+    absentHours: 0,
+    cancelledCount: 0,
+    remainingScheduledHours: 0,
+    remainingScheduledSessions: 0,
+    unmarkedPastHours: 0,
+    unmarkedPastSessions: 0,
+    remainingExtraHours: 0,
+    remainingExtraSessions: 0,
+  };
+}
 
+function finalizeSubjectForecast(subject, acc, profile = {}, overrides = null) {
   const targetPct = Number(profile.targetPercentage) || 75;
   const p = targetPct / 100;
-  const odCountsAsPresent = profile.odCountsAsPresent !== false;
   const sessionWeight = Math.max(1, Number(subject.weight) || 1);
 
   const initialAttended = Number(subject.initialAttended) || 0;
   const initialTotal = Number(subject.initialTotal) || 0;
-  const hasInitialCounts = initialTotal > 0 || initialAttended > 0;
   const initialSessions =
     initialTotal > 0 ? Math.max(1, Math.round(initialTotal / sessionWeight)) : 0;
 
-  const semesterStart = profile.semesterStart || todayIso;
-  const semesterEnd = profile.semesterEnd || semesterStart;
-  const trackingStart = profile.trackingStartDate || semesterStart;
-  const effectiveStart =
-    hasInitialCounts && trackingStart > semesterStart ? trackingStart : semesterStart;
+  let {
+    conductedHours,
+    conductedSessions,
+    attendedHours,
+    absentHours,
+    cancelledCount,
+    remainingScheduledHours,
+    remainingScheduledSessions,
+    unmarkedPastHours,
+    unmarkedPastSessions,
+    remainingExtraHours,
+    remainingExtraSessions,
+  } = acc;
 
-  let conductedHours = 0;
-  let conductedSessions = 0;
-  let attendedHours = 0;
-  let absentHours = 0;
-  let cancelledCount = 0;
-  let remainingScheduledHours = 0;
-  let remainingScheduledSessions = 0;
-  let unmarkedPastHours = 0;
-  let unmarkedPastSessions = 0;
-
-  // 1. Scan [effectiveStart, semesterEnd] using Single Source of Truth getEffectiveDayInfo
-  if (effectiveStart && semesterEnd && effectiveStart <= semesterEnd) {
-    const dates = eachDateInRange(effectiveStart, semesterEnd, 450);
-    dates.forEach((d) => {
-      const dayInfo = getEffectiveDayInfo(d, {
-        profile,
-        timetable,
-        timeSlots: state.timeSlots,
-        holidays,
-        dayOverrides,
-      });
-      const daySlots = dayInfo.slots || [];
-      if (daySlots.length === 0) return;
-
-      const dayLogs = logs[d] || [];
-
-      daySlots.forEach((ttEntry) => {
-        if (ttEntry.subjectId !== subject.id) return;
-        const w = getEntryWeight(ttEntry, subject);
-        const log = dayLogs.find(
-          (l) =>
-            !l.isExtra &&
-            (l.timetableEntryId === ttEntry.id ||
-              (l.slotId === ttEntry.slotId && l.subjectId === ttEntry.subjectId))
-        );
-
-        if (log) {
-          const logW = Number(log.weight ?? w) || w;
-          if (log.status === 'present' || (log.status === 'od' && odCountsAsPresent)) {
-            conductedHours += logW;
-            conductedSessions += 1;
-            attendedHours += logW;
-          } else if (log.status === 'absent') {
-            conductedHours += logW;
-            conductedSessions += 1;
-            absentHours += logW;
-          } else if (
-            log.status === 'cancelled' ||
-            (log.status === 'od' && !odCountsAsPresent)
-          ) {
-            cancelledCount += 1;
-          }
-        } else if (d >= todayIso || todayIso < semesterStart) {
-          remainingScheduledHours += w;
-          remainingScheduledSessions += 1;
-        } else {
-          unmarkedPastHours += w;
-          unmarkedPastSessions += 1;
-        }
-      });
-    });
-  }
-
-  // 2. Scan Extra / Quick-Log Classes (isExtra: true) across ALL dates in state.logs
-  // (including logs recorded before semesterStart during pre-semester setup/testing)
-  let remainingExtraHours = 0;
-  let remainingExtraSessions = 0;
-
-  Object.entries(logs).forEach(([dateKey, dayLogs]) => {
-    if (!Array.isArray(dayLogs)) return;
-    dayLogs.forEach((entry) => {
-      if (!entry?.isExtra || entry.subjectId !== subject.id) return;
-      const ew = Number(entry.weight ?? sessionWeight) || sessionWeight;
-
-      if (entry.status === 'present' || (entry.status === 'od' && odCountsAsPresent)) {
-        conductedHours += ew;
-        conductedSessions += 1;
-        attendedHours += ew;
-      } else if (entry.status === 'absent') {
-        conductedHours += ew;
-        conductedSessions += 1;
-        absentHours += ew;
-      } else if (entry.status === 'scheduled') {
-        if (dateKey >= todayIso || todayIso < semesterStart) {
-          remainingExtraHours += ew;
-          remainingExtraSessions += 1;
-        } else {
-          unmarkedPastHours += ew;
-          unmarkedPastSessions += 1;
-        }
-      } else if (
-        entry.status === 'cancelled' ||
-        (entry.status === 'od' && !odCountsAsPresent)
-      ) {
-        cancelledCount += 1;
-      }
-    });
-  });
-
-  // Apply What-If Simulator overrides cleanly without double-counting scheduled future classes
   if (overrides) {
     const ovAtt = Number(overrides.extraAttended) || 0;
     const ovTot = Number(overrides.extraTotal) || 0;
@@ -229,7 +137,6 @@ export function getSubjectSemesterForecast(
     currentConductedHours === 0 ? null : (currentAttendedHours / currentConductedHours) * 100;
   const status = getStatusFromPercentage(percentage, targetPct);
 
-  // Immediate Safe Bunk / Recovery Math (based on classes conducted so far)
   let safeSkipsHours = 0;
   let safeSkipsSessions = 0;
   let mustAttendHours = 0;
@@ -263,7 +170,6 @@ export function getSubjectSemesterForecast(
     }
   }
 
-  // Full-Semester Forecast Totals
   const totalRemainingSessions = remainingScheduledSessions + remainingExtraSessions;
   const totalRemainingHours = remainingScheduledHours + remainingExtraHours;
 
@@ -309,7 +215,6 @@ export function getSubjectSemesterForecast(
     mustAttendSessions,
     sessionWeight,
     targetPct,
-    // Semester forecast breakdown
     conductedSessions: initialSessions + conductedSessions,
     conductedHours: currentConductedHours,
     cancelledCount,
@@ -330,6 +235,171 @@ export function getSubjectSemesterForecast(
     maxPossibleFinalPercent,
     isRecoveryImpossible,
   };
+}
+
+/**
+ * Single-pass Semester Forecast engine: scans [minEffectiveStart, semesterEnd]
+ * and state.logs ONCE across all subjects and returns { [subjectId]: stats }.
+ */
+export function buildSemesterForecastMap(
+  state = {},
+  todayIso = getTodayLocal(),
+  subjectOverrides = {}
+) {
+  const subjects = state.subjects || [];
+  if (subjects.length === 0) return {};
+
+  const profile = state.profile || {};
+  const logs = state.logs || {};
+  const timetable = state.timetable || {};
+  const holidays = state.holidays || [];
+  const dayOverrides = state.dayOverrides || {};
+
+  const odCountsAsPresent = profile.odCountsAsPresent !== false;
+  const semesterStart = profile.semesterStart || todayIso;
+  const semesterEnd = profile.semesterEnd || semesterStart;
+  const trackingStart = profile.trackingStartDate || semesterStart;
+
+  const accById = new Map();
+  let minEffectiveStart = '';
+
+  subjects.forEach((subject) => {
+    const hasInitialCounts =
+      (Number(subject.initialTotal) || 0) > 0 || (Number(subject.initialAttended) || 0) > 0;
+    const effectiveStart =
+      hasInitialCounts && trackingStart > semesterStart ? trackingStart : semesterStart;
+    accById.set(subject.id, createEmptyAccumulator(subject, effectiveStart));
+    if (!minEffectiveStart || (effectiveStart && effectiveStart < minEffectiveStart)) {
+      minEffectiveStart = effectiveStart;
+    }
+  });
+
+  // 1. Scan [minEffectiveStart, semesterEnd] ONCE
+  if (minEffectiveStart && semesterEnd && minEffectiveStart <= semesterEnd) {
+    const dates = eachDateInRange(minEffectiveStart, semesterEnd, 450);
+    for (let i = 0; i < dates.length; i += 1) {
+      const d = dates[i];
+      const dayInfo = getEffectiveDayInfo(d, {
+        profile,
+        timetable,
+        timeSlots: state.timeSlots,
+        holidays,
+        dayOverrides,
+      });
+      const daySlots = dayInfo.slots || [];
+      if (daySlots.length === 0) continue;
+
+      const dayLogs = logs[d] || [];
+
+      for (let j = 0; j < daySlots.length; j += 1) {
+        const ttEntry = daySlots[j];
+        const acc = accById.get(ttEntry.subjectId);
+        if (!acc || (acc.effectiveStart && d < acc.effectiveStart)) continue;
+
+        const w = getEntryWeight(ttEntry, acc.subject);
+        let log = null;
+        for (let k = 0; k < dayLogs.length; k += 1) {
+          const l = dayLogs[k];
+          if (
+            !l.isExtra &&
+            (l.timetableEntryId === ttEntry.id ||
+              (l.slotId === ttEntry.slotId && l.subjectId === ttEntry.subjectId))
+          ) {
+            log = l;
+            break;
+          }
+        }
+
+        if (log) {
+          const logW = Number(log.weight ?? w) || w;
+          if (log.status === 'present' || (log.status === 'od' && odCountsAsPresent)) {
+            acc.conductedHours += logW;
+            acc.conductedSessions += 1;
+            acc.attendedHours += logW;
+          } else if (log.status === 'absent') {
+            acc.conductedHours += logW;
+            acc.conductedSessions += 1;
+            acc.absentHours += logW;
+          } else if (
+            log.status === 'cancelled' ||
+            (log.status === 'od' && !odCountsAsPresent)
+          ) {
+            acc.cancelledCount += 1;
+          }
+        } else if (d >= todayIso || todayIso < semesterStart) {
+          acc.remainingScheduledHours += w;
+          acc.remainingScheduledSessions += 1;
+        } else {
+          acc.unmarkedPastHours += w;
+          acc.unmarkedPastSessions += 1;
+        }
+      }
+    }
+  }
+
+  // 2. Scan Extra / Quick-Log Classes ONCE across ALL dates in state.logs
+  Object.entries(logs).forEach(([dateKey, dayLogs]) => {
+    if (!Array.isArray(dayLogs)) return;
+    for (let k = 0; k < dayLogs.length; k += 1) {
+      const entry = dayLogs[k];
+      if (!entry?.isExtra) continue;
+      const acc = accById.get(entry.subjectId);
+      if (!acc) continue;
+
+      const sessionWeight = Math.max(1, Number(acc.subject.weight) || 1);
+      const ew = Number(entry.weight ?? sessionWeight) || sessionWeight;
+
+      if (entry.status === 'present' || (entry.status === 'od' && odCountsAsPresent)) {
+        acc.conductedHours += ew;
+        acc.conductedSessions += 1;
+        acc.attendedHours += ew;
+      } else if (entry.status === 'absent') {
+        acc.conductedHours += ew;
+        acc.conductedSessions += 1;
+        acc.absentHours += ew;
+      } else if (entry.status === 'scheduled') {
+        if (dateKey >= todayIso || todayIso < semesterStart) {
+          acc.remainingExtraHours += ew;
+          acc.remainingExtraSessions += 1;
+        } else {
+          acc.unmarkedPastHours += ew;
+          acc.unmarkedPastSessions += 1;
+        }
+      } else if (
+        entry.status === 'cancelled' ||
+        (entry.status === 'od' && !odCountsAsPresent)
+      ) {
+        acc.cancelledCount += 1;
+      }
+    }
+  });
+
+  const forecastMap = {};
+  subjects.forEach((subject) => {
+    const acc = accById.get(subject.id);
+    const ov = subjectOverrides?.[subject.id] || null;
+    forecastMap[subject.id] = finalizeSubjectForecast(subject, acc, profile, ov);
+  });
+  return forecastMap;
+}
+
+/**
+ * Compute comprehensive per-subject Semester Forecast & current 75% stats across
+ * [effectiveStart, profile.semesterEnd], excluding holidays and cancelled classes
+ * and handling scheduled & logged extra classes without double-counting.
+ */
+export function getSubjectSemesterForecast(
+  subject,
+  state = {},
+  todayIso = getTodayLocal(),
+  overrides = null
+) {
+  const forecastMap = buildSemesterForecastMap(
+    { ...state, subjects: [subject] },
+    todayIso,
+    overrides ? { [subject.id]: overrides } : {}
+  );
+  return forecastMap[subject.id];
 }
 
 /**
@@ -369,7 +439,11 @@ export function getSubjectWiseSummary(
   const targetPct = Number(profile.targetPercentage) || 75;
   const safeThreshold = targetPct <= 75 ? 80 : targetPct + 5;
 
-  const subjectStatsMap = {};
+  const subjectStatsMap = buildSemesterForecastMap(
+    { subjects, profile, logs, timetable, holidays, dayOverrides },
+    todayIso,
+    subjectOverrides
+  );
   const subjectEntries = [];
   const dangerSubjects = [];
 
@@ -381,14 +455,7 @@ export function getSubjectWiseSummary(
   let lowestSubject = null;
 
   subjects.forEach((subject) => {
-    const ov = subjectOverrides[subject.id] || null;
-    const stats = getSubjectSemesterForecast(
-      subject,
-      { profile, logs, timetable, holidays, dayOverrides },
-      todayIso,
-      ov
-    );
-    subjectStatsMap[subject.id] = stats;
+    const stats = subjectStatsMap[subject.id];
     subjectEntries.push({ subject, stats });
 
     if (stats.total > 0) {
@@ -470,7 +537,8 @@ export function getProactiveRiskAlerts(
   profile = {},
   todayIso = getTodayLocal(),
   holidays = [],
-  dayOverrides = {}
+  dayOverrides = {},
+  precomputedStatsMap = null
 ) {
   const tomorrowIso = addDays(todayIso, 1);
   const tomorrowInfo = getEffectiveDayInfo(tomorrowIso, {
@@ -499,12 +567,14 @@ export function getProactiveRiskAlerts(
   Object.entries(weightTomorrowBySubject).forEach(([subjectId, tomorrowWeight]) => {
     const sub = subjectMap[subjectId];
     if (!sub) return;
-    const stats = getSubjectSemesterForecast(
-      sub,
-      { profile, logs, timetable, holidays, dayOverrides },
-      todayIso
-    );
-    if (stats.total === 0) return;
+    const stats =
+      precomputedStatsMap?.[subjectId] ||
+      getSubjectSemesterForecast(
+        sub,
+        { profile, logs, timetable, holidays, dayOverrides },
+        todayIso
+      );
+    if (!stats || stats.total === 0) return;
 
     const currentPct = stats.percentage;
     const projectedPct = (stats.attended / (stats.total + tomorrowWeight)) * 100;

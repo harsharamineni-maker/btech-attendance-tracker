@@ -1,10 +1,10 @@
-import { useState } from 'react';
+import { memo, useState } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { Check, X, ShieldAlert, Compass, RotateCcw } from 'lucide-react';
 import TiltCard from '../ui/TiltCard';
 import { STATUS_COLORS } from '../../utils/attendanceMath';
 
-export default function SubjectCard({
+function SubjectCard({
   subject,
   stats,
   isInspected = false,
@@ -280,3 +280,5 @@ export default function SubjectCard({
     </TiltCard>
   );
 }
+
+export default memo(SubjectCard);

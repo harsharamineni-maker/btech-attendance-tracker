@@ -1,27 +1,23 @@
 import { useEffect, useRef, useState } from 'react';
-import { motion } from 'framer-motion';
 
 /**
- * Physical 3D Liquid Glass Perspective Card.
- * - Desktop pointer devices: smooth 3D perspective (rotateX/Y ±5deg, hover lift -3px),
- *   cursor-tracking liquid specular glare + nearest-edge rim refraction.
- * - Touch devices: disables hover tilt and applies tactile press compression.
- * - Interactive buttons stay flat on the card surface for deterministic click hit-testing.
+ * Zero-Re-Render Physical 3D Liquid Glass Perspective Card.
+ * - Desktop pointer devices: updates CSS variables (--rx, --ry, --mx, --my, --ty, --sc, --glare)
+ *   directly on the DOM ref inside requestAnimationFrame (zero React re-renders).
+ * - Touch devices: disables pointer listeners completely and uses crisp tactile tap feedback.
  */
 export default function TiltCard({
   children,
   className = '',
   maxTilt = 5,
-  pulseKey = null,
 }) {
   const cardRef = useRef(null);
-  const [canHoverTilt, setCanHoverTilt] = useState(true);
-  const [tilt, setTilt] = useState({
-    rotateX: 0,
-    rotateY: 0,
-    sheenX: 50,
-    sheenY: 50,
-    active: false,
+  const rafRef = useRef(0);
+  const pendingRef = useRef(null);
+
+  const [canHoverTilt, setCanHoverTilt] = useState(() => {
+    if (typeof window === 'undefined' || !window.matchMedia) return true;
+    return window.matchMedia('(hover: hover) and (pointer: fine)').matches;
   });
 
   useEffect(() => {
@@ -33,78 +29,99 @@ export default function TiltCard({
     return () => mq.removeEventListener?.('change', sync);
   }, []);
 
-  const handleMouseMove = (e) => {
-    if (!canHoverTilt) return;
+  useEffect(() => {
     const el = cardRef.current;
-    if (!el) return;
-    const rect = el.getBoundingClientRect();
-    const px = (e.clientX - rect.left) / Math.max(1, rect.width);
-    const py = (e.clientY - rect.top) / Math.max(1, rect.height);
-    const rotateY = (px - 0.5) * 2 * maxTilt;
-    const rotateX = -(py - 0.5) * 2 * maxTilt;
-    setTilt({
-      rotateX,
-      rotateY,
-      sheenX: px * 100,
-      sheenY: py * 100,
-      active: true,
-    });
-  };
+    if (!el || !canHoverTilt) return undefined;
 
-  const handleMouseLeave = () => {
-    if (!canHoverTilt) return;
-    setTilt({ rotateX: 0, rotateY: 0, sheenX: 50, sheenY: 50, active: false });
-  };
+    const applyVars = (rx, ry, mx, my, ty, sc, glare) => {
+      el.style.setProperty('--rx', `${rx.toFixed(2)}deg`);
+      el.style.setProperty('--ry', `${ry.toFixed(2)}deg`);
+      el.style.setProperty('--mx', `${mx.toFixed(1)}%`);
+      el.style.setProperty('--my', `${my.toFixed(1)}%`);
+      el.style.setProperty('--ty', `${ty}px`);
+      el.style.setProperty('--sc', `${sc}`);
+      el.style.setProperty('--glare', `${glare}`);
+    };
+
+    const flush = () => {
+      rafRef.current = 0;
+      const p = pendingRef.current;
+      if (!p) return;
+      applyVars(p.rx, p.ry, p.mx, p.my, p.ty, p.sc, p.glare);
+    };
+
+    const handlePointerMove = (e) => {
+      if (e.pointerType && e.pointerType !== 'mouse' && e.pointerType !== 'pen') return;
+      const rect = el.getBoundingClientRect();
+      const px = (e.clientX - rect.left) / Math.max(1, rect.width);
+      const py = (e.clientY - rect.top) / Math.max(1, rect.height);
+      pendingRef.current = {
+        rx: -(py - 0.5) * 2 * maxTilt,
+        ry: (px - 0.5) * 2 * maxTilt,
+        mx: px * 100,
+        my: py * 100,
+        ty: -3,
+        sc: 1.012,
+        glare: 1,
+      };
+      if (!rafRef.current) {
+        rafRef.current = requestAnimationFrame(flush);
+      }
+    };
+
+    const handlePointerLeave = () => {
+      pendingRef.current = { rx: 0, ry: 0, mx: 50, my: 50, ty: 0, sc: 1, glare: 0 };
+      if (!rafRef.current) {
+        rafRef.current = requestAnimationFrame(flush);
+      }
+    };
+
+    el.addEventListener('pointermove', handlePointerMove, { passive: true });
+    el.addEventListener('pointerleave', handlePointerLeave, { passive: true });
+
+    return () => {
+      if (rafRef.current) {
+        cancelAnimationFrame(rafRef.current);
+        rafRef.current = 0;
+      }
+      el.removeEventListener('pointermove', handlePointerMove);
+      el.removeEventListener('pointerleave', handlePointerLeave);
+    };
+  }, [canHoverTilt, maxTilt]);
 
   return (
-    <motion.div
+    <div
       ref={cardRef}
-      key={pulseKey}
-      onMouseMove={handleMouseMove}
-      onMouseLeave={handleMouseLeave}
       style={
         canHoverTilt
           ? {
-              transformPerspective: 1100,
-              transformStyle: 'preserve-3d',
+              transform:
+                'perspective(1100px) translate3d(0, var(--ty, 0px), 0) rotateX(var(--rx, 0deg)) rotateY(var(--ry, 0deg)) scale(var(--sc, 1))',
+              transition: 'transform 180ms cubic-bezier(0.22, 1, 0.36, 1), box-shadow 200ms ease',
             }
           : undefined
       }
-      animate={
-        canHoverTilt
-          ? {
-              rotateX: tilt.rotateX,
-              rotateY: tilt.rotateY,
-              y: tilt.active ? -3 : 0,
-              scale: tilt.active ? 1.012 : 1,
-            }
-          : undefined
-      }
-      transition={{ type: 'spring', stiffness: 280, damping: 24, mass: 0.6 }}
-      className={`relative glass-liquid-card rounded-2xl transition-shadow duration-200 ${
-        !canHoverTilt ? 'active:scale-[0.985]' : ''
-      } ${
-        tilt.active
-          ? 'shadow-[0_28px_56px_-16px_rgba(28,34,20,0.22),0_6px_14px_rgba(28,34,20,0.08),inset_0_2px_1px_rgba(255,255,255,0.96)]'
-          : ''
+      className={`relative glass-liquid-card rounded-2xl ${
+        !canHoverTilt ? 'active:scale-[0.985] transition-transform duration-150' : ''
       } ${className}`}
     >
-      {/* Live cursor-tracking liquid specular pool + dynamic nearest-edge rim refraction */}
       {canHoverTilt && (
         <>
           <div
-            className="pointer-events-none z-0 absolute inset-0 rounded-[inherit] transition-opacity duration-300"
+            className="pointer-events-none z-0 absolute inset-0 rounded-[inherit] transition-opacity duration-200"
             style={{
-              opacity: tilt.active ? 0.82 : 0,
-              background: `radial-gradient(240px circle at ${tilt.sheenX}% ${tilt.sheenY}%, rgba(255, 255, 255, 0.78), rgba(250, 244, 230, 0.24) 38%, transparent 68%)`,
+              opacity: 'calc(var(--glare, 0) * 0.8)',
+              background:
+                'radial-gradient(240px circle at var(--mx, 50%) var(--my, 50%), rgba(255, 255, 255, 0.78), rgba(250, 244, 230, 0.24) 38%, transparent 68%)',
             }}
           />
           <div
-            className="pointer-events-none z-0 absolute inset-0 rounded-[inherit] transition-opacity duration-300"
+            className="pointer-events-none z-0 absolute inset-0 rounded-[inherit] transition-opacity duration-200"
             style={{
-              opacity: tilt.active ? 0.95 : 0,
+              opacity: 'calc(var(--glare, 0) * 0.92)',
               padding: '1.5px',
-              background: `radial-gradient(210px circle at ${tilt.sheenX}% ${tilt.sheenY}%, rgba(255, 255, 255, 1), rgba(63, 79, 36, 0.28) 46%, transparent 74%)`,
+              background:
+                'radial-gradient(210px circle at var(--mx, 50%) var(--my, 50%), rgba(255, 255, 255, 1), rgba(63, 79, 36, 0.28) 46%, transparent 74%)',
               WebkitMask:
                 'linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0)',
               WebkitMaskComposite: 'xor',
@@ -114,6 +131,6 @@ export default function TiltCard({
         </>
       )}
       <div className="relative z-10">{children}</div>
-    </motion.div>
+    </div>
   );
 }

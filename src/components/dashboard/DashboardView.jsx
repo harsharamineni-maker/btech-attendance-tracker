@@ -1,4 +1,4 @@
-import { useMemo, useRef, useState } from 'react';
+import { useCallback, useMemo, useRef, useState } from 'react';
 import { motion } from 'framer-motion';
 import {
   CalendarClock,
@@ -190,10 +190,10 @@ export default function DashboardView({
     ? `Lowest: ${lowest.subject.code} · ${lowest.stats.percentage.toFixed(1)}%`
     : `Target ≥ ${targetPct}%`;
 
-  const handleInspectSubject = (subId) => {
+  const handleInspectSubject = useCallback((subId) => {
     setInspectedSubjectId((curr) => (curr === subId ? null : subId));
     orbSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
-  };
+  }, []);
 
   const summaryMeta = STATUS_COLORS[subjectSummary.status] || STATUS_COLORS.unlogged;
 
