@@ -340,7 +340,7 @@ export default function WhatIfSimulator({ state, baselineSummary }) {
           </p>
 
           {/* Quick Scenario Presets */}
-          <div className="flex flex-wrap gap-2">
+          <div className="flex overflow-x-auto sm:flex-wrap gap-2 no-scrollbar pb-1 -mx-1 px-1">
             {[
               { id: 'tomorrow', label: 'Skip All Tomorrow' },
               { id: 'friday', label: 'Skip This Friday' },
@@ -351,7 +351,7 @@ export default function WhatIfSimulator({ state, baselineSummary }) {
                 key={preset.id}
                 type="button"
                 onClick={() => applyPreset(preset.id)}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-[#FAF7F0] border border-[#E4DAC7] hover:border-[#4F5D2F] text-xs font-medium text-[#3A4620] transition-colors cursor-pointer"
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 min-h-[38px] rounded-full bg-[#FAF7F0] border border-[#E4DAC7] hover:border-[#4F5D2F] text-xs font-medium text-[#3A4620] transition-colors cursor-pointer whitespace-nowrap shrink-0"
               >
                 <span>{preset.label}</span>
               </button>
@@ -359,7 +359,7 @@ export default function WhatIfSimulator({ state, baselineSummary }) {
           </div>
 
           {/* Per-subject Before vs After Cards */}
-          <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-2.5 max-h-[420px] overflow-y-auto pr-1">
+          <div className="grid grid-cols-2 xl:grid-cols-3 gap-2 sm:gap-2.5 max-h-none sm:max-h-[420px] sm:overflow-y-auto sm:pr-1">
             {state.subjects.map((sub) => {
               const before = baselineSummary.subjectStatsMap[sub.id];
               const after = simulatedSummary.subjectStatsMap[sub.id];
@@ -485,7 +485,7 @@ export default function WhatIfSimulator({ state, baselineSummary }) {
                     <button
                       type="button"
                       onClick={() => toggleWholeDay(dayObj, 'skip')}
-                      className={`px-3 py-1 rounded-full text-[11px] font-semibold border transition-colors cursor-pointer ${
+                      className={`px-3 py-1.5 min-h-[36px] rounded-full text-[11px] font-semibold border transition-colors cursor-pointer ${
                         allSkipped
                           ? 'bg-[#B8543B] text-[#FAF7F0] border-[#8E3B27]'
                           : 'bg-[#FAF7F0] text-[#B8543B] border-[#E4DAC7] hover:border-[#B8543B]'
@@ -534,7 +534,7 @@ export default function WhatIfSimulator({ state, baselineSummary }) {
                               onClick={() =>
                                 toggleClassAction(dayObj.dateIso, ttEntry.id, 'attend')
                               }
-                              className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold border cursor-pointer transition-colors ${
+                              className={`px-3 py-1.5 min-h-[40px] rounded-lg text-[11px] font-semibold border cursor-pointer transition-colors ${
                                 act === 'attend'
                                   ? 'bg-[#4F5D2F] text-[#FAF7F0] border-[#3A4620]'
                                   : 'bg-[#F4EFE6] text-[#4F5D2F] border-[#E4DAC7]'
@@ -547,7 +547,7 @@ export default function WhatIfSimulator({ state, baselineSummary }) {
                               onClick={() =>
                                 toggleClassAction(dayObj.dateIso, ttEntry.id, 'skip')
                               }
-                              className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold border cursor-pointer transition-colors ${
+                              className={`px-3 py-1.5 min-h-[40px] rounded-lg text-[11px] font-semibold border cursor-pointer transition-colors ${
                                 act === 'skip'
                                   ? 'bg-[#B8543B] text-[#FAF7F0] border-[#8E3B27]'
                                   : 'bg-[#F4EFE6] text-[#B8543B] border-[#E4DAC7]'

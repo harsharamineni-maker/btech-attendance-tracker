@@ -11,6 +11,7 @@ import {
 } from 'lucide-react';
 import AntigravityDotsCanvas from '../three/AntigravityDotsCanvas';
 import FooterBadge from '../ui/FooterBadge';
+import ModalPortal from '../ui/ModalPortal';
 import { auth, googleProvider, isFirebaseConfigured, signInWithGoogle } from '../../firebase';
 
 const FEATURES = [
@@ -100,8 +101,7 @@ export default function LoginScreen({ onLocalPreview }) {
           className="w-full max-w-3xl mx-auto space-y-7 sm:space-y-8"
         >
           <h1
-            className="font-display font-normal text-[#161A11] tracking-[-0.025em] leading-[1.05] mx-auto max-w-2xl"
-            style={{ fontSize: 'clamp(2.4rem, 6vw, 4.75rem)' }}
+            className="font-display font-normal text-[#161A11] tracking-[-0.025em] leading-[1.06] sm:leading-[1.05] mx-auto max-w-2xl text-[2.35rem] sm:text-6xl lg:text-[4.5rem]"
           >
             Track every class,
             <br />
@@ -116,7 +116,7 @@ export default function LoginScreen({ onLocalPreview }) {
               whileTap={{ scale: 0.98 }}
               disabled={signingIn}
               onClick={handleGoogleSignIn}
-              className="glass-jewel-olive w-full sm:w-auto min-h-[48px] inline-flex items-center justify-center gap-3 px-7 py-3 rounded-full font-semibold text-sm transition-all disabled:opacity-65 cursor-pointer"
+              className="glass-jewel-olive w-full sm:w-auto min-h-[52px] inline-flex items-center justify-center gap-3 px-7 py-3 rounded-full font-semibold text-sm transition-all disabled:opacity-65 cursor-pointer"
             >
               {signingIn ? (
                 <Loader2 className="w-4 h-4 animate-spin" />
@@ -136,7 +136,7 @@ export default function LoginScreen({ onLocalPreview }) {
               whileHover={{ scale: 1.02 }}
               whileTap={{ scale: 0.98 }}
               onClick={() => setShowFeatures(true)}
-              className="glass-liquid-chrome w-full sm:w-auto min-h-[48px] inline-flex items-center justify-center px-7 py-3 rounded-full text-sm font-semibold text-[#161A11] cursor-pointer"
+              className="glass-liquid-chrome w-full sm:w-auto min-h-[52px] inline-flex items-center justify-center px-7 py-3 rounded-full text-sm font-semibold text-[#161A11] cursor-pointer"
             >
               See features
             </motion.button>
@@ -170,14 +170,18 @@ export default function LoginScreen({ onLocalPreview }) {
       {/* Clean Liquid Glass Features Modal */}
       <AnimatePresence>
         {showFeatures && (
-          <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 glass-modal-scrim">
-            <motion.div
-              initial={{ opacity: 0, scale: 0.94, y: 16 }}
-              animate={{ opacity: 1, scale: 1, y: 0 }}
-              exit={{ opacity: 0, scale: 0.94, y: 12 }}
-              transition={{ type: 'spring', stiffness: 340, damping: 26 }}
-              className="w-[calc(100%-1.5rem)] max-w-lg max-h-[88dvh] glass-liquid-chrome rounded-[28px] flex flex-col overflow-hidden"
-            >
+          <ModalPortal>
+            <div className="fixed inset-0 z-[100] flex items-end md:items-center justify-center p-0 md:p-4 glass-modal-scrim">
+              <motion.div
+                initial={{ opacity: 0, y: 24, scale: 0.98 }}
+                animate={{ opacity: 1, y: 0, scale: 1 }}
+                exit={{ opacity: 0, y: 18, scale: 0.98 }}
+                transition={{ type: 'spring', stiffness: 320, damping: 28 }}
+                className="w-full md:max-w-lg max-h-[90dvh] glass-liquid-modal rounded-t-[28px] md:rounded-[28px] flex flex-col overflow-hidden overscroll-contain"
+              >
+                <div className="md:hidden flex justify-center pt-2.5 pb-0.5 shrink-0">
+                  <span className="w-10 h-1 rounded-full bg-[#161A11]/15" />
+                </div>
               <div className="px-5 sm:px-6 pt-5 pb-3.5 border-b border-white/60 flex items-center justify-between gap-2 shrink-0">
                 <h2 className="font-display font-medium text-lg sm:text-xl text-[#161A11]">
                   Subject-Wise Attendance System
@@ -185,7 +189,7 @@ export default function LoginScreen({ onLocalPreview }) {
                 <button
                   type="button"
                   onClick={() => setShowFeatures(false)}
-                  className="glass-liquid-pill p-1.5 rounded-full text-[#4A5042] cursor-pointer"
+                  className="glass-liquid-pill w-10 h-10 inline-flex items-center justify-center rounded-full text-[#4A5042] cursor-pointer shrink-0"
                   aria-label="Close features"
                 >
                   <X className="w-4 h-4" />
@@ -212,21 +216,22 @@ export default function LoginScreen({ onLocalPreview }) {
                 })}
               </div>
 
-              <div className="px-5 sm:px-6 py-3.5 border-t border-white/60 flex justify-end shrink-0">
+              <div className="px-5 sm:px-6 py-3.5 pb-[max(0.875rem,env(safe-area-inset-bottom))] md:pb-3.5 border-t border-white/60 flex justify-end shrink-0">
                 <button
                   type="button"
                   onClick={() => setShowFeatures(false)}
-                  className="px-5 py-2 rounded-full bg-[#3A4620] text-[#FCF9F2] text-xs font-semibold cursor-pointer"
+                  className="w-full sm:w-auto min-h-[44px] px-5 py-2 rounded-full bg-[#3A4620] text-[#FCF9F2] text-xs font-semibold cursor-pointer"
                 >
                   Close
                 </button>
               </div>
             </motion.div>
           </div>
+          </ModalPortal>
         )}
       </AnimatePresence>
 
-      <FooterBadge />
+      <FooterBadge className="pb-[max(1.25rem,env(safe-area-inset-bottom))]" />
     </div>
   );
 }

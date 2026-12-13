@@ -87,6 +87,7 @@ export default function App() {
   const [calendarFocusDate, setCalendarFocusDate] = useState(null);
   const [extraModalDate, setExtraModalDate] = useState(null);
   const [noticesOpen, setNoticesOpen] = useState(false);
+  const [mobileProfileOpen, setMobileProfileOpen] = useState(false);
   const [allNotices, setAllNotices] = useState([]);
   const [toast, setToast] = useState(null);
   const [orbPulseKey, setOrbPulseKey] = useState(0);
@@ -932,8 +933,8 @@ export default function App() {
       />
 
       {/* Slim Detached Floating Apple-Style Liquid Glass Header */}
-      <header className="sticky top-2.5 sm:top-3.5 z-30 w-full max-w-7xl mx-auto px-3 sm:px-6">
-        <div className="glass-liquid-chrome rounded-[22px] md:rounded-full md:h-14 px-3.5 sm:px-5 py-2 md:py-0 flex items-center justify-between gap-2.5">
+      <header className="sticky top-[max(0.5rem,env(safe-area-inset-top))] sm:top-3.5 z-30 w-full max-w-7xl mx-auto px-3 sm:px-6">
+        <div className="glass-liquid-chrome rounded-[22px] md:rounded-full h-14 px-3.5 sm:px-5 flex items-center justify-between gap-2.5">
           {/* Minimal Wordmark + Student/Branch + Quiet 6px Sync Dot */}
           <div className="flex items-center gap-2.5 min-w-0">
             <span
@@ -955,7 +956,7 @@ export default function App() {
                   />
                 )}
               </div>
-              <p className="text-[11px] text-[#4A5042] truncate leading-tight mt-0.5">
+              <p className="text-[11px] text-[#4A5042] truncate max-w-[160px] sm:max-w-[260px] leading-tight mt-0.5">
                 {state.profile.studentName || user?.displayName
                   ? `${state.profile.studentName || user?.displayName} · ${
                       state.profile.branch || 'B.Tech'
@@ -965,45 +966,86 @@ export default function App() {
             </div>
           </div>
 
-          {/* Mobile Right Controls: Bell + Avatar + Sign Out */}
-          <div className="flex md:hidden items-center gap-1.5 shrink-0">
+          {/* Mobile Right Controls: 40x40 Bell + Avatar Popover */}
+          <div className="relative flex md:hidden items-center gap-2 shrink-0">
             {user && (
               <button
                 type="button"
-                onClick={() => setNoticesOpen(true)}
-                className="relative glass-liquid-pill inline-flex items-center justify-center w-8 h-8 rounded-full text-[#161A11] cursor-pointer"
+                onClick={() => {
+                  setMobileProfileOpen(false);
+                  setNoticesOpen(true);
+                }}
+                className="relative glass-liquid-pill inline-flex items-center justify-center w-10 h-10 rounded-full text-[#161A11] cursor-pointer"
                 aria-label="Open notifications"
               >
-                <Bell className="w-3.5 h-3.5" />
+                <Bell className="w-4 h-4" />
                 {unreadActiveNotices.length > 0 && (
                   <span
-                    className={`absolute top-1.5 right-1.5 w-1.5 h-1.5 rounded-full ${
+                    className={`absolute top-2 right-2 w-2 h-2 rounded-full ${
                       hasUrgentUnread ? 'bg-[#AE422B]' : 'bg-[#3F4F24]'
                     }`}
                   />
                 )}
               </button>
             )}
-            {user?.photoURL ? (
-              <img
-                src={user.photoURL}
-                alt={user.displayName || 'Student'}
-                className="w-8 h-8 rounded-full border border-white/80 object-cover"
-              />
-            ) : (
-              <span className="glass-liquid-pill w-8 h-8 rounded-full text-xs font-semibold text-[#3A4620] flex items-center justify-center">
-                {userInitial}
-              </span>
-            )}
             <button
               type="button"
-              onClick={handleSignOut}
-              className="glass-liquid-pill inline-flex items-center justify-center w-8 h-8 rounded-full text-[#AE422B] cursor-pointer"
-              title={user ? `Sign out (${user.email})` : 'Exit Local Mode'}
-              aria-label="Sign Out"
+              onClick={() => setMobileProfileOpen((v) => !v)}
+              className="relative inline-flex items-center justify-center w-10 h-10 rounded-full cursor-pointer"
+              aria-label="Account menu"
+              aria-expanded={mobileProfileOpen}
             >
-              <LogOut className="w-3.5 h-3.5" />
+              {user?.photoURL ? (
+                <img
+                  src={user.photoURL}
+                  alt={user.displayName || 'Student'}
+                  className="w-10 h-10 rounded-full border border-white/85 object-cover shadow-xs"
+                />
+              ) : (
+                <span className="glass-liquid-pill w-10 h-10 rounded-full text-xs font-semibold text-[#3A4620] flex items-center justify-center">
+                  {userInitial}
+                </span>
+              )}
             </button>
+
+            <AnimatePresence>
+              {mobileProfileOpen && (
+                <>
+                  <div
+                    className="fixed inset-0 z-40"
+                    onClick={() => setMobileProfileOpen(false)}
+                    aria-hidden="true"
+                  />
+                  <motion.div
+                    initial={{ opacity: 0, y: -6, scale: 0.95 }}
+                    animate={{ opacity: 1, y: 0, scale: 1 }}
+                    exit={{ opacity: 0, y: -6, scale: 0.95 }}
+                    transition={{ duration: 0.15 }}
+                    className="absolute right-0 top-12 z-50 w-56 glass-liquid-modal rounded-2xl p-3 space-y-2.5"
+                  >
+                    <div className="min-w-0 px-1">
+                      <p className="text-xs font-semibold text-[#161A11] truncate">
+                        {state.profile.studentName || user?.displayName || 'Student'}
+                      </p>
+                      <p className="text-[11px] text-[#4A5042] truncate">
+                        {user?.email || 'Offline Local Mode'}
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setMobileProfileOpen(false);
+                        handleSignOut();
+                      }}
+                      className="w-full min-h-[40px] glass-liquid-pill rounded-xl px-3 py-2 flex items-center justify-center gap-1.5 text-xs font-semibold text-[#AE422B] cursor-pointer"
+                    >
+                      <LogOut className="w-3.5 h-3.5" />
+                      <span>Sign Out</span>
+                    </button>
+                  </motion.div>
+                </>
+              )}
+            </AnimatePresence>
           </div>
 
           {/* Desktop / Tablet Top Navigation Bar with Springing Liquid Droplet Pill */}
@@ -1251,15 +1293,15 @@ export default function App() {
         onRemoveSyncedDayOverride={handleRemoveSyncedDayOverride}
       />
 
-      <FooterBadge className="pb-28 md:pb-10" />
+      <FooterBadge className="pb-28 md:pb-12" />
 
       {/* Detached Floating iOS-Style Liquid Glass Bottom Dock */}
       <nav
         aria-label="Mobile Navigation"
-        className="fixed bottom-3 inset-x-3 z-40 md:hidden rounded-[28px] glass-liquid-chrome pb-[env(safe-area-inset-bottom)]"
+        className="fixed bottom-[max(0.75rem,env(safe-area-inset-bottom))] inset-x-3 z-40 md:hidden rounded-[26px] px-1.5 py-1.5 glass-liquid-chrome"
       >
         <div
-          className="relative grid items-center p-1.5 gap-1"
+          className="relative grid items-center gap-1"
           style={{
             gridTemplateColumns: `repeat(${visibleTabs.length}, minmax(0, 1fr))`,
           }}
@@ -1273,7 +1315,7 @@ export default function App() {
                 type="button"
                 whileTap={{ scale: 0.94 }}
                 onClick={() => setActiveTab(tab.id)}
-                className={`relative flex flex-col items-center justify-center gap-0.5 py-2 px-1 rounded-[22px] transition-colors cursor-pointer ${
+                className={`relative min-h-[48px] flex flex-col items-center justify-center gap-0.5 py-1.5 px-1 rounded-[20px] transition-colors cursor-pointer ${
                   isActive
                     ? 'text-[#FAF7F0] font-semibold'
                     : 'text-[#434A3B] hover:text-[#171C11]'
@@ -1283,11 +1325,11 @@ export default function App() {
                   <motion.span
                     layoutId="mobile-nav-droplet"
                     transition={{ type: 'spring', stiffness: 380, damping: 26, mass: 0.9 }}
-                    className="glass-jewel-olive absolute inset-0 rounded-[22px]"
+                    className="glass-jewel-olive absolute inset-0 rounded-[20px]"
                   />
                 )}
                 <Icon className="relative z-10 w-4 h-4" />
-                <span className="relative z-10 text-[10px] leading-tight truncate max-w-full">
+                <span className="relative z-10 text-[11px] leading-tight truncate max-w-full">
                   {tab.mobileLabel || tab.label}
                 </span>
               </motion.button>
@@ -1318,7 +1360,7 @@ export default function App() {
             animate={{ opacity: 1, y: 0, scale: 1 }}
             exit={{ opacity: 0, y: 12, scale: 0.95 }}
             transition={{ type: 'spring', stiffness: 360, damping: 26 }}
-            className={`fixed bottom-24 md:bottom-6 left-1/2 -translate-x-1/2 z-50 w-[calc(100%-2rem)] sm:w-auto sm:min-w-[300px] sm:max-w-md px-4 py-3 rounded-2xl glass-liquid-chrome flex items-center justify-between gap-3 text-xs font-semibold ${
+            className={`fixed bottom-[calc(5.25rem+env(safe-area-inset-bottom))] md:bottom-6 inset-x-3 md:inset-x-auto md:left-1/2 md:-translate-x-1/2 z-50 sm:w-auto sm:min-w-[300px] sm:max-w-md px-4 py-3 rounded-2xl glass-liquid-chrome flex items-center justify-between gap-3 text-xs font-semibold ${
               toast.tone === 'error' ? 'text-[#872E1B]' : 'text-[#14190E]'
             }`}
           >

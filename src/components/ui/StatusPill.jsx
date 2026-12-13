@@ -59,14 +59,14 @@ export default function StatusPillGroup({
           <motion.button
             key={opt.id}
             type="button"
-            whileTap={{ scale: 0.93 }}
+            whileTap={{ scale: 0.95 }}
             whileHover={{ y: -1, scale: 1.02 }}
             transition={{ type: 'spring', stiffness: 450, damping: 20 }}
             onClick={() => onSelect(isActive ? null : opt.id)}
             title={isActive ? `Clear ${opt.label}` : `Mark ${opt.label}`}
-            className={`inline-flex items-center justify-center gap-1 rounded-xl sm:rounded-full border text-xs font-semibold transition-all cursor-pointer ${
+            className={`inline-flex items-center justify-center gap-1 rounded-xl sm:rounded-full border text-xs font-semibold transition-all cursor-pointer active:scale-95 ${
               compact
-                ? 'min-h-[38px] sm:min-h-0 px-2 sm:px-2.5 py-1'
+                ? 'min-h-[40px] sm:min-h-0 px-2 sm:px-2.5 py-1'
                 : 'min-h-[42px] sm:min-h-0 px-1.5 sm:px-3 py-1.5'
             } ${isActive ? opt.activeClass : opt.idleClass}`}
           >

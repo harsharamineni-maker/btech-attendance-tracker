@@ -1,3 +1,5 @@
+import { callGeminiWithFailover } from './_geminiClient.js';
+
 const MAX_PAGES = 4;
 const MAX_PAYLOAD_BYTES = 4 * 1024 * 1024; // ~4 MB Vercel serverless safety guard
 
@@ -12,12 +14,12 @@ STEP 1 — CLASSIFY THE PAGE (pageType):
 - "other": Cover notes, room charts, or irrelevant pages.
 
 STEP 2 — FORCED SLOT-BY-SLOT TRANSCRIPTION (when pageType is "day_grid" or "weekly_grid"):
-1. First transcribe EVERY column header from left to right into timeColumns[] in strict 24-hour "HH:MM" format (convert afternoon college hours 1:00–7:55 to 13:00–19:55; skip the LUNCH column).
+1. First transcribe EVERY column header from left to right into timeColumns[] in strict 24-hour "HH:MM" format (convert afternoon college hours 1:00–7:55 to 13:00–19:55; skip the LUNCH column). If a LUNCH column is visible (e.g. between 11:55 and 13:00), return lunchWindow: { "startTime": "12:00", "endTime": "13:00" }.
 2. Locate the EXACT target section row (if a target section is requested, e.g. "CSE (R1)") and transcribe EVERY SINGLE time slot from left to right (colIndex 1 through the final rightmost column, INCLUDING Slot 9 / 17:00–17:55!) into slotTranscript[]:
-   - NEVER skip a column! If a cell contains "-" or is blank, still emit it with isEmpty: true, rawCellText: "-".
-   - If a merged practical cell spans 2 columns (e.g. Slots 3 & 4, 10:00–11:55), emit it with spansColumns: 2, startTime: "10:00", endTime: "11:55".
+   - NEVER skip a column! If a cell contains "-" or is blank, still emit it with isEmpty: true, isContinuation: false, rawCellText: "-".
+   - MERGED 2-SLOT CELLS RULE: When a yellow Practical/Lab cell spans TWO consecutive morning columns (Slots 3 & 4, 10:00–11:55 AM, or Slots 1 & 2, 8:00–9:55 AM), record it ONCE at the starting column (10:00–11:55, spansColumns: 2) and mark the second covered column (colIndex: 4, 11:00–11:55) as isContinuation: true, isEmpty: true. NEVER emit the same merged lab a second time at 11:00.
    - Capture rawCellText verbatim (including newlines like "CSLA102\\nT1" or "CSLA103 / ECLA101\\nP1 / P2") and cellTint ("blue" | "yellow" | "white" | "empty").
-3. Derive entries[] from EVERY non-empty slot in slotTranscript[] (NEVER omit pale-blue Tutorial cells, Slot 9 cells, or alternate batches in that section row):
+3. Derive entries[] from EVERY non-empty, non-continuation slot in slotTranscript[] (NEVER omit pale-blue Tutorial cells, Slot 9 cells, or alternate batches in that section row):
    - Merged 2-slot yellow cells or duration >= 90 min -> type = "Lab", weight = Math.max(2, Math.round(durationMinutes / 60)).
    - Blue cells or T1..T8 cells -> type = "Tutorial", weight = 1 (or 2 if >= 90 min).
    - White theory cells -> type = "Lecture", weight = 1, batches = [].
@@ -34,6 +36,7 @@ REQUIRED JSON OUTPUT STRUCTURE:
   "detectedFormat": "grid" | "list" | "multi_column" | "slot_matrix" | "screenshot",
   "semesterStart": "YYYY-MM-DD" | null,
   "semesterEnd": "YYYY-MM-DD" | null,
+  "lunchWindow": { "startTime": "HH:MM", "endTime": "HH:MM" } | null,
   "detectedBatchesOrSections": ["string"],
   "timeColumns": [
     { "colIndex": 1, "label": "string", "startTime": "HH:MM", "endTime": "HH:MM" }
@@ -47,7 +50,8 @@ REQUIRED JSON OUTPUT STRUCTURE:
       "spansColumns": 1,
       "rawCellText": "string",
       "cellTint": "blue" | "yellow" | "white" | "empty",
-      "isEmpty": false
+      "isEmpty": false,
+      "isContinuation": false
     }
   ],
   "subjects": [
@@ -79,7 +83,7 @@ REQUIRED JSON OUTPUT STRUCTURE:
 
 const AUDIT_SYSTEM_PROMPT = `You are a precision timetable audit & missing-cell recovery engine.
 In an earlier pass for the target section, certain expected classes listed in the timetable index were missed (often pale-blue tutorial cells, faint scans, or rightmost Slot 9 / 17:00–17:55 cells).
-Carefully inspect EVERY column (Slots 1 through 9, paying special attention to pale-blue Tutorial cells and rightmost columns) of the target section row across the attached day-grid page(s).
+Carefully inspect EVERY column (Slots 1 through 9, paying special attention to pale-blue Tutorial cells and rightmost columns) of the target section row across the attached day-grid page(s). Do NOT re-emit a continuation of an already-present 10:00–11:55 Lab at 11:00.
 Return ONLY valid RFC 8259 JSON (no markdown, double-quoted strings only) with slotTranscript[] for the cells where missing items were found AND recoveredEntries[] (and entries[]) containing ONLY the newly recovered entries with exact day, 24-hour startTime/endTime, type, weight, and batches.
 
 REQUIRED JSON OUTPUT STRUCTURE:
@@ -271,7 +275,194 @@ export function expandCompoundBatchEntries(entries = []) {
  * fixes mistyped blue/yellow cells, and rescues any missed classes (e.g. Slot 9 tutorials)
  * that Gemini wrote into slotTranscript[] but forgot to copy into entries[].
  */
-export function reconcileFromSlotTranscript(slotTranscript = [], aiEntries = []) {
+function formatClockMinutes(totalMinutes) {
+  const clamped = Math.max(0, Math.round(totalMinutes));
+  const hh = Math.floor(clamped / 60) % 24;
+  const mm = clamped % 60;
+  return `${String(hh).padStart(2, '0')}:${String(mm).padStart(2, '0')}`;
+}
+
+const DAY_ORDER = { Mon: 0, Tue: 1, Wed: 2, Thu: 3, Fri: 4, Sat: 5 };
+const CONF_RANK = { high: 3, medium: 2, low: 1 };
+
+/**
+ * Deterministic JS Interval-Overlap, Lunch-Boundary & Chronological Reconciler.
+ * - Discards 11:00–12:55 merged-lab continuation ghosts when a 10:00–11:55 Lab exists
+ * - Flags standalone lunch-crossing Labs as confidence="low"
+ * - Collapses overlapping intervals for identical (day, subjectCode, type, overlapping batches)
+ * - Returns entries strictly sorted chronologically by day + startTime ascending
+ */
+export function reconcileAndDedupeEntries(entries = [], lunchWindow = null) {
+  const expanded = expandCompoundBatchEntries(entries);
+  if (expanded.length === 0) return [];
+
+  const parsedItems = expanded
+    .map((ent) => {
+      const startMins = parseClockMinutes(ent.startTime);
+      if (startMins === null) return null;
+      let endMins = parseClockMinutes(ent.endTime);
+      const isLab = ent.type === 'Lab' || (Number(ent.weight) || 1) >= 2;
+      if (endMins === null || endMins <= startMins) {
+        endMins = startMins + (isLab ? Math.max(2, Number(ent.weight) || 2) * 60 - 5 : 55);
+      }
+      const effectiveEnd = isLab
+        ? Math.max(endMins, startMins + Math.max(2, Number(ent.weight) || 2) * 60 - 5)
+        : endMins;
+      return {
+        ...ent,
+        endTime: formatClockMinutes(endMins),
+        _startMins: startMins,
+        _endMins: endMins,
+        _effectiveEnd: effectiveEnd,
+        _dur: endMins - startMins,
+      };
+    })
+    .filter(Boolean);
+
+  // Determine lunch window [lunchStartMins, lunchEndMins]
+  let lunchStartMins = parseClockMinutes(lunchWindow?.startTime);
+  let lunchEndMins = parseClockMinutes(lunchWindow?.endTime);
+  if (lunchStartMins === null || lunchEndMins === null || lunchEndMins <= lunchStartMins) {
+    const has12Lecture = parsedItems.some(
+      (it) => it._startMins >= 715 && it._startMins <= 730 && it.type !== 'Lab'
+    );
+    const hasMorningOrAfternoon = parsedItems.some(
+      (it) => it._startMins < 720 || it._startMins >= 780
+    );
+    if (!has12Lecture && hasMorningOrAfternoon) {
+      lunchStartMins = 720; // 12:00
+      lunchEndMins = 780; // 13:00
+    } else {
+      lunchStartMins = null;
+      lunchEndMins = null;
+    }
+  }
+
+  const batchesOverlap = (a = [], b = []) => {
+    if (a.length === 0 && b.length === 0) return true;
+    if (a.length > 0 && b.length > 0) {
+      return a.some((tok) => b.includes(tok));
+    }
+    return false;
+  };
+
+  // Lunch-boundary check & ghost discard
+  const afterLunchGuard = [];
+  for (const cand of parsedItems) {
+    const isLab = cand.type === 'Lab' || (Number(cand.weight) || 1) >= 2;
+    const crossesLunch =
+      lunchStartMins !== null &&
+      isLab &&
+      cand._startMins < lunchStartMins &&
+      cand._effectiveEnd > lunchStartMins + 10;
+
+    if (crossesLunch && cand._startMins >= 645 && cand._startMins <= 675) {
+      // Starting at ~11:00 and crossing into 12:00–12:55 lunch window
+      const hasEarlierHead = parsedItems.some(
+        (other) =>
+          other !== cand &&
+          other.day === cand.day &&
+          other.subjectCode === cand.subjectCode &&
+          other.type === cand.type &&
+          other._startMins >= 585 &&
+          other._startMins < cand._startMins &&
+          (batchesOverlap(other.batches, cand.batches) ||
+            other.batches.length === 0 ||
+            cand.batches.length === 0)
+      );
+      if (hasEarlierHead) {
+        // Discard 11:00 merged-cell continuation ghost cleanly
+        continue;
+      }
+      afterLunchGuard.push({
+        ...cand,
+        confidence: 'low',
+        reason: 'Overlaps lunch window — verify start/end time',
+      });
+      continue;
+    }
+
+    // Clamp earlier morning Labs so they never auto-extend across lunchStartMins
+    if (
+      lunchStartMins !== null &&
+      isLab &&
+      cand._startMins < lunchStartMins &&
+      cand._endMins > lunchStartMins
+    ) {
+      const clampedEnd = Math.max(cand._startMins + 55, lunchStartMins - 5);
+      afterLunchGuard.push({
+        ...cand,
+        endTime: formatClockMinutes(clampedEnd),
+        _endMins: clampedEnd,
+        _effectiveEnd: clampedEnd,
+        _dur: clampedEnd - cand._startMins,
+      });
+      continue;
+    }
+
+    afterLunchGuard.push(cand);
+  }
+
+  // Group by day, sort by startMins asc + longest duration desc, collapse overlapping duplicates
+  const byDay = new Map();
+  VALID_DAYS.forEach((d) => byDay.set(d, []));
+  afterLunchGuard.forEach((item) => {
+    if (byDay.has(item.day)) byDay.get(item.day).push(item);
+  });
+
+  const finalResults = [];
+  VALID_DAYS.forEach((day) => {
+    const dayItems = byDay.get(day) || [];
+    dayItems.sort((a, b) => {
+      if (a._startMins !== b._startMins) return a._startMins - b._startMins;
+      if (b._dur !== a._dur) return b._dur - a._dur;
+      const confDiff = (CONF_RANK[b.confidence] || 0) - (CONF_RANK[a.confidence] || 0);
+      if (confDiff !== 0) return confDiff;
+      return b.batches.length - a.batches.length;
+    });
+
+    const kept = [];
+    for (const cand of dayItems) {
+      const duplicate = kept.find((existing) => {
+        if (existing.subjectCode !== cand.subjectCode || existing.type !== cand.type) {
+          return false;
+        }
+        const batchMatch =
+          batchesOverlap(existing.batches, cand.batches) ||
+          (cand._startMins === existing._startMins &&
+            (existing.batches.length === 0 || cand.batches.length === 0));
+        if (!batchMatch) return false;
+
+        return (
+          cand._startMins === existing._startMins ||
+          (cand._startMins >= existing._startMins && cand._startMins < existing._effectiveEnd)
+        );
+      });
+
+      if (!duplicate) {
+        kept.push(cand);
+      }
+    }
+
+    // Strict chronological sort within each day
+    kept.sort((a, b) => {
+      if (a._startMins !== b._startMins) return a._startMins - b._startMins;
+      return a.subjectCode.localeCompare(b.subjectCode);
+    });
+
+    kept.forEach(({ _startMins, _endMins, _effectiveEnd, _dur, ...clean }) => {
+      finalResults.push(clean);
+    });
+  });
+
+  return finalResults;
+}
+
+export function reconcileFromSlotTranscript(
+  slotTranscript = [],
+  aiEntries = [],
+  lunchWindow = null
+) {
   const expandedAi = expandCompoundBatchEntries(aiEntries);
   const reconciled = [...expandedAi];
 
@@ -298,7 +489,7 @@ export function reconcileFromSlotTranscript(slotTranscript = [], aiEntries = [])
     });
 
   (Array.isArray(slotTranscript) ? slotTranscript : []).forEach((slot) => {
-    if (!slot || slot.isEmpty) return;
+    if (!slot || slot.isEmpty || slot.isContinuation === true) return;
     const day = VALID_DAYS.find(
       (d) => d.toLowerCase() === String(slot.day || '').trim().slice(0, 3).toLowerCase()
     );
@@ -391,8 +582,8 @@ export function reconcileFromSlotTranscript(slotTranscript = [], aiEntries = [])
     });
   });
 
-  // Final deterministic dedupe preserving distinct batches at identical slots
-  return expandCompoundBatchEntries(reconciled);
+  // Final deterministic interval-overlap, lunch-boundary & chronological dedupe
+  return reconcileAndDedupeEntries(reconciled, lunchWindow);
 }
 
 function normalizeEntriesList(rawEntries) {
@@ -428,8 +619,22 @@ function normalizeTimetablePayload(raw) {
   const validPageTypes = ['day_grid', 'weekly_grid', 'course_catalog', 'batch_manifest', 'other'];
 
   const slotTranscript = Array.isArray(obj.slotTranscript) ? obj.slotTranscript : [];
+  const lunchWindow =
+    obj.lunchWindow &&
+    typeof obj.lunchWindow === 'object' &&
+    typeof obj.lunchWindow.startTime === 'string' &&
+    typeof obj.lunchWindow.endTime === 'string'
+      ? {
+          startTime: obj.lunchWindow.startTime.trim(),
+          endTime: obj.lunchWindow.endTime.trim(),
+        }
+      : null;
   const normalizedRawEntries = normalizeEntriesList(obj.entries);
-  const reconciledEntries = reconcileFromSlotTranscript(slotTranscript, normalizedRawEntries);
+  const reconciledEntries = reconcileFromSlotTranscript(
+    slotTranscript,
+    normalizedRawEntries,
+    lunchWindow
+  );
 
   return {
     pageType: validPageTypes.includes(obj.pageType) ? obj.pageType : 'weekly_grid',
@@ -442,6 +647,7 @@ function normalizeTimetablePayload(raw) {
       typeof obj.semesterEnd === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(obj.semesterEnd)
         ? obj.semesterEnd
         : null,
+    lunchWindow,
     detectedBatchesOrSections: Array.isArray(obj.detectedBatchesOrSections)
       ? obj.detectedBatchesOrSections.filter((x) => typeof x === 'string' && x.trim())
       : [],
@@ -630,93 +836,66 @@ CRITICAL INSTRUCTIONS:
         ? page.extractedText.trim().slice(0, 8000)
         : '';
 
-    if (!base64Data) {
+    if (!base64Data && !extractedText) {
       return sendJson(res, 400, {
-        error: `Page ${pageNo} is missing imageBase64 data.`,
+        error: `Page ${pageNo} is missing imageBase64 or extractedText data.`,
       });
     }
 
-    userParts.push({
-      text: `--- PAGE ${pageNo} IMAGE ---${
-        extractedText
-          ? `\nSupplementary PDF text hint for Page ${pageNo}:\n${extractedText}`
-          : '\n(Read strictly from the attached high-resolution image.)'
-      }`,
-    });
-    userParts.push({
-      inline_data: {
-        mime_type: mimeType,
-        data: base64Data,
-      },
-    });
+    if (!base64Data) {
+      userParts.push({
+        text: `--- PAGE ${pageNo} TEXT (REFERENCE/INDEX PAGE) ---\n${extractedText}`,
+      });
+    } else {
+      userParts.push({
+        text: `--- PAGE ${pageNo} IMAGE ---${
+          extractedText
+            ? `\nSupplementary PDF text hint for Page ${pageNo}:\n${extractedText}`
+            : '\n(Read strictly from the attached high-resolution image.)'
+        }`,
+      });
+      userParts.push({
+        inline_data: {
+          mime_type: mimeType,
+          data: base64Data,
+        },
+      });
+    }
   }
 
-  const model =
-    (process.env.GEMINI_MODEL || 'gemini-2.5-flash')
-      .trim()
-      .replace(/^["']|["']$/g, '') || 'gemini-2.5-flash';
-  const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(
-    model
-  )}:generateContent`;
-
   try {
-    const geminiRes = await fetch(endpoint, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        'x-goog-api-key': apiKey,
-      },
-      body: JSON.stringify({
-        systemInstruction: {
-          parts: [{ text: mode === 'audit' ? AUDIT_SYSTEM_PROMPT : EXTRACT_SYSTEM_PROMPT }],
-        },
-        contents: [
-          {
-            role: 'user',
-            parts: userParts,
-          },
-        ],
-        generationConfig: {
-          temperature: 0.0,
-          maxOutputTokens: 8192,
-          responseMimeType: 'application/json',
-        },
-      }),
+    const result = await callGeminiWithFailover({
+      apiKey,
+      systemInstruction: mode === 'audit' ? AUDIT_SYSTEM_PROMPT : EXTRACT_SYSTEM_PROMPT,
+      contents: [{ role: 'user', parts: userParts }],
+      maxOutputTokens: 4096,
+      logTag: 'parse-timetable',
     });
 
-    if (!geminiRes.ok) {
-      const errText = await geminiRes.text();
-      let geminiErrorMessage = `Gemini API error (${geminiRes.status})`;
-      try {
-        const errJson = JSON.parse(errText);
-        if (errJson?.error?.message) {
-          geminiErrorMessage = errJson.error.message;
-        }
-      } catch {
-        if (errText) geminiErrorMessage = errText.slice(0, 260);
-      }
-      if (geminiRes.status === 400 || geminiRes.status === 401) {
+    if (!result.ok) {
+      let geminiErrorMessage = result.message || `Gemini API error (${result.status})`;
+      if (result.status === 400 || result.status === 401 || result.status === 403) {
         const looksValid = apiKey.startsWith('AIza') && apiKey.length >= 30;
         console.error(
-          `[parse-timetable] Auth/request error (${geminiRes.status}): keyLength=${apiKey.length}, startsWithAIza=${apiKey.startsWith('AIza')}`
+          `[parse-timetable] Auth/request error (${result.status}): keyLength=${apiKey.length}, startsWithAIza=${apiKey.startsWith('AIza')}`
         );
         const keyHint = looksValid
           ? 'The configured GEMINI_API_KEY was rejected or revoked by Google (or lacks Generative Language API access).'
           : `The configured GEMINI_API_KEY looks malformed (length=${apiKey.length}, expected an "AIza..." Google AI Studio key without quotes/whitespace).`;
         geminiErrorMessage = `${keyHint} (${geminiErrorMessage})`;
       } else {
-        console.error(`[parse-timetable] Upstream ${geminiRes.status}: ${geminiErrorMessage}`);
+        console.error(`[parse-timetable] Upstream ${result.status}: ${geminiErrorMessage}`);
       }
       const statusOut =
-        geminiRes.status >= 400 && geminiRes.status < 600 ? geminiRes.status : 502;
+        result.status >= 400 && result.status < 600 ? result.status : 502;
       return sendJson(res, statusOut, {
         error: geminiErrorMessage,
         code: 'GEMINI_API_ERROR',
-        status: geminiRes.status,
+        status: result.status,
       });
     }
 
-    const geminiJson = await geminiRes.json();
+    const geminiJson = result.data;
     const rawText = geminiJson?.candidates?.[0]?.content?.parts?.[0]?.text;
     if (!rawText) {
       return sendJson(res, 502, {
@@ -735,6 +914,7 @@ CRITICAL INSTRUCTIONS:
       );
       const recoveredEntries = reconcileFromSlotTranscript(slotTranscript, rawRecovered);
       return sendJson(res, 200, {
+        modelUsed: result.modelUsed,
         recoveredEntries,
         slotTranscript,
         warnings: Array.isArray(parsed.warnings)
@@ -743,7 +923,10 @@ CRITICAL INSTRUCTIONS:
       });
     }
 
-    return sendJson(res, 200, normalizeTimetablePayload(parsed));
+    return sendJson(res, 200, {
+      modelUsed: result.modelUsed,
+      ...normalizeTimetablePayload(parsed),
+    });
   } catch (err) {
     console.error('[parse-timetable] Exception:', err?.message || err);
     return sendJson(res, 502, {

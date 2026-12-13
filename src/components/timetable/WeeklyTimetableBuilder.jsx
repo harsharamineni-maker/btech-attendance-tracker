@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { Plus, Trash2, Clock, BookOpen, X, FileUp, AlertTriangle } from 'lucide-react';
+import ModalPortal from '../ui/ModalPortal';
 import { DAYS_MON_SAT } from '../../utils/dateUtils';
 import {
   getMergedTimeRange,
@@ -531,8 +532,12 @@ export default function WeeklyTimetableBuilder({
         });
 
         return (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 glass-modal-scrim">
-          <div className="w-[calc(100%-0.5rem)] max-w-md max-h-[88dvh] glass-liquid-chrome rounded-[28px] flex flex-col overflow-hidden">
+        <ModalPortal>
+        <div className="fixed inset-0 z-[100] flex items-end md:items-center justify-center p-0 md:p-4 glass-modal-scrim">
+          <div className="w-full md:max-w-md max-h-[90dvh] glass-liquid-modal rounded-t-[28px] md:rounded-[28px] flex flex-col overflow-hidden overscroll-contain">
+            <div className="md:hidden flex justify-center pt-2.5 pb-0.5 shrink-0">
+              <span className="w-10 h-1 rounded-full bg-[#161A11]/15" />
+            </div>
             <div className="px-5 pt-4 pb-3 border-b border-white/60 flex items-center justify-between shrink-0">
               <div>
                 <h4 className="font-display text-lg font-semibold text-[#171C11]">
@@ -546,7 +551,7 @@ export default function WeeklyTimetableBuilder({
               <button
                 type="button"
                 onClick={() => setEditingCell(null)}
-                className="glass-liquid-pill p-1.5 rounded-full text-[#434A3B] cursor-pointer"
+                className="glass-liquid-pill w-10 h-10 inline-flex items-center justify-center rounded-full text-[#434A3B] cursor-pointer shrink-0"
               >
                 <X className="w-4 h-4" />
               </button>
@@ -646,6 +651,7 @@ export default function WeeklyTimetableBuilder({
             </div>
           </div>
         </div>
+        </ModalPortal>
         );
       })()}
     </div>

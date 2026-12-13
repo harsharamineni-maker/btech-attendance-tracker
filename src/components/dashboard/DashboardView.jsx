@@ -6,6 +6,7 @@ import {
   BookOpen,
   Trash2,
   CalendarDays,
+  ChevronDown,
 } from 'lucide-react';
 import AttendanceOrbCanvas from '../three/AttendanceOrbCanvas';
 import SubjectCard from './SubjectCard';
@@ -41,6 +42,8 @@ export default function DashboardView({
   onJumpToCalendarDate,
 }) {
   const [inspectedSubjectId, setInspectedSubjectId] = useState(null);
+  const [courseFilter, setCourseFilter] = useState('All');
+  const [briefExpandedMobile, setBriefExpandedMobile] = useState(false);
   const orbSectionRef = useRef(null);
 
   const todayIso = getTodayLocal();
@@ -193,6 +196,20 @@ export default function DashboardView({
   };
 
   const summaryMeta = STATUS_COLORS[subjectSummary.status] || STATUS_COLORS.unlogged;
+
+  const filteredSubjects = useMemo(() => {
+    if (courseFilter === 'All') return state.subjects;
+    if (courseFilter === 'At Risk') {
+      return state.subjects.filter((s) => {
+        const st = subjectSummary.subjectStatsMap[s.id];
+        return st && st.total > 0 && st.status === 'danger';
+      });
+    }
+    if (courseFilter === 'Labs') return state.subjects.filter((s) => s.type === 'Lab');
+    if (courseFilter === 'Tutorials') return state.subjects.filter((s) => s.type === 'Tutorial');
+    if (courseFilter === 'Lectures') return state.subjects.filter((s) => s.type === 'Lecture');
+    return state.subjects;
+  }, [courseFilter, state.subjects, subjectSummary.subjectStatsMap]);
 
   return (
     <div className="space-y-6">
@@ -398,9 +415,25 @@ export default function DashboardView({
                 <span className="text-[11px] uppercase tracking-[0.15em] text-[#4A5042] font-semibold">
                   Semester Brief
                 </span>
-                <span className="text-[11px] font-medium text-[#3F4F24]">
-                  Pre-Semester
-                </span>
+                <div className="flex items-center gap-2">
+                  <span className="text-[11px] font-medium text-[#3F4F24]">
+                    Pre-Semester
+                  </span>
+                  {state.subjects.length > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => setBriefExpandedMobile((v) => !v)}
+                      className="md:hidden glass-liquid-pill inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[10px] font-semibold text-[#3F4F24] cursor-pointer"
+                    >
+                      <span>{briefExpandedMobile ? 'Less' : 'Details'}</span>
+                      <ChevronDown
+                        className={`w-3 h-3 transition-transform ${
+                          briefExpandedMobile ? 'rotate-180' : ''
+                        }`}
+                      />
+                    </button>
+                  )}
+                </div>
               </div>
 
               {state.subjects.length > 0 ? (
@@ -430,7 +463,11 @@ export default function DashboardView({
                     </div>
                   </div>
 
-                  <div className="glass-liquid-inset px-3 py-2.5 rounded-xl text-[11px] text-[#161A11] border-l-2 border-[#B5741A]">
+                  <div
+                    className={`${
+                      briefExpandedMobile ? 'block' : 'hidden'
+                    } md:block glass-liquid-inset px-3 py-2.5 rounded-xl text-[11px] text-[#161A11] border-l-2 border-[#B5741A]`}
+                  >
                     <span className="font-semibold text-[#B5741A]">Tightest Margin Watch: </span>
                     {readiness.firstLabSub ? (
                       <span className="text-[#4A5042]">
@@ -498,10 +535,11 @@ export default function DashboardView({
           <button
             type="button"
             onClick={onOpenExtraModal}
-            className="w-full sm:w-auto inline-flex items-center justify-center gap-1.5 px-4 py-2.5 sm:py-2 rounded-full bg-[#4F5D2F] text-[#FAF7F0] text-xs font-semibold hover:bg-[#3A4620] shadow-xs cursor-pointer"
+            className="shrink-0 min-h-[38px] inline-flex items-center justify-center gap-1.5 px-3.5 sm:px-4 py-2 rounded-full bg-[#4F5D2F] text-[#FAF7F0] text-xs font-semibold hover:bg-[#3A4620] shadow-xs cursor-pointer"
           >
             <PlusCircle className="w-3.5 h-3.5" />
-            <span>Extra / Makeup Class</span>
+            <span className="sm:hidden">Extra</span>
+            <span className="hidden sm:inline">Extra / Makeup Class</span>
           </button>
         </div>
 
@@ -587,8 +625,22 @@ export default function DashboardView({
                   key={ttEntry.id}
                   className="glass-liquid-inset p-3.5 sm:p-4 rounded-2xl flex flex-col md:flex-row md:items-center justify-between gap-3"
                 >
-                  <div className="flex items-start sm:items-center gap-3 min-w-0">
-                    <div className="glass-liquid-pill px-2.5 py-1.5 rounded-xl text-center shrink-0">
+                  <div className="flex flex-col sm:flex-row sm:items-center gap-2 sm:gap-3 min-w-0">
+                    {/* Mobile Compact Top Meta Line */}
+                    <div className="flex sm:hidden flex-wrap items-center gap-1.5">
+                      <span className="font-mono-num text-[11px] font-semibold text-[#3F5023]">
+                        {sub.code}
+                      </span>
+                      <span className="glass-liquid-pill text-[10px] font-semibold px-1.5 py-0.5 rounded text-[#434A3B]">
+                        {sub.type === 'Lab' ? 'Lab' : sub.type === 'Tutorial' ? 'Tut' : 'Lec'}
+                      </span>
+                      <span className="font-mono-num text-[11px] font-semibold text-[#2E3B18] ml-auto">
+                        {merged.label} · {weight}h
+                      </span>
+                    </div>
+
+                    {/* Desktop Left Time Badge */}
+                    <div className="hidden sm:block glass-liquid-pill px-2.5 py-1.5 rounded-xl text-center shrink-0">
                       <p className="font-mono-num text-[11px] font-semibold text-[#2E3B18] whitespace-nowrap">
                         {merged.label}
                       </p>
@@ -597,7 +649,7 @@ export default function DashboardView({
                       </p>
                     </div>
                     <div className="min-w-0">
-                      <div className="flex flex-wrap items-center gap-1.5">
+                      <div className="hidden sm:flex flex-wrap items-center gap-1.5">
                         <span className="font-mono-num text-[11px] font-semibold text-[#3F5023]">
                           {sub.code}
                         </span>
@@ -605,7 +657,7 @@ export default function DashboardView({
                           {sub.type}
                         </span>
                       </div>
-                      <p className="text-sm font-semibold text-[#171C11] leading-snug mt-0.5 break-words">
+                      <p className="text-sm font-semibold text-[#171C11] leading-snug sm:mt-0.5 line-clamp-2 break-words">
                         {sub.name}
                       </p>
                     </div>
@@ -664,29 +716,62 @@ export default function DashboardView({
         <div className="flex items-center justify-between">
           <div className="flex items-center gap-2">
             <BookOpen className="w-4 h-4 text-[#4F5D2F]" />
-            <h2 className="font-display text-xl font-semibold text-[#1F2418]">
+            <h2 className="font-display text-lg sm:text-xl font-semibold text-[#1F2418]">
               Course Attendance & {targetPct}% Eligibility
             </h2>
           </div>
           <span className="text-xs text-[#5C6152] font-mono-num">
-            {state.subjects.length} courses
+            {filteredSubjects.length}/{state.subjects.length}
           </span>
         </div>
 
-        <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
-          {state.subjects.map((subject) => (
-            <SubjectCard
-              key={subject.id}
-              subject={subject}
-              stats={subjectSummary.subjectStatsMap[subject.id]}
-              isInspected={inspectedSubjectId === subject.id}
-              hasUndoHistory={Boolean(subjectHasLogsMap[subject.id])}
-              onInspect3D={handleInspectSubject}
-              onQuickLog={onQuickLogSubject}
-              onUndoLast={onUndoSubjectLog}
-            />
-          ))}
-        </div>
+        {/* Mobile/Quick Course Filter Pill Row */}
+        {state.subjects.length > 0 && (
+          <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-1">
+            {['All', 'At Risk', 'Labs', 'Tutorials', 'Lectures'].map((tab) => {
+              const active = courseFilter === tab;
+              const label =
+                tab === 'At Risk' && subjectSummary.dangerCount > 0
+                  ? `At Risk (${subjectSummary.dangerCount})`
+                  : tab;
+              return (
+                <button
+                  key={tab}
+                  type="button"
+                  onClick={() => setCourseFilter(tab)}
+                  className={`shrink-0 min-h-[34px] px-3 py-1 rounded-full text-[11px] font-semibold border transition-all cursor-pointer whitespace-nowrap ${
+                    active
+                      ? 'glass-jewel-olive'
+                      : 'glass-liquid-pill text-[#3A4620] hover:border-[#4F5D2F]/55'
+                  }`}
+                >
+                  {label}
+                </button>
+              );
+            })}
+          </div>
+        )}
+
+        {filteredSubjects.length === 0 ? (
+          <div className="glass-liquid-inset p-6 rounded-2xl text-center text-xs text-[#5C6152]">
+            No courses match the "{courseFilter}" filter.
+          </div>
+        ) : (
+          <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3.5 sm:gap-4">
+            {filteredSubjects.map((subject) => (
+              <SubjectCard
+                key={subject.id}
+                subject={subject}
+                stats={subjectSummary.subjectStatsMap[subject.id]}
+                isInspected={inspectedSubjectId === subject.id}
+                hasUndoHistory={Boolean(subjectHasLogsMap[subject.id])}
+                onInspect3D={handleInspectSubject}
+                onQuickLog={onQuickLogSubject}
+                onUndoLast={onUndoSubjectLog}
+              />
+            ))}
+          </div>
+        )}
       </section>
     </div>
   );

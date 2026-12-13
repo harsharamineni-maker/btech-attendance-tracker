@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { motion } from 'framer-motion';
 import { PlusCircle, CalendarClock, X } from 'lucide-react';
 import { getTodayLocal } from '../../utils/dateUtils';
+import ModalPortal from '../ui/ModalPortal';
 
 export default function ExtraClassModal({
   subjects = [],
@@ -59,15 +60,19 @@ export default function ExtraClassModal({
   ];
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 glass-modal-scrim">
-      <motion.div
-        initial={{ opacity: 0, scale: 0.94, y: 16 }}
-        animate={{ opacity: 1, scale: 1, y: 0 }}
-        exit={{ opacity: 0, scale: 0.94, y: 12 }}
-        transition={{ type: 'spring', stiffness: 340, damping: 26 }}
-        className="w-[calc(100%-1.5rem)] max-w-md max-h-[88dvh] glass-liquid-chrome rounded-[28px] flex flex-col overflow-hidden"
-      >
-        <div className="px-5 sm:px-6 pt-5 pb-3.5 border-b border-white/60 flex items-center justify-between shrink-0">
+    <ModalPortal>
+      <div className="fixed inset-0 z-[100] flex items-end md:items-center justify-center p-0 md:p-4 glass-modal-scrim">
+        <motion.div
+          initial={{ opacity: 0, y: 24, scale: 0.98 }}
+          animate={{ opacity: 1, y: 0, scale: 1 }}
+          exit={{ opacity: 0, y: 18, scale: 0.98 }}
+          transition={{ type: 'spring', stiffness: 320, damping: 28 }}
+          className="w-full md:max-w-md max-h-[90dvh] glass-liquid-modal rounded-t-[28px] md:rounded-[28px] flex flex-col overflow-hidden overscroll-contain"
+        >
+        <div className="md:hidden flex justify-center pt-2.5 pb-0.5 shrink-0">
+          <span className="w-10 h-1 rounded-full bg-[#161A11]/15" />
+        </div>
+        <div className="px-5 sm:px-6 pt-3 md:pt-5 pb-3.5 border-b border-white/60 flex items-center justify-between shrink-0">
           <div className="flex items-center gap-2 min-w-0">
             <PlusCircle className="w-5 h-5 text-[#3F5023] shrink-0" />
             <h3 className="font-display text-lg sm:text-xl font-semibold text-[#171C11] truncate">
@@ -77,7 +82,7 @@ export default function ExtraClassModal({
           <button
             type="button"
             onClick={onClose}
-            className="glass-liquid-pill p-1.5 rounded-full text-[#434A3B] cursor-pointer shrink-0"
+            className="glass-liquid-pill w-10 h-10 inline-flex items-center justify-center rounded-full text-[#434A3B] cursor-pointer shrink-0"
           >
             <X className="w-4 h-4" />
           </button>
@@ -189,7 +194,7 @@ export default function ExtraClassModal({
 
           </div>
 
-          <div className="px-5 sm:px-6 py-3.5 border-t border-white/60 flex justify-end gap-2 shrink-0">
+          <div className="px-5 sm:px-6 py-3.5 pb-[max(0.875rem,env(safe-area-inset-bottom))] md:pb-3.5 border-t border-white/60 flex justify-end gap-2 shrink-0">
             <button
               type="button"
               onClick={onClose}
@@ -205,7 +210,8 @@ export default function ExtraClassModal({
             </button>
           </div>
         </form>
-      </motion.div>
-    </div>
+        </motion.div>
+      </div>
+    </ModalPortal>
   );
 }

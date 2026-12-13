@@ -14,9 +14,28 @@ export default function AmbientHeroCanvas({
 }) {
   const containerRef = useRef(null);
   const [webglUnsupported, setWebglUnsupported] = useState(false);
+  const [isTouchOrTablet, setIsTouchOrTablet] = useState(() => {
+    if (typeof window === 'undefined') return false;
+    return (
+      window.innerWidth < 1024 ||
+      Boolean(window.matchMedia?.('(pointer: coarse)')?.matches)
+    );
+  });
 
   useEffect(() => {
-    if (disabled) return undefined;
+    if (typeof window === 'undefined') return undefined;
+    const checkViewport = () => {
+      setIsTouchOrTablet(
+        window.innerWidth < 1024 ||
+          Boolean(window.matchMedia?.('(pointer: coarse)')?.matches)
+      );
+    };
+    window.addEventListener('resize', checkViewport, { passive: true });
+    return () => window.removeEventListener('resize', checkViewport);
+  }, []);
+
+  useEffect(() => {
+    if (disabled || isTouchOrTablet) return undefined;
     const container = containerRef.current;
     if (!container) return undefined;
 
@@ -441,14 +460,36 @@ export default function AmbientHeroCanvas({
         container.removeChild(renderer.domElement);
       }
     };
-  }, [intensity, disabled]);
+  }, [intensity, disabled, isTouchOrTablet]);
 
-  if (disabled || webglUnsupported) {
+  if (disabled || webglUnsupported || isTouchOrTablet) {
     return (
       <div
-        className={`pointer-events-none bg-gradient-to-br from-[#FAF7F0]/70 via-[#EDE6D9]/35 to-[#CFD9BC]/25 ${className}`}
+        className={`pointer-events-none overflow-hidden ${className}`}
         aria-hidden="true"
-      />
+      >
+        <div
+          className="ambient-pool-a absolute -top-20 -right-16 w-[340px] h-[340px] sm:w-[460px] sm:h-[460px] rounded-full opacity-75"
+          style={{
+            background:
+              'radial-gradient(circle, rgba(255, 248, 233, 0.92) 0%, rgba(248, 241, 227, 0.48) 45%, rgba(248, 241, 227, 0) 72%)',
+          }}
+        />
+        <div
+          className="ambient-pool-b absolute top-[32%] -left-24 w-[320px] h-[320px] sm:w-[440px] sm:h-[440px] rounded-full opacity-65"
+          style={{
+            background:
+              'radial-gradient(circle, rgba(201, 214, 176, 0.72) 0%, rgba(183, 198, 156, 0.32) 48%, rgba(183, 198, 156, 0) 74%)',
+          }}
+        />
+        <div
+          className="ambient-pool-a absolute -bottom-24 right-[10%] w-[300px] h-[300px] sm:w-[400px] sm:h-[400px] rounded-full opacity-60"
+          style={{
+            background:
+              'radial-gradient(circle, rgba(252, 249, 242, 0.88) 0%, rgba(223, 195, 148, 0.28) 50%, rgba(223, 195, 148, 0) 75%)',
+          }}
+        />
+      </div>
     );
   }
 

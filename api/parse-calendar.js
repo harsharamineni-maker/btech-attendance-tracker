@@ -1,3 +1,5 @@
+import { callGeminiWithFailover } from './_geminiClient.js';
+
 const MAX_CALENDAR_PAGES = 3;
 const MAX_PAYLOAD_BYTES = 4 * 1024 * 1024;
 
@@ -396,67 +398,39 @@ export default async function handler(req, res) {
     });
   }
 
-  const model =
-    (process.env.GEMINI_MODEL || 'gemini-2.5-flash')
-      .trim()
-      .replace(/^["']|["']$/g, '') || 'gemini-2.5-flash';
-  const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(
-    model
-  )}:generateContent`;
-
   try {
-    const geminiRes = await fetch(endpoint, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        'x-goog-api-key': apiKey,
-      },
-      body: JSON.stringify({
-        systemInstruction: {
-          parts: [{ text: ACADEMIC_CALENDAR_SYSTEM_PROMPT }],
-        },
-        contents: [{ role: 'user', parts: userParts }],
-        generationConfig: {
-          temperature: 0.1,
-          maxOutputTokens: 8192,
-          responseMimeType: 'application/json',
-        },
-      }),
+    const result = await callGeminiWithFailover({
+      apiKey,
+      systemInstruction: ACADEMIC_CALENDAR_SYSTEM_PROMPT,
+      contents: [{ role: 'user', parts: userParts }],
+      maxOutputTokens: 4096,
+      logTag: 'parse-calendar',
     });
 
-    if (!geminiRes.ok) {
-      const errText = await geminiRes.text();
-      let geminiErrorMessage = `Gemini API error (${geminiRes.status})`;
-      try {
-        const errJson = JSON.parse(errText);
-        if (errJson?.error?.message) {
-          geminiErrorMessage = errJson.error.message;
-        }
-      } catch {
-        if (errText) geminiErrorMessage = errText.slice(0, 260);
-      }
-      if (geminiRes.status === 400 || geminiRes.status === 401) {
+    if (!result.ok) {
+      let geminiErrorMessage = result.message || `Gemini API error (${result.status})`;
+      if (result.status === 400 || result.status === 401 || result.status === 403) {
         const looksValid = apiKey.startsWith('AIza') && apiKey.length >= 30;
         console.error(
-          `[parse-calendar] Auth/request error (${geminiRes.status}): keyLength=${apiKey.length}, startsWithAIza=${apiKey.startsWith('AIza')}`
+          `[parse-calendar] Auth/request error (${result.status}): keyLength=${apiKey.length}, startsWithAIza=${apiKey.startsWith('AIza')}`
         );
         const keyHint = looksValid
           ? 'The configured GEMINI_API_KEY was rejected or revoked by Google (or lacks Generative Language API access).'
           : `The configured GEMINI_API_KEY looks malformed (length=${apiKey.length}, expected an "AIza..." Google AI Studio key without quotes/whitespace).`;
         geminiErrorMessage = `${keyHint} (${geminiErrorMessage})`;
       } else {
-        console.error(`[parse-calendar] Upstream ${geminiRes.status}: ${geminiErrorMessage}`);
+        console.error(`[parse-calendar] Upstream ${result.status}: ${geminiErrorMessage}`);
       }
       const statusOut =
-        geminiRes.status >= 400 && geminiRes.status < 600 ? geminiRes.status : 502;
+        result.status >= 400 && result.status < 600 ? result.status : 502;
       return sendJson(res, statusOut, {
         error: geminiErrorMessage,
         code: 'GEMINI_API_ERROR',
-        status: geminiRes.status,
+        status: result.status,
       });
     }
 
-    const data = await geminiRes.json();
+    const data = result.data;
     const rawText = data?.candidates?.[0]?.content?.parts?.[0]?.text || '';
     if (!rawText) {
       return sendJson(res, 502, {
@@ -466,7 +440,10 @@ export default async function handler(req, res) {
       });
     }
     const parsed = safeParseGeminiJson(rawText);
-    return sendJson(res, 200, normalizeCalendarPayload(parsed));
+    return sendJson(res, 200, {
+      modelUsed: result.modelUsed,
+      ...normalizeCalendarPayload(parsed),
+    });
   } catch (err) {
     console.error('[parse-calendar] Exception:', err?.message || err);
     return sendJson(res, 502, {

@@ -1,5 +1,6 @@
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { motion } from 'framer-motion';
+import ModalPortal from '../ui/ModalPortal';
 import {
   FileUp,
   ScanLine,
@@ -21,8 +22,10 @@ import {
 } from 'lucide-react';
 import {
   analyzeDualImport,
+  makeEntryConflictKey,
   prepareTimetableUpload,
   rebuildImportedSchedule,
+  retrySingleTimetablePage,
   runLocalDualFallback,
   VisionApiError,
 } from '../../utils/dualPdfImporter';
@@ -78,6 +81,21 @@ export default function PdfTimetableDetectorModal({
   const [calHolidays, setCalHolidays] = useState([]);
   const [calDayOverrides, setCalDayOverrides] = useState([]);
   const [calEvents, setCalEvents] = useState([]);
+  const [retryingPageNo, setRetryingPageNo] = useState(null);
+  const [pageRetryError, setPageRetryError] = useState('');
+  const [elapsedSeconds, setElapsedSeconds] = useState(0);
+
+  useEffect(() => {
+    if (!analyzing) {
+      setElapsedSeconds(0);
+      return undefined;
+    }
+    setElapsedSeconds(0);
+    const id = setInterval(() => {
+      setElapsedSeconds((s) => s + 1);
+    }, 1000);
+    return () => clearInterval(id);
+  }, [analyzing]);
 
   // Quick-add override / holiday inside Tab 1
   const [newOvrDate, setNewOvrDate] = useState(getTodayLocal());
@@ -318,6 +336,37 @@ export default function PdfTimetableDetectorModal({
     }
   };
 
+  const handleRetryFailedPage = async (pageNumber) => {
+    if (!preparedTimetable || !rawImportData || retryingPageNo !== null) return;
+    setRetryingPageNo(pageNumber);
+    setPageRetryError('');
+    try {
+      const updated = await retrySingleTimetablePage({
+        preparedTimetable,
+        pageNumber,
+        rawImportData,
+        section,
+        practicalBatch: reviewPracticalBatch === 'All' ? '' : reviewPracticalBatch,
+        tutorialBatch: reviewTutorialBatch === 'All' ? '' : reviewTutorialBatch,
+        countTutorialsWithLectures,
+        onProgress: (msg) => setStageText(msg),
+      });
+      setRawImportData(updated.rawImportData);
+      setDetected(updated);
+      if (updated.semesterDates?.semesterStart && !calSemStart) {
+        setCalSemStart(updated.semesterDates.semesterStart);
+      }
+      if (updated.semesterDates?.semesterEnd && !calSemEnd) {
+        setCalSemEnd(updated.semesterDates.semesterEnd);
+      }
+    } catch (err) {
+      setPageRetryError(err?.message || `Could not retry Page ${pageNumber}.`);
+    } finally {
+      setRetryingPageNo(null);
+      setStageText('');
+    }
+  };
+
   const togglePageSelection = (pageNumber) => {
     setError('');
     setSelectedTtPages((prev) =>
@@ -497,16 +546,20 @@ export default function PdfTimetableDetectorModal({
   const isWorking = preparing || analyzing;
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 glass-modal-scrim">
-      <motion.div
-        initial={{ opacity: 0, scale: 0.94, y: 16 }}
-        animate={{ opacity: 1, scale: 1, y: 0 }}
-        exit={{ opacity: 0, scale: 0.94, y: 12 }}
-        transition={{ type: 'spring', stiffness: 340, damping: 26 }}
-        className="w-[calc(100%-1.5rem)] max-w-4xl max-h-[89dvh] glass-liquid-chrome rounded-[28px] flex flex-col overflow-hidden"
-      >
+    <ModalPortal>
+      <div className="fixed inset-0 z-[100] flex items-end md:items-center justify-center p-0 md:p-4 glass-modal-scrim">
+        <motion.div
+          initial={{ opacity: 0, y: 24, scale: 0.98 }}
+          animate={{ opacity: 1, y: 0, scale: 1 }}
+          exit={{ opacity: 0, y: 18, scale: 0.98 }}
+          transition={{ type: 'spring', stiffness: 320, damping: 28 }}
+          className="w-full md:max-w-4xl max-h-[92dvh] md:max-h-[89dvh] glass-liquid-modal rounded-t-[28px] md:rounded-[28px] flex flex-col overflow-hidden overscroll-contain"
+        >
+        <div className="md:hidden flex justify-center pt-2.5 pb-0.5 shrink-0">
+          <span className="w-10 h-1 rounded-full bg-[#161A11]/15" />
+        </div>
         {/* Sticky Header */}
-        <div className="px-5 sm:px-7 pt-5 pb-3.5 border-b border-white/60 flex items-start justify-between gap-3 shrink-0">
+        <div className="px-4 sm:px-7 pt-3 md:pt-5 pb-3.5 border-b border-white/60 flex items-start justify-between gap-3 shrink-0">
           <div className="flex items-start gap-3 min-w-0">
             <div className="glass-liquid-pill p-2.5 rounded-2xl text-[#3F4F24] shrink-0">
               <ScanLine className="w-5 h-5" />
@@ -523,7 +576,7 @@ export default function PdfTimetableDetectorModal({
           <button
             type="button"
             onClick={onClose}
-            className="glass-liquid-pill p-1.5 rounded-full text-[#434A3C] hover:text-[#14190E] cursor-pointer shrink-0"
+            className="glass-liquid-pill w-10 h-10 inline-flex items-center justify-center rounded-full text-[#434A3C] hover:text-[#14190E] cursor-pointer shrink-0"
             aria-label="Close modal"
           >
             <X className="w-4 h-4" />
@@ -753,7 +806,7 @@ export default function PdfTimetableDetectorModal({
                 <div className="glass-liquid-inset p-4 rounded-2xl space-y-3">
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <p className="text-xs font-semibold text-[#14190E]">
-                      Timetable Pages ({selectedTtPages.length} of {preparedTimetable.pages.length} selected · 1 page/call at 2000px · slot-verified)
+                      Timetable Pages ({selectedTtPages.length} of {preparedTimetable.pages.length} selected · 1350px · parallel 3× · text-fast index)
                     </p>
                     <div className="flex items-center gap-2 text-[11px]">
                       <button
@@ -814,7 +867,10 @@ export default function PdfTimetableDetectorModal({
                 {isWorking ? (
                   <>
                     <Loader2 className="w-4 h-4 animate-spin" />
-                    <span>{stageText || 'Analyzing with Vision AI…'}</span>
+                    <span>
+                      {stageText || 'Analyzing with Vision AI…'}
+                      {analyzing && elapsedSeconds > 0 ? ` (${elapsedSeconds}s)` : ''}
+                    </span>
                   </>
                 ) : (
                   <>
@@ -943,6 +999,54 @@ export default function PdfTimetableDetectorModal({
                 </div>
               )}
 
+              {/* Partial Page Failure Recovery Banner (never discards succeeded pages) */}
+              {detected.failedPages?.length > 0 && (
+                <div className="p-3.5 rounded-2xl bg-[#B5741A]/14 border border-[#B5741A]/45 space-y-2 text-xs text-[#7A5114]">
+                  <div className="flex items-start gap-2">
+                    <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5 text-[#B5741A]" />
+                    <div className="space-y-1 flex-1">
+                      <p className="font-semibold">
+                        {detected.failedPages.length} page
+                        {detected.failedPages.length > 1 ? 's' : ''} could not be scanned — all other extracted pages were preserved below.
+                      </p>
+                      {detected.failedPages.map((fp) => (
+                        <div
+                          key={fp.pageNumber}
+                          className="flex flex-wrap items-center justify-between gap-2 pt-1"
+                        >
+                          <span className="text-[11px]">
+                            • Page {fp.pageNumber}: {fp.error || 'Temporary server timeout/busy'}
+                          </span>
+                          <button
+                            type="button"
+                            disabled={retryingPageNo !== null}
+                            onClick={() => handleRetryFailedPage(fp.pageNumber)}
+                            className="glass-liquid-pill inline-flex items-center gap-1 px-3 py-1 rounded-full text-[11px] font-semibold text-[#2E3B18] cursor-pointer disabled:opacity-50"
+                          >
+                            {retryingPageNo === fp.pageNumber ? (
+                              <>
+                                <Loader2 className="w-3 h-3 animate-spin" />
+                                <span>{stageText || `Retrying Page ${fp.pageNumber}…`}</span>
+                              </>
+                            ) : (
+                              <>
+                                <RefreshCw className="w-3 h-3" />
+                                <span>Retry Page {fp.pageNumber}</span>
+                              </>
+                            )}
+                          </button>
+                        </div>
+                      ))}
+                      {pageRetryError && (
+                        <p className="text-[11px] font-semibold text-[#872E1B] pt-1">
+                          {pageRetryError}
+                        </p>
+                      )}
+                    </div>
+                  </div>
+                </div>
+              )}
+
               {/* Slot Collision / Conflict Guard Banner */}
               {detected.collisions?.length > 0 && (
                 <div className="p-3.5 rounded-2xl bg-[#B5741A]/14 border border-[#B5741A]/45 flex items-start gap-2.5 text-xs text-[#7A5114]">
@@ -989,25 +1093,25 @@ export default function PdfTimetableDetectorModal({
               )}
 
               {/* Dual-Tab Switcher */}
-              <div className="glass-liquid-inset p-1 rounded-full inline-flex items-center gap-1">
+              <div className="glass-liquid-inset p-1 rounded-2xl sm:rounded-full grid grid-cols-2 sm:inline-flex items-center gap-1 w-full sm:w-auto">
                 <button
                   type="button"
                   onClick={() => setReviewTab('calendar')}
-                  className={`inline-flex items-center gap-1.5 px-4 py-1.5 rounded-full text-xs font-semibold transition-all cursor-pointer ${
+                  className={`inline-flex items-center justify-center gap-1.5 px-3 sm:px-4 py-2 sm:py-1.5 min-h-[40px] sm:min-h-0 rounded-xl sm:rounded-full text-[11px] sm:text-xs font-semibold transition-all cursor-pointer text-center ${
                     reviewTab === 'calendar'
                       ? 'glass-jewel-olive'
                       : 'text-[#434A3C] hover:text-[#14190E]'
                   }`}
                 >
-                  <Calendar className="w-3.5 h-3.5" />
-                  <span>
-                    Calendar & Working Saturdays ({calHolidays.length + calDayOverrides.length})
+                  <Calendar className="w-3.5 h-3.5 shrink-0" />
+                  <span className="truncate">
+                    Calendar ({calHolidays.length + calDayOverrides.length})
                   </span>
                 </button>
                 <button
                   type="button"
                   onClick={() => setReviewTab('timetable')}
-                  className={`inline-flex items-center gap-1.5 px-4 py-1.5 rounded-full text-xs font-semibold transition-all cursor-pointer ${
+                  className={`inline-flex items-center justify-center gap-1.5 px-3 sm:px-4 py-2 sm:py-1.5 min-h-[40px] sm:min-h-0 rounded-xl sm:rounded-full text-[11px] sm:text-xs font-semibold transition-all cursor-pointer text-center ${
                     reviewTab === 'timetable'
                       ? 'glass-jewel-olive'
                       : 'text-[#434A3C] hover:text-[#14190E]'
@@ -1510,8 +1614,17 @@ export default function PdfTimetableDetectorModal({
                     </p>
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                       {DAYS_MON_SAT.map((day) => {
-                        const entries = detected.timetable[day] || [];
+                        const slotIdxLookup = new Map(
+                          (detected.timeSlots || []).map((s, idx) => [s.id, idx])
+                        );
+                        const entries = [...(detected.timetable[day] || [])].sort((a, b) => {
+                          const iA = slotIdxLookup.get(a.slotId) ?? 999;
+                          const iB = slotIdxLookup.get(b.slotId) ?? 999;
+                          if (iA !== iB) return iA - iB;
+                          return String(a.startTime || '').localeCompare(String(b.startTime || ''));
+                        });
                         if (entries.length === 0) return null;
+                        const conflictSet = new Set(detected.conflictKeys || []);
                         return (
                           <div key={day} className="glass-liquid-pill p-2.5 rounded-xl space-y-1">
                             <p className="text-[11px] font-semibold text-[#3F4F24]">{day}</p>
@@ -1527,10 +1640,23 @@ export default function PdfTimetableDetectorModal({
                                 detected.timeSlots || [],
                                 ent
                               );
+                              const cKey = makeEntryConflictKey(
+                                day,
+                                merged.start,
+                                sub?.code,
+                                sub?.type
+                              );
+                              const hasConflict =
+                                conflictSet.has(cKey) || ent.confidence === 'low';
                               return (
                                 <div
                                   key={ent.id}
-                                  className="flex items-center justify-between gap-1 text-[11px]"
+                                  className={`flex items-center justify-between gap-1 text-[11px] ${
+                                    hasConflict
+                                      ? 'px-1.5 py-1 rounded-lg bg-[#B5741A]/16 border border-[#B5741A]/45'
+                                      : ''
+                                  }`}
+                                  title={ent.reason || (hasConflict ? 'Overlapping or low-confidence slot' : undefined)}
                                 >
                                   <span className="truncate text-[#14190E]">
                                     <span className="font-mono-num text-[#434A3C]">
@@ -1548,11 +1674,17 @@ export default function PdfTimetableDetectorModal({
                                         {ent.batches.join('/')}
                                       </span>
                                     )}
+                                    {hasConflict && (
+                                      <span className="ml-1 px-1 py-0.2 rounded bg-[#B5741A]/25 font-semibold text-[9px] text-[#7A5114]">
+                                        {conflictSet.has(cKey) ? 'Overlap' : 'Verify'}
+                                      </span>
+                                    )}
                                   </span>
                                   <button
                                     type="button"
                                     onClick={() => removeDetectedTimetableEntry(day, ent.id)}
                                     className="text-[#7A7E6E] hover:text-[#AE422B] cursor-pointer shrink-0"
+                                    aria-label={`Remove ${sub?.code || 'class'} on ${day}`}
                                   >
                                     <X className="w-3 h-3" />
                                   </button>
@@ -1603,17 +1735,17 @@ export default function PdfTimetableDetectorModal({
         </div>
 
         {/* Sticky Footer */}
-        <div className="px-5 sm:px-7 py-3.5 border-t border-white/60 flex items-center justify-between gap-3 shrink-0">
+        <div className="px-4 sm:px-7 py-3.5 pb-[max(0.875rem,env(safe-area-inset-bottom))] md:pb-3.5 border-t border-white/60 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 shrink-0">
           <span className="text-[11px] text-[#434A3C] hidden sm:inline">
             {detected
               ? 'Review tabs above, then apply everything cleanly.'
               : 'Supports dense institutional PDFs & phone screenshots.'}
           </span>
-          <div className="flex items-center gap-2 ml-auto">
+          <div className="flex flex-col-reverse sm:flex-row items-stretch sm:items-center gap-2 w-full sm:w-auto sm:ml-auto">
             <button
               type="button"
               onClick={onClose}
-              className="glass-liquid-pill px-4 py-2 rounded-full text-xs font-semibold text-[#434A3C] cursor-pointer"
+              className="w-full sm:w-auto glass-liquid-pill px-4 py-2.5 sm:py-2 min-h-[44px] sm:min-h-0 rounded-full text-xs font-semibold text-[#434A3C] cursor-pointer text-center"
             >
               Cancel
             </button>
@@ -1621,7 +1753,7 @@ export default function PdfTimetableDetectorModal({
               <button
                 type="button"
                 onClick={handleApplyComplete}
-                className="glass-jewel-olive px-5 py-2 rounded-full text-xs sm:text-sm font-semibold cursor-pointer"
+                className="w-full sm:w-auto glass-jewel-olive px-5 py-2.5 min-h-[44px] rounded-full text-xs sm:text-sm font-semibold cursor-pointer text-center"
               >
                 Apply Complete Semester Schedule
               </button>
@@ -1630,5 +1762,6 @@ export default function PdfTimetableDetectorModal({
         </div>
       </motion.div>
     </div>
+    </ModalPortal>
   );
 }

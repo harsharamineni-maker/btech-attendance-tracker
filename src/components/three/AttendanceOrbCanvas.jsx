@@ -27,7 +27,7 @@ export default function AttendanceOrbCanvas({
   showSelector = false,
   selectedSubjectId = null,
   onSelectSubject = null,
-  heightClass = 'h-[250px] sm:h-[300px] md:h-[340px]',
+  heightClass = 'h-[225px] sm:h-[260px] md:h-[330px]',
 }) {
   const containerRef = useRef(null);
   const stripRef = useRef(null);
@@ -687,11 +687,11 @@ export default function AttendanceOrbCanvas({
 
       {/* Single-Row Horizontal Carousel Subject Focus Strip with Pinned < and > Arrows */}
       {showSelector && onSelectSubject && satellites.length > 0 && (
-        <div className="flex items-center gap-2 pt-1">
+        <div className="flex items-center gap-1.5 sm:gap-2 pt-1">
           <button
             type="button"
             onClick={() => scrollStrip(-1)}
-            className="shrink-0 glass-liquid-pill w-8 h-8 rounded-full flex items-center justify-center text-[#3A4620] hover:border-[#4F5D2F] cursor-pointer"
+            className="shrink-0 glass-liquid-pill w-9 h-9 sm:w-8 sm:h-8 rounded-full flex items-center justify-center text-[#3A4620] hover:border-[#4F5D2F] cursor-pointer"
             title="Scroll subjects left"
             aria-label="Scroll subjects left"
           >
@@ -700,18 +700,19 @@ export default function AttendanceOrbCanvas({
 
           <div
             ref={stripRef}
-            className="flex-1 min-w-0 flex items-center gap-1.5 overflow-x-auto no-scrollbar scroll-smooth py-1 px-3 [mask-image:linear-gradient(to_right,transparent,black_14px,black_calc(100%-14px),transparent)]"
+            className="flex-1 min-w-0 flex items-center gap-1.5 overflow-x-auto snap-x snap-mandatory no-scrollbar scroll-smooth py-1 px-2.5 [mask-image:linear-gradient(to_right,transparent,black_12px,black_calc(100%-12px),transparent)]"
           >
             <button
               type="button"
               onClick={() => onSelectSubject(null)}
-              className={`shrink-0 px-3 py-1.5 rounded-full text-[11px] font-semibold border transition-all cursor-pointer whitespace-nowrap ${
+              className={`shrink-0 snap-start min-h-[36px] px-3 py-1.5 rounded-full text-[11px] font-semibold border transition-all cursor-pointer whitespace-nowrap ${
                 selectedSubjectId === null
                   ? 'bg-gradient-to-br from-[#5B6B38] to-[#3A4620] text-[#FAF7F0] border-[#3A4620] shadow-[inset_0_1px_0_rgba(255,255,255,0.35),0_4px_10px_-3px_rgba(58,70,32,0.4)]'
                   : 'glass-liquid-pill text-[#3A4620] hover:border-[#4F5D2F]/60'
               }`}
             >
-              All Subjects
+              <span className="sm:hidden">All</span>
+              <span className="hidden sm:inline">All Subjects</span>
             </button>
 
             {satellites.map((sat) => {
@@ -724,7 +725,7 @@ export default function AttendanceOrbCanvas({
                   key={sat.id}
                   type="button"
                   onClick={() => onSelectSubject(active ? null : sat.id)}
-                  className={`shrink-0 inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-full text-[11px] font-mono-num font-semibold border transition-all cursor-pointer whitespace-nowrap ${
+                  className={`shrink-0 snap-start min-h-[36px] inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-full text-[11px] font-mono-num font-semibold border transition-all cursor-pointer whitespace-nowrap ${
                     active
                       ? 'bg-gradient-to-br from-[#5B6B38] to-[#3A4620] text-[#FAF7F0] border-[#3A4620] shadow-[inset_0_1px_0_rgba(255,255,255,0.35),0_4px_10px_-3px_rgba(58,70,32,0.4)]'
                       : 'glass-liquid-pill text-[#171C11] hover:border-[#4F5D2F]/60'
@@ -780,7 +781,7 @@ export default function AttendanceOrbCanvas({
           <button
             type="button"
             onClick={() => scrollStrip(1)}
-            className="shrink-0 glass-liquid-pill w-8 h-8 rounded-full flex items-center justify-center text-[#3A4620] hover:border-[#4F5D2F] cursor-pointer"
+            className="shrink-0 glass-liquid-pill w-9 h-9 sm:w-8 sm:h-8 rounded-full flex items-center justify-center text-[#3A4620] hover:border-[#4F5D2F] cursor-pointer"
             title="Scroll subjects right"
             aria-label="Scroll subjects right"
           >

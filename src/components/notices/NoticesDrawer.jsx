@@ -11,6 +11,7 @@ import {
   CalendarClock,
 } from 'lucide-react';
 import { formatPrettyDate, getTodayLocal } from '../../utils/dateUtils';
+import ModalPortal from '../ui/ModalPortal';
 import {
   formatRelativeTime,
   isNoticeExpired,
@@ -121,20 +122,24 @@ export default function NoticesDrawer({
   return (
     <AnimatePresence>
       {isOpen && (
-        <div className="fixed inset-0 z-50 flex items-end md:items-stretch justify-center md:justify-end glass-modal-scrim">
-          {/* Backdrop click to dismiss */}
-          <div className="absolute inset-0" onClick={onClose} aria-hidden="true" />
+        <ModalPortal>
+          <div className="fixed inset-0 z-[100] flex items-end md:items-stretch justify-center md:justify-end glass-modal-scrim">
+            {/* Backdrop click to dismiss */}
+            <div className="absolute inset-0" onClick={onClose} aria-hidden="true" />
 
-          <motion.aside
-            initial={{ opacity: 0, scale: 0.96, y: 24 }}
-            animate={{ opacity: 1, scale: 1, y: 0 }}
-            exit={{ opacity: 0, scale: 0.96, y: 24 }}
-            transition={{ type: 'spring', damping: 28, stiffness: 320 }}
-            className="relative z-10 w-full md:max-w-md max-h-[85dvh] md:max-h-none md:h-full glass-liquid-chrome rounded-t-[28px] md:rounded-none md:rounded-l-[24px] flex flex-col overflow-hidden"
-            aria-label="Notification Center"
-          >
+            <motion.aside
+              initial={{ opacity: 0, scale: 0.96, y: 24 }}
+              animate={{ opacity: 1, scale: 1, y: 0 }}
+              exit={{ opacity: 0, scale: 0.96, y: 24 }}
+              transition={{ type: 'spring', damping: 28, stiffness: 320 }}
+              className="relative z-10 w-full md:max-w-md max-h-[85dvh] md:max-h-none md:h-full glass-liquid-modal rounded-t-[28px] md:rounded-none md:rounded-l-[24px] flex flex-col overflow-hidden"
+              aria-label="Notification Center"
+            >
             {/* Header */}
-            <div className="px-5 pt-5 pb-3.5 border-b border-white/60 flex items-center justify-between gap-2 shrink-0">
+            <div className="md:hidden flex justify-center pt-2.5 pb-0.5 shrink-0">
+              <span className="w-10 h-1 rounded-full bg-[#161A11]/15" />
+            </div>
+            <div className="px-5 pt-3 md:pt-5 pb-3.5 border-b border-white/60 flex items-center justify-between gap-2 shrink-0">
               <div className="flex items-center gap-2.5 min-w-0">
                 <Bell className="w-4 h-4 text-[#3F4F24] shrink-0" />
                 <div className="min-w-0">
@@ -163,7 +168,7 @@ export default function NoticesDrawer({
                 <button
                   type="button"
                   onClick={onClose}
-                  className="glass-liquid-pill p-1.5 rounded-full text-[#4A5042] cursor-pointer"
+                  className="glass-liquid-pill w-10 h-10 inline-flex items-center justify-center rounded-full text-[#4A5042] cursor-pointer shrink-0"
                   aria-label="Close notices"
                 >
                   <X className="w-4 h-4" />
@@ -390,6 +395,7 @@ export default function NoticesDrawer({
             </div>
           </motion.aside>
         </div>
+        </ModalPortal>
       )}
     </AnimatePresence>
   );

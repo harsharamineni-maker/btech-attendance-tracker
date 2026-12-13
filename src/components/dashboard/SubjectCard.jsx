@@ -58,7 +58,7 @@ export default function SubjectCard({
 
   return (
     <TiltCard
-      className={`rounded-[22px] p-4 sm:p-5 flex flex-col justify-between gap-3.5 sm:gap-4 ${
+      className={`rounded-[20px] sm:rounded-[22px] p-4 sm:p-5 flex flex-col justify-between gap-3 sm:gap-4 ${
         isInspected ? 'ring-2 ring-[#3F4F24]/55' : ''
       }`}
     >
@@ -200,73 +200,79 @@ export default function SubjectCard({
       )}
 
       {/* Quick Micro Log + Inspect in 3D */}
-      <div className="pt-1.5 border-t border-[#E4DAC7]/75 flex flex-wrap items-center justify-between gap-2">
-        {onInspect3D ? (
-          <motion.button
-            type="button"
-            whileTap={{ scale: 0.93 }}
-            onClick={(e) => {
-              e.stopPropagation();
-              onInspect3D(subject.id);
-            }}
-            className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-semibold border transition-all cursor-pointer ${
-              isInspected
-                ? 'glass-jewel-olive'
-                : 'glass-liquid-pill text-[#3A4620] hover:border-[#4F5D2F]/60'
-            }`}
-            title="Inspect this subject in the 3D Astrolabe"
-          >
-            <Compass className="w-3 h-3" />
-            <span>{isInspected ? 'In 3D View' : 'Inspect in 3D'}</span>
-          </motion.button>
-        ) : (
-          <span className="text-[11px] text-[#434A3C]">Quick log ({subject.weight}h):</span>
-        )}
+      <div className="pt-2 border-t border-[#E4DAC7]/75 flex items-center justify-between gap-2">
+        <div className="flex items-center gap-1.5 shrink-0">
+          {onInspect3D ? (
+            <motion.button
+              type="button"
+              whileTap={{ scale: 0.94 }}
+              onClick={(e) => {
+                e.stopPropagation();
+                onInspect3D(subject.id);
+              }}
+              className={`min-h-[36px] sm:min-h-0 inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-semibold border transition-all cursor-pointer ${
+                isInspected
+                  ? 'glass-jewel-olive'
+                  : 'glass-liquid-pill text-[#3A4620] hover:border-[#4F5D2F]/60'
+              }`}
+              title="Inspect this subject in the 3D Astrolabe"
+            >
+              <Compass className="w-3.5 h-3.5 sm:w-3 sm:h-3" />
+              <span className="sm:hidden">{isInspected ? '3D ✓' : '3D'}</span>
+              <span className="hidden sm:inline">
+                {isInspected ? 'In 3D View' : 'Inspect in 3D'}
+              </span>
+            </motion.button>
+          ) : (
+            <span className="text-[11px] text-[#434A3C]">Quick ({subject.weight}h)</span>
+          )}
 
-        <div className="flex items-center gap-1.5">
           {hasUndoHistory && onUndoLast && (
             <motion.button
               type="button"
-              whileTap={{ scale: 0.93 }}
+              whileTap={{ scale: 0.94 }}
               onClick={(e) => {
                 e.stopPropagation();
                 onUndoLast(subject);
               }}
-              className="glass-liquid-pill inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-semibold text-[#434A3C] hover:text-[#14190E] cursor-pointer"
+              className="glass-liquid-pill min-h-[36px] sm:min-h-0 inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-semibold text-[#434A3C] hover:text-[#14190E] cursor-pointer"
               title="Undo latest attendance log for this course"
             >
-              <RotateCcw className="w-3 h-3" />
+              <RotateCcw className="w-3.5 h-3.5 sm:w-3 sm:h-3" />
               <span>Undo</span>
             </motion.button>
           )}
+        </div>
+
+        <div className="flex items-center gap-2 shrink-0">
           <motion.button
             type="button"
-            whileTap={{ scale: 0.93 }}
+            whileTap={{ scale: 0.94 }}
             whileHover={{ y: -1 }}
             transition={{ type: 'spring', stiffness: 420, damping: 22 }}
             onClick={(e) => handleQuickAction(e, 'present')}
-            className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-xs font-semibold transition-all cursor-pointer ${
+            className={`min-h-[40px] sm:min-h-0 inline-flex items-center justify-center gap-1 px-3.5 sm:px-2.5 py-1.5 sm:py-1 rounded-full text-xs font-semibold transition-all cursor-pointer ${
               flashStatus === 'present'
                 ? 'glass-jewel-olive'
                 : 'glass-liquid-pill text-[#3F4F24] hover:border-[#3F4F24]/55'
             }`}
           >
-            <Check className="w-3 h-3" />
+            <Check className="w-3.5 h-3.5 sm:w-3 sm:h-3" />
             <span>Present</span>
           </motion.button>
           <motion.button
             type="button"
-            whileTap={{ scale: 0.93 }}
+            whileTap={{ scale: 0.94 }}
             whileHover={{ y: -1 }}
             transition={{ type: 'spring', stiffness: 420, damping: 22 }}
             onClick={(e) => handleQuickAction(e, 'absent')}
-            className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-xs font-semibold transition-all cursor-pointer ${
+            className={`min-h-[40px] sm:min-h-0 inline-flex items-center justify-center gap-1 px-3.5 sm:px-2.5 py-1.5 sm:py-1 rounded-full text-xs font-semibold transition-all cursor-pointer ${
               flashStatus === 'absent'
                 ? 'glass-jewel-danger'
                 : 'glass-liquid-pill text-[#AE422B] hover:border-[#AE422B]/55'
             }`}
           >
-            <X className="w-3 h-3" />
+            <X className="w-3.5 h-3.5 sm:w-3 sm:h-3" />
             <span>Absent</span>
           </motion.button>
         </div>

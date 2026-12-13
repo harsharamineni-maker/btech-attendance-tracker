@@ -410,7 +410,7 @@ export default function SettingsPanel({
               <button
                 type="button"
                 onClick={handleToggleNotifications}
-                className={`px-4 py-1.5 rounded-full text-xs font-semibold border transition-colors cursor-pointer ${
+                className={`px-4 py-2 min-h-[44px] rounded-full text-xs font-semibold border transition-colors cursor-pointer ${
                   state.notifications.enabled
                     ? 'bg-[#4F5D2F] text-[#FAF7F0] border-[#3A4620]'
                     : 'bg-[#FAF7F0] text-[#3A4620] border-[#E4DAC7]'
@@ -522,7 +522,7 @@ export default function SettingsPanel({
                   role="switch"
                   aria-checked={reducedGlass}
                   onClick={onToggleReducedGlass}
-                  className={`px-3.5 py-1.5 rounded-full text-xs font-semibold border transition-all cursor-pointer shrink-0 ${
+                  className={`px-3.5 py-2 min-h-[44px] rounded-full text-xs font-semibold border transition-all cursor-pointer shrink-0 ${
                     reducedGlass
                       ? 'bg-gradient-to-br from-[#5B6B38] to-[#3A4620] text-[#FAF7F0] border-[#3A4620]'
                       : 'glass-liquid-pill text-[#2E3B18]'

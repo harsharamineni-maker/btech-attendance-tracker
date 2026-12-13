@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
+import ModalPortal from '../ui/ModalPortal';
 import {
   Users,
   AlertTriangle,
@@ -849,7 +850,7 @@ service cloud.firestore {
               <button
                 type="submit"
                 disabled={savingNotice}
-                className="inline-flex items-center gap-1.5 px-5 py-2.5 rounded-full bg-[#3A4620] hover:bg-[#2E3B18] text-[#FCF9F2] text-xs font-semibold disabled:opacity-60 cursor-pointer"
+                className="w-full sm:w-auto inline-flex items-center justify-center gap-1.5 px-5 py-2.5 min-h-[44px] rounded-full bg-[#3A4620] hover:bg-[#2E3B18] text-[#FCF9F2] text-xs font-semibold disabled:opacity-60 cursor-pointer"
               >
                 <Send className="w-3.5 h-3.5" />
                 <span>
@@ -1322,14 +1323,15 @@ service cloud.firestore {
 
       <AnimatePresence>
         {selectedStudent && (
-          <div className="fixed inset-0 z-50 flex justify-end glass-modal-scrim">
-            <motion.div
-              initial={{ x: '100%' }}
-              animate={{ x: 0 }}
-              exit={{ x: '100%' }}
-              transition={{ type: 'spring', damping: 28, stiffness: 280 }}
-              className="w-full max-w-md h-full glass-liquid-chrome border-l border-white/70 p-6 overflow-y-auto space-y-5"
-            >
+          <ModalPortal>
+            <div className="fixed inset-0 z-[100] flex justify-end glass-modal-scrim">
+              <motion.div
+                initial={{ x: '100%' }}
+                animate={{ x: 0 }}
+                exit={{ x: '100%' }}
+                transition={{ type: 'spring', damping: 28, stiffness: 280 }}
+                className="w-full max-w-md h-full glass-liquid-modal border-l border-white/70 p-5 sm:p-6 pb-[max(1.5rem,env(safe-area-inset-bottom))] overflow-y-auto space-y-5 overscroll-contain"
+              >
               <div className="flex items-start justify-between gap-3">
                 <div className="flex items-center gap-3">
                   {selectedStudent.photoURL ? (
@@ -1356,7 +1358,7 @@ service cloud.firestore {
                 <button
                   type="button"
                   onClick={() => setSelectedStudent(null)}
-                  className="p-1.5 rounded-full hover:bg-[#E4DAC7]/50 text-[#5C6152] cursor-pointer"
+                  className="w-10 h-10 inline-flex items-center justify-center rounded-full hover:bg-[#E4DAC7]/50 text-[#5C6152] cursor-pointer shrink-0"
                 >
                   <X className="w-4 h-4" />
                 </button>
@@ -1452,6 +1454,7 @@ service cloud.firestore {
               </div>
             </motion.div>
           </div>
+          </ModalPortal>
         )}
       </AnimatePresence>
     </div>

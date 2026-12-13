@@ -1060,6 +1060,19 @@ export function materializeSchedule(
     });
   });
 
+  // Ensure every day's timetable entries are strictly sorted chronologically
+  const slotIdxMap = new Map(
+    (detection.timeSlots || []).map((s, idx) => [s.id, idx])
+  );
+  DAYS_MON_SAT.forEach((day) => {
+    timetable[day].sort((a, b) => {
+      const idxA = slotIdxMap.get(a.slotId) ?? 999;
+      const idxB = slotIdxMap.get(b.slotId) ?? 999;
+      if (idxA !== idxB) return idxA - idxB;
+      return String(a.startTime || '').localeCompare(String(b.startTime || ''));
+    });
+  });
+
   return {
     mode: detection.mode || 'local',
     strategy: detection.strategy,

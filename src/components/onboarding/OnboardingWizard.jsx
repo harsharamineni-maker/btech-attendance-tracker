@@ -709,12 +709,12 @@ export default function OnboardingWizard({
           </AnimatePresence>
 
           {/* Footer Navigation */}
-          <div className="mt-7 pt-5 border-t border-[#E4DAC7] flex items-center justify-between gap-3">
+          <div className="sticky bottom-2 z-20 sm:static mt-6 sm:mt-7 px-3 py-2.5 sm:px-0 sm:py-0 sm:pt-5 rounded-2xl sm:rounded-none border border-white/75 sm:border-0 sm:border-t sm:border-[#E4DAC7] bg-[#FAF7F0]/92 sm:bg-transparent backdrop-blur-md sm:backdrop-blur-none shadow-lg sm:shadow-none flex items-center justify-between gap-3">
             {step > 1 ? (
               <button
                 type="button"
                 onClick={() => setStep((s) => Math.max(1, s - 1))}
-                className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl border border-[#E4DAC7] bg-[#FAF7F0] text-xs font-semibold text-[#3A4620] hover:border-[#4F5D2F] cursor-pointer"
+                className="inline-flex items-center gap-1.5 px-4 py-2.5 min-h-[44px] rounded-xl border border-[#E4DAC7] bg-[#FAF7F0] text-xs font-semibold text-[#3A4620] hover:border-[#4F5D2F] cursor-pointer"
               >
                 <ArrowLeft className="w-3.5 h-3.5" />
                 <span>Back</span>
@@ -727,7 +727,7 @@ export default function OnboardingWizard({
               <button
                 type="button"
                 onClick={handleNext}
-                className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-[#4F5D2F] text-[#FAF7F0] text-xs sm:text-sm font-semibold hover:bg-[#3A4620] shadow-sm cursor-pointer"
+                className="inline-flex items-center gap-2 px-5 py-2.5 min-h-[44px] rounded-xl bg-[#4F5D2F] text-[#FAF7F0] text-xs sm:text-sm font-semibold hover:bg-[#3A4620] shadow-sm cursor-pointer"
               >
                 <span>Continue</span>
                 <ArrowRight className="w-4 h-4" />
@@ -738,7 +738,7 @@ export default function OnboardingWizard({
                 whileHover={{ scale: 1.02 }}
                 whileTap={{ scale: 0.97 }}
                 onClick={handleLaunchTracker}
-                className="inline-flex items-center gap-2 px-6 py-3 rounded-xl bg-[#4F5D2F] text-[#FAF7F0] text-sm font-semibold hover:bg-[#3A4620] shadow-md cursor-pointer"
+                className="inline-flex items-center gap-2 px-6 py-3 min-h-[46px] rounded-xl bg-[#4F5D2F] text-[#FAF7F0] text-sm font-semibold hover:bg-[#3A4620] shadow-md cursor-pointer"
               >
                 <span>Generate My Tracker</span>
                 <ArrowRight className="w-4 h-4" />
@@ -748,7 +748,7 @@ export default function OnboardingWizard({
         </motion.div>
       </div>
 
-      <FooterBadge />
+      <FooterBadge className="pb-[max(1.25rem,env(safe-area-inset-bottom))]" />
 
       <AnimatePresence>
         {showPdfDetector && (

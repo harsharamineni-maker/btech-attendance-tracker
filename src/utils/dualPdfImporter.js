@@ -6,8 +6,10 @@ import {
 } from './pdfTimetableDetector';
 import {
   alignEntriesToCanonicalHourlySlots,
+  formatClockMinutes,
   getMergedTimeRange,
   getSlotSpanCount,
+  parseClockMinutes,
 } from './scheduleEngine';
 
 export {
@@ -17,10 +19,16 @@ export {
   getSlotSpanCount,
 };
 
-const VISION_MAX_DIM = 2000;
-const VISION_JPEG_QUALITY = 0.84;
-const EXTRACT_CONCURRENCY = 2;
+const VISION_MAX_DIM = 1350;
+const VISION_JPEG_QUALITY = 0.76;
+const EXTRACT_CONCURRENCY = 3;
+const PAGE_STAGGER_MS = 120;
+const CLIENT_RETRY_DELAY_MS = 1200;
 const AUDIT_CHUNK_SIZE = 3;
+
+function sleepClient(ms) {
+  return ms > 0 ? new Promise((resolve) => setTimeout(resolve, ms)) : Promise.resolve();
+}
 
 export class VisionApiError extends Error {
   constructor(message, { status = 500, code = 'VISION_API_ERROR', canFallbackLocal = false } = {}) {
@@ -45,6 +53,25 @@ export function detectIsLikelyScanned(pageMeta) {
     if (singleWordLines / lines.length > 0.65) return true;
   }
   return false;
+}
+
+/**
+ * Clean typed course-catalog / exam-slot / batch-index pages (Pages 6–8) can be parsed
+ * cleanly from PDF text in 1–2s without uploading a large Vision JPEG.
+ */
+export function isTextFastReferencePage(pageMeta) {
+  if (!pageMeta || detectIsLikelyScanned(pageMeta)) return false;
+  const txt = String(pageMeta.extractedText || '').trim();
+  if (txt.length <= 300) return false;
+  const hasRefKeywords =
+    /\b(?:exam\s*slots?|list\s*of\s*practicals?|practicals?\s*\/\s*tutorials?|theory\s*course\s*title|lab\s*\/\s*tutorial\s*courses?|batch\s*allocation|course\s*details?)\b/i.test(
+      txt
+    );
+  if (!hasRefKeywords) return false;
+  // Never skip image if page contains hourly Mon–Sat class grid ranges (e.g. 8:00-8:55)
+  const looksLikeTimeGrid =
+    /\b(?:0?[89]|1[0-7])[:.]00\s*[-–]\s*(?:0?[89]|1[0-7])[:.]55\b/.test(txt);
+  return !looksLikeTimeGrid;
 }
 
 export function normalizeBatchTokens(rawBatches) {
@@ -161,6 +188,165 @@ export function expandCompoundBatchEntries(entries = []) {
   return expanded;
 }
 
+const VALID_DAYS_ORDER = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+const CONF_RANK_CLIENT = { high: 3, medium: 2, low: 1 };
+
+/**
+ * Deterministic JS Interval-Overlap, Lunch-Boundary & Chronological Reconciler.
+ */
+export function reconcileAndDedupeEntries(entries = [], lunchWindow = null) {
+  const expanded = expandCompoundBatchEntries(entries);
+  if (expanded.length === 0) return [];
+
+  const parsedItems = expanded
+    .map((ent) => {
+      const startMins = parseClockMinutes(ent.startTime);
+      if (startMins === null) return null;
+      let endMins = parseClockMinutes(ent.endTime);
+      const isLab = ent.type === 'Lab' || (Number(ent.weight) || 1) >= 2;
+      if (endMins === null || endMins <= startMins) {
+        endMins = startMins + (isLab ? Math.max(2, Number(ent.weight) || 2) * 60 - 5 : 55);
+      }
+      const effectiveEnd = isLab
+        ? Math.max(endMins, startMins + Math.max(2, Number(ent.weight) || 2) * 60 - 5)
+        : endMins;
+      return {
+        ...ent,
+        endTime: formatClockMinutes(endMins),
+        _startMins: startMins,
+        _endMins: endMins,
+        _effectiveEnd: effectiveEnd,
+        _dur: endMins - startMins,
+      };
+    })
+    .filter(Boolean);
+
+  let lunchStartMins = parseClockMinutes(lunchWindow?.startTime);
+  let lunchEndMins = parseClockMinutes(lunchWindow?.endTime);
+  if (lunchStartMins === null || lunchEndMins === null || lunchEndMins <= lunchStartMins) {
+    const has12Lecture = parsedItems.some(
+      (it) => it._startMins >= 715 && it._startMins <= 730 && it.type !== 'Lab'
+    );
+    const hasMorningOrAfternoon = parsedItems.some(
+      (it) => it._startMins < 720 || it._startMins >= 780
+    );
+    if (!has12Lecture && hasMorningOrAfternoon) {
+      lunchStartMins = 720;
+      lunchEndMins = 780;
+    } else {
+      lunchStartMins = null;
+      lunchEndMins = null;
+    }
+  }
+
+  const batchesOverlap = (a = [], b = []) => {
+    if (a.length === 0 && b.length === 0) return true;
+    if (a.length > 0 && b.length > 0) return a.some((tok) => b.includes(tok));
+    return false;
+  };
+
+  const afterLunchGuard = [];
+  for (const cand of parsedItems) {
+    const isLab = cand.type === 'Lab' || (Number(cand.weight) || 1) >= 2;
+    const crossesLunch =
+      lunchStartMins !== null &&
+      isLab &&
+      cand._startMins < lunchStartMins &&
+      cand._effectiveEnd > lunchStartMins + 10;
+
+    if (crossesLunch && cand._startMins >= 645 && cand._startMins <= 675) {
+      const hasEarlierHead = parsedItems.some(
+        (other) =>
+          other !== cand &&
+          other.day === cand.day &&
+          other.subjectCode === cand.subjectCode &&
+          other.type === cand.type &&
+          other._startMins >= 585 &&
+          other._startMins < cand._startMins &&
+          (batchesOverlap(other.batches, cand.batches) ||
+            other.batches.length === 0 ||
+            cand.batches.length === 0)
+      );
+      if (hasEarlierHead) continue;
+      afterLunchGuard.push({
+        ...cand,
+        confidence: 'low',
+        reason: 'Overlaps lunch window — verify start/end time',
+      });
+      continue;
+    }
+
+    if (
+      lunchStartMins !== null &&
+      isLab &&
+      cand._startMins < lunchStartMins &&
+      cand._endMins > lunchStartMins
+    ) {
+      const clampedEnd = Math.max(cand._startMins + 55, lunchStartMins - 5);
+      afterLunchGuard.push({
+        ...cand,
+        endTime: formatClockMinutes(clampedEnd),
+        _endMins: clampedEnd,
+        _effectiveEnd: clampedEnd,
+        _dur: clampedEnd - cand._startMins,
+      });
+      continue;
+    }
+
+    afterLunchGuard.push(cand);
+  }
+
+  const byDay = new Map();
+  VALID_DAYS_ORDER.forEach((d) => byDay.set(d, []));
+  afterLunchGuard.forEach((item) => {
+    if (byDay.has(item.day)) byDay.get(item.day).push(item);
+  });
+
+  const finalResults = [];
+  VALID_DAYS_ORDER.forEach((day) => {
+    const dayItems = byDay.get(day) || [];
+    dayItems.sort((a, b) => {
+      if (a._startMins !== b._startMins) return a._startMins - b._startMins;
+      if (b._dur !== a._dur) return b._dur - a._dur;
+      const confDiff =
+        (CONF_RANK_CLIENT[b.confidence] || 0) - (CONF_RANK_CLIENT[a.confidence] || 0);
+      if (confDiff !== 0) return confDiff;
+      return b.batches.length - a.batches.length;
+    });
+
+    const kept = [];
+    for (const cand of dayItems) {
+      const duplicate = kept.find((existing) => {
+        if (existing.subjectCode !== cand.subjectCode || existing.type !== cand.type) {
+          return false;
+        }
+        const batchMatch =
+          batchesOverlap(existing.batches, cand.batches) ||
+          (cand._startMins === existing._startMins &&
+            (existing.batches.length === 0 || cand.batches.length === 0));
+        if (!batchMatch) return false;
+
+        return (
+          cand._startMins === existing._startMins ||
+          (cand._startMins >= existing._startMins && cand._startMins < existing._effectiveEnd)
+        );
+      });
+      if (!duplicate) kept.push(cand);
+    }
+
+    kept.sort((a, b) => {
+      if (a._startMins !== b._startMins) return a._startMins - b._startMins;
+      return a.subjectCode.localeCompare(b.subjectCode);
+    });
+
+    kept.forEach(({ _startMins, _endMins, _effectiveEnd, _dur, ...clean }) => {
+      finalResults.push(clean);
+    });
+  });
+
+  return finalResults;
+}
+
 /**
  * Filter section entries deterministically by Practical Batch (Labs) and Tutorial Batch (Tutorials).
  */
@@ -195,31 +381,89 @@ export function filterEntriesByBatch(
   });
 }
 
+function getEntryMinuteSpan(ent) {
+  let startStr = ent?.startTime;
+  let endStr = ent?.endTime;
+  if ((!startStr || !endStr) && typeof ent?.slotLabel === 'string') {
+    const parts = ent.slotLabel.split(/\s*[–—-]\s*/);
+    startStr = startStr || parts[0]?.trim();
+    endStr = endStr || parts[1]?.trim();
+  }
+  const startMins = parseClockMinutes(startStr);
+  if (startMins === null) return null;
+  let endMins = parseClockMinutes(endStr);
+  if (endMins === null || endMins <= startMins) {
+    const dur = Number(ent?.durationMinutes) || (ent?.type === 'Lab' ? 115 : 55);
+    endMins = startMins + dur;
+  }
+  return {
+    startStr: formatClockMinutes(startMins),
+    startMins,
+    endMins,
+  };
+}
+
+export function makeEntryConflictKey(day, startTime, code, type) {
+  return `${day}|${startTime || ''}|${(code || '').toUpperCase()}|${type || 'Lecture'}`;
+}
+
 /**
- * Detect exact same-(day, startTime) slot collisions across filtered entries.
+ * Detect exact same-slot AND overlapping-interval collisions across filtered entries.
  */
 export function findSlotCollisions(rawEntries = []) {
-  const bySlot = new Map();
+  const { collisions } = analyzeSlotConflicts(rawEntries);
+  return collisions;
+}
+
+export function analyzeSlotConflicts(rawEntries = []) {
+  const byDay = new Map();
   (Array.isArray(rawEntries) ? rawEntries : []).forEach((ent) => {
-    const start = ent.slotLabel ? ent.slotLabel.split('–')[0].trim() : ent.startTime || '';
-    const key = `${ent.day}|${start}`;
-    if (!bySlot.has(key)) bySlot.set(key, []);
-    bySlot.get(key).push(ent);
+    if (!ent?.day) return;
+    if (!byDay.has(ent.day)) byDay.set(ent.day, []);
+    byDay.get(ent.day).push(ent);
   });
 
   const collisions = [];
-  bySlot.forEach((items, key) => {
-    if (items.length <= 1) return;
-    const [day, start] = key.split('|');
-    const desc = items
-      .map((it) => {
-        const bTag = it.batches?.length ? ` [${it.batches.join('/')}]` : '';
-        return `${it.code || it.subjectCode}${bTag}`;
+  const seenDescriptions = new Set();
+  const conflictKeys = new Set();
+
+  byDay.forEach((items, day) => {
+    const withSpan = items
+      .map((ent) => {
+        const span = getEntryMinuteSpan(ent);
+        return span ? { ent, ...span } : null;
       })
-      .join(' & ');
-    collisions.push(`${day} ${start}: ${desc}`);
+      .filter(Boolean)
+      .sort((a, b) => a.startMins - b.startMins);
+
+    for (let i = 0; i < withSpan.length; i += 1) {
+      const a = withSpan[i];
+      const overlappingGroup = [a];
+      for (let j = i + 1; j < withSpan.length; j += 1) {
+        const b = withSpan[j];
+        if (b.startMins < a.endMins && a.startMins < b.endMins) {
+          overlappingGroup.push(b);
+        }
+      }
+      if (overlappingGroup.length > 1) {
+        const descItems = overlappingGroup
+          .map((g) => {
+            const code = g.ent.code || g.ent.subjectCode || 'SUB';
+            const bTag = g.ent.batches?.length ? ` [${g.ent.batches.join('/')}]` : '';
+            conflictKeys.add(makeEntryConflictKey(day, g.startStr, code, g.ent.type));
+            return `${code}${bTag}`;
+          })
+          .join(' & ');
+        const msg = `${day} ${a.startStr}: ${descItems}`;
+        if (!seenDescriptions.has(msg)) {
+          seenDescriptions.add(msg);
+          collisions.push(msg);
+        }
+      }
+    }
   });
-  return collisions;
+
+  return { collisions, conflictKeys: [...conflictKeys] };
 }
 
 /**
@@ -336,7 +580,12 @@ export function rebuildImportedSchedule(
 ) {
   if (!rawImportData) return null;
 
-  const filteredEntries = filterEntriesByBatch(rawImportData.allEntries || [], {
+  const cleanedAllEntries = reconcileAndDedupeEntries(
+    rawImportData.allEntries || [],
+    rawImportData.lunchWindow || null
+  );
+
+  const filteredEntries = filterEntriesByBatch(cleanedAllEntries, {
     practicalBatch,
     tutorialBatch,
   });
@@ -363,6 +612,7 @@ export function rebuildImportedSchedule(
       timeSlots: [],
       timetable: { Mon: [], Tue: [], Wed: [], Thu: [], Fri: [], Sat: [] },
       collisions: [],
+      conflictKeys: [],
       auditWarnings: audit.auditWarnings,
       manifestVerified: false,
       manifestStats: { matched: audit.matchedCount, total: audit.totalExpected },
@@ -403,15 +653,18 @@ export function rebuildImportedSchedule(
     });
   }
 
-  const collisions = findSlotCollisions(timetableResult.rawEntries || []);
+  const { collisions, conflictKeys } = analyzeSlotConflicts(timetableResult.rawEntries || []);
 
   return {
     ...timetableResult,
     semesterDates: rawImportData.semesterDates || timetableResult.semesterDates || null,
     collisions,
+    conflictKeys,
     auditWarnings: audit.auditWarnings,
     manifestVerified: audit.manifestVerified,
     manifestStats: { matched: audit.matchedCount, total: audit.totalExpected },
+    failedPages: Array.isArray(rawImportData.failedPages) ? rawImportData.failedPages : [],
+    modelsUsed: Array.isArray(rawImportData.modelsUsed) ? rawImportData.modelsUsed : [],
     calendar: rawImportData.calendar || null,
     rawImportData,
   };
@@ -461,18 +714,32 @@ export async function analyzeAcademicCalendar(preparedCalendar, onProgress = nul
 
   let res;
   let data = {};
-  try {
-    res = await fetch('/api/parse-calendar', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ pages: encodedPages }),
-    });
-    data = await res.json().catch(() => ({}));
-  } catch (networkErr) {
-    throw new VisionApiError(
-      `Vision AI Calendar network error: ${networkErr?.message || 'Request failed or timed out.'}`,
-      { status: 0, code: 'NETWORK_ERROR', canFallbackLocal: preparedCalendar.kind === 'pdf' }
-    );
+  for (let attempt = 0; attempt < 2; attempt += 1) {
+    try {
+      res = await fetch('/api/parse-calendar', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ pages: encodedPages }),
+      });
+      data = await res.json().catch(() => ({}));
+      if (res.ok || (res.status === 503 && data?.code === 'MISSING_API_KEY')) break;
+      if (attempt === 0 && (res.status === 503 || res.status === 504)) {
+        onProgress?.('Academic Calendar service busy — retrying with fast backup model…');
+        await sleepClient(CLIENT_RETRY_DELAY_MS);
+        continue;
+      }
+      break;
+    } catch (networkErr) {
+      if (attempt === 0) {
+        onProgress?.('Calendar request timed out — retrying…');
+        await sleepClient(CLIENT_RETRY_DELAY_MS);
+        continue;
+      }
+      throw new VisionApiError(
+        `Vision AI Calendar network error: ${networkErr?.message || 'Request failed or timed out.'}`,
+        { status: 0, code: 'NETWORK_ERROR', canFallbackLocal: preparedCalendar.kind === 'pdf' }
+      );
+    }
   }
 
   if (res.ok) {
@@ -591,12 +858,181 @@ export function runLocalDualFallback({
   };
 }
 
+function deduplicateManifestItems(manifestList = []) {
+  const deduped = [];
+  const keys = new Set();
+  manifestList.forEach((m) => {
+    const code = (m?.code || '').replace(/\s+/g, '').toUpperCase();
+    const type = m?.type || 'Tutorial';
+    const batches = normalizeBatchTokens(m?.batches || []);
+    const k = `${code}|${type}|${[...batches].sort().join(',')}`;
+    if (!code || keys.has(k)) return;
+    keys.add(k);
+    deduped.push({ code, name: m.name || code, type, batches });
+  });
+  return deduped;
+}
+
+function enrichCatalogAndManifestNames(subjects = [], entries = [], catalog = [], manifest = []) {
+  const catalogMap = new Map();
+  catalog.forEach((item) => {
+    const code = (item?.code || '').replace(/\s+/g, '').toUpperCase();
+    if (!code) return;
+    catalogMap.set(code, {
+      fullName: (item.fullName || '').trim(),
+      examSlot: item.examSlot ? String(item.examSlot).trim().toUpperCase() : null,
+    });
+  });
+
+  const manifestNameMap = new Map();
+  manifest.forEach((m) => {
+    const code = (m?.code || '').replace(/\s+/g, '').toUpperCase();
+    const mName = (m?.name || '').trim();
+    if (!code || !mName || mName.toUpperCase() === code) return;
+    const prev = manifestNameMap.get(code);
+    if (!prev || mName.length > prev.length) {
+      manifestNameMap.set(code, mName);
+    }
+  });
+
+  const enrichedEntries = entries.map((ent) => {
+    const code = (ent?.subjectCode || '').replace(/\s+/g, '').toUpperCase();
+    const cat = catalogMap.get(code);
+    const manifestName = manifestNameMap.get(code);
+    const existingName = (ent?.subjectName || '').trim();
+    const bestName =
+      cat?.fullName ||
+      (existingName && existingName.toUpperCase() !== code ? existingName : null) ||
+      manifestName ||
+      existingName ||
+      code;
+    return { ...ent, subjectName: bestName };
+  });
+
+  const enrichedSubjects = subjects.map((sub) => {
+    const code = (sub?.code || '').replace(/\s+/g, '').toUpperCase();
+    const cat = catalogMap.get(code);
+    const manifestName = manifestNameMap.get(code);
+    const existingName = (sub?.name || '').trim();
+    const bestName =
+      cat?.fullName ||
+      (existingName && existingName.toUpperCase() !== code ? existingName : null) ||
+      manifestName ||
+      existingName ||
+      code;
+    return {
+      ...sub,
+      name: bestName,
+      examSlot: sub.examSlot || cat?.examSlot || null,
+    };
+  });
+
+  return { enrichedSubjects, enrichedEntries };
+}
+
+async function fetchTimetablePageWithRetry({
+  payloadPage,
+  section,
+  practicalBatch,
+  tutorialBatch,
+  hasSelectablePdfText,
+  onProgress,
+  retryDelayMs = CLIENT_RETRY_DELAY_MS,
+}) {
+  const pNum = payloadPage?.pageNumber || 1;
+  let lastError = null;
+
+  for (let attempt = 0; attempt < 2; attempt += 1) {
+    let res;
+    let data = {};
+    try {
+      res = await fetch('/api/parse-timetable', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          mode: 'extract',
+          page: payloadPage,
+          section: section.trim(),
+          practicalBatch: practicalBatch.trim(),
+          tutorialBatch: tutorialBatch.trim(),
+        }),
+      });
+      data = await res.json().catch(() => ({}));
+    } catch (networkErr) {
+      lastError = {
+        status: 0,
+        code: 'NETWORK_ERROR',
+        error: `Vision AI network error on Page ${pNum}: ${
+          networkErr?.message || 'Request failed or timed out.'
+        }`,
+      };
+      if (attempt === 0) {
+        onProgress?.(`Page ${pNum} busy — retrying with fast backup model…`);
+        await sleepClient(retryDelayMs);
+        continue;
+      }
+      return { ok: false, ...lastError, canFallbackLocal: hasSelectablePdfText };
+    }
+
+    if (res.ok) {
+      return { ok: true, data };
+    }
+
+    if (res.status === 503 && data?.code === 'MISSING_API_KEY') {
+      return { ok: false, missingKey: true, status: 503, data };
+    }
+
+    lastError = {
+      status: res.status,
+      code: data?.code || 'GEMINI_API_ERROR',
+      error: formatVisionErrorMessage(`Page ${pNum}`, res.status, data?.error, data?.code),
+    };
+
+    if (attempt === 0 && (res.status === 429 || res.status === 503 || res.status === 504)) {
+      onProgress?.(
+        res.status === 429
+          ? `Page ${pNum} rate-limited — pausing briefly to retry…`
+          : `Page ${pNum} busy — retrying with fast backup model…`
+      );
+      await sleepClient(retryDelayMs);
+      continue;
+    }
+
+    return { ok: false, ...lastError, canFallbackLocal: hasSelectablePdfText };
+  }
+
+  return { ok: false, ...(lastError || { status: 503, code: 'GEMINI_API_ERROR', error: `Page ${pNum} failed.` }), canFallbackLocal: hasSelectablePdfText };
+}
+
+async function prepareSinglePagePayload(preparedTimetable, pNum, pageMeta) {
+  if (preparedTimetable.kind === 'pdf' && isTextFastReferencePage(pageMeta)) {
+    return {
+      pageNumber: pNum,
+      imageBase64: null,
+      mimeType: null,
+      extractedText: pageMeta.extractedText || '',
+      isLikelyScanned: false,
+      textFast: true,
+    };
+  }
+  const [encoded] = await encodeSelectedPagesForVision(preparedTimetable, [pNum], {
+    maxDim: VISION_MAX_DIM,
+    quality: VISION_JPEG_QUALITY,
+    maxPages: 1,
+  });
+  return {
+    ...encoded,
+    isLikelyScanned:
+      preparedTimetable.kind === 'image' ? true : detectIsLikelyScanned(pageMeta),
+  };
+}
+
 /**
- * 4-Stage Verified Slot-by-Slot Timetable Engine:
- * 1. Renders each page at 2000px (JPEG 0.84) with isLikelyScanned detection.
- * 2. Sends 1 page per call with controlled concurrency (2) for forced slot-by-slot transcription.
- * 3. Collects courseCatalog[] + expectedManifest[] and runs targeted mode:"audit" recovery if any expected class is missing.
- * 4. Caches full section data in rawImportData so Review Modal batch filters & "+ Add Missing Class" update instantaneously.
+ * 4-Stage High-Speed Verified Slot-by-Slot Timetable Engine:
+ * 1. Sends clean catalog/manifest pages (Pages 6–8) as fast TEXT-ONLY without image encoding.
+ * 2. Renders grid pages cleanly at 1350px (JPEG 0.76) with clean extractedText booster.
+ * 3. Runs Academic Calendar + Timetable worker pool (concurrency = 3) in parallel with 429/503 retry & partial recovery.
+ * 4. Skips mode:"audit" whenever Pass 1 already satisfies expectedManifest[] for the user's batch.
  */
 export async function analyzeDualImport({
   preparedCalendar = null,
@@ -607,12 +1043,10 @@ export async function analyzeDualImport({
   tutorialBatch = '',
   countTutorialsWithLectures = false,
   onProgress = null,
+  concurrency = EXTRACT_CONCURRENCY,
+  staggerMs = PAGE_STAGGER_MS,
+  retryDelayMs = CLIENT_RETRY_DELAY_MS,
 }) {
-  let calendarResult = null;
-  if (preparedCalendar) {
-    calendarResult = await analyzeAcademicCalendar(preparedCalendar, onProgress);
-  }
-
   if (!preparedTimetable || !preparedTimetable.pages?.length) {
     throw new Error('Please upload a Weekly Timetable PDF or screenshot.');
   }
@@ -628,95 +1062,87 @@ export async function analyzeDualImport({
       (p) => allPageNums.includes(p.pageNumber) && p.tokens && p.tokens.length > 0
     );
 
-  // Encode all chosen pages cleanly at 2000px / JPEG 0.84
+  onProgress?.(
+    preparedCalendar
+      ? `Preparing Calendar + ${allPageNums.length} timetable pages…`
+      : `Preparing ${allPageNums.length} timetable pages…`
+  );
+
+  // Start Academic Calendar in parallel with Timetable encoding/scanning
+  let calendarError = null;
+  const calendarPromise = preparedCalendar
+    ? analyzeAcademicCalendar(preparedCalendar, null).catch((err) => {
+        calendarError = err;
+        return null;
+      })
+    : Promise.resolve(null);
+
+  // Prepare payloads: text-fast for clean index pages, 1350px JPEG (0.76) for schedule grids
   const encodedPageMap = new Map();
   for (let i = 0; i < allPageNums.length; i += 1) {
     const pNum = allPageNums[i];
     const pageMeta = preparedTimetable.pages.find((p) => p.pageNumber === pNum);
-    const [encoded] = await encodeSelectedPagesForVision(preparedTimetable, [pNum], {
-      maxDim: VISION_MAX_DIM,
-      quality: VISION_JPEG_QUALITY,
-      maxPages: 1,
-    });
-    encodedPageMap.set(pNum, {
-      ...encoded,
-      isLikelyScanned:
-        preparedTimetable.kind === 'image' ? true : detectIsLikelyScanned(pageMeta),
-    });
+    encodedPageMap.set(pNum, await prepareSinglePagePayload(preparedTimetable, pNum, pageMeta));
   }
 
-  const pageResults = new Array(allPageNums.length);
+  const pageResults = [];
+  const failedPages = [];
   let completedCount = 0;
   let cursor = 0;
   let abortedMissingKey = false;
-  let fatalError = null;
 
-  const processNextPage = async () => {
-    while (cursor < allPageNums.length && !abortedMissingKey && !fatalError) {
+  onProgress?.(`Analyzed 0 of ${allPageNums.length} pages…`);
+
+  // Parallel worker pool (concurrency = 3)
+  const workerCount = Math.max(1, Math.min(concurrency, allPageNums.length));
+  const runWorker = async (workerIdx) => {
+    if (workerIdx > 0 && staggerMs > 0) {
+      await sleepClient(workerIdx * staggerMs);
+    }
+    while (cursor < allPageNums.length && !abortedMissingKey) {
       const idx = cursor;
       cursor += 1;
       const pNum = allPageNums[idx];
       const payloadPage = encodedPageMap.get(pNum);
 
-      onProgress?.(`Scanning Page ${idx + 1}/${allPageNums.length} (Page ${pNum})…`);
+      const outcome = await fetchTimetablePageWithRetry({
+        payloadPage,
+        section,
+        practicalBatch,
+        tutorialBatch,
+        hasSelectablePdfText,
+        onProgress,
+        retryDelayMs,
+      });
 
-      let res;
-      let data = {};
-      try {
-        res = await fetch('/api/parse-timetable', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            mode: 'extract',
-            page: payloadPage,
-            section: section.trim(),
-            practicalBatch: practicalBatch.trim(),
-            tutorialBatch: tutorialBatch.trim(),
-          }),
-        });
-        data = await res.json().catch(() => ({}));
-      } catch (networkErr) {
-        fatalError = new VisionApiError(
-          `Vision AI network error on Page ${pNum}: ${
-            networkErr?.message || 'Request failed or timed out.'
-          }`,
-          { status: 0, code: 'NETWORK_ERROR', canFallbackLocal: hasSelectablePdfText }
-        );
-        return;
-      }
-
-      if (res.ok) {
-        pageResults[idx] = { pageNumber: pNum, data };
-        completedCount += 1;
-        onProgress?.(`Scanned ${completedCount}/${allPageNums.length} pages…`);
-        continue;
-      }
-
-      if (res.status === 503 && data?.code === 'MISSING_API_KEY') {
+      if (outcome.missingKey) {
         abortedMissingKey = true;
         return;
       }
 
-      fatalError = new VisionApiError(
-        formatVisionErrorMessage(`Page ${pNum}`, res.status, data?.error, data?.code),
-        {
-          status: res.status,
-          code: data?.code || 'GEMINI_API_ERROR',
-          canFallbackLocal: hasSelectablePdfText,
-        }
-      );
-      return;
+      if (outcome.ok) {
+        pageResults.push({ pageNumber: pNum, data: outcome.data });
+        completedCount += 1;
+        onProgress?.(`Analyzed ${completedCount} of ${allPageNums.length} pages…`);
+      } else {
+        failedPages.push({
+          pageNumber: pNum,
+          error: outcome.error,
+          status: outcome.status,
+          code: outcome.code,
+        });
+      }
     }
   };
 
-  // Controlled concurrency of 2
-  const workers = Array.from(
-    { length: Math.min(EXTRACT_CONCURRENCY, allPageNums.length) },
-    () => processNextPage()
-  );
-  await Promise.all(workers);
+  const [calendarResult] = await Promise.all([
+    calendarPromise,
+    ...Array.from({ length: workerCount }, (_, wIdx) => runWorker(wIdx)),
+  ]);
 
-  if (fatalError) throw fatalError;
+  if (calendarError && !abortedMissingKey) {
+    throw calendarError;
+  }
 
   if (abortedMissingKey) {
     return runLocalDualFallback({
@@ -728,23 +1154,38 @@ export async function analyzeDualImport({
     });
   }
 
+  if (completedCount === 0 && failedPages.length > 0) {
+    const first = failedPages[0];
+    throw new VisionApiError(first.error, {
+      status: first.status,
+      code: first.code,
+      canFallbackLocal: hasSelectablePdfText,
+    });
+  }
+
   const mergedSubjects = [];
   const mergedCatalog = [];
   const mergedEntries = [];
   const mergedManifest = [];
   const mergedWarnings = [];
   const mergedBatches = new Set();
+  const modelsUsed = new Set();
   const dayPageNumbers = [];
   let detectedFormat = 'grid';
   let semStart = calendarResult?.semesterStart || null;
   let semEnd = calendarResult?.lastTeachingDate || null;
+  let detectedLunchWindow = null;
 
   pageResults.forEach((item) => {
     if (!item?.data) return;
     const { pageNumber, data } = item;
+    if (data.modelUsed) modelsUsed.add(data.modelUsed);
     if (data.detectedFormat) detectedFormat = data.detectedFormat;
     if (!semStart && data.semesterStart) semStart = data.semesterStart;
     if (!semEnd && data.semesterEnd) semEnd = data.semesterEnd;
+    if (!detectedLunchWindow && data.lunchWindow?.startTime && data.lunchWindow?.endTime) {
+      detectedLunchWindow = data.lunchWindow;
+    }
     if (Array.isArray(data.subjects)) mergedSubjects.push(...data.subjects);
     if (Array.isArray(data.courseCatalog)) mergedCatalog.push(...data.courseCatalog);
     if (Array.isArray(data.expectedManifest)) mergedManifest.push(...data.expectedManifest);
@@ -762,20 +1203,8 @@ export async function analyzeDualImport({
     }
   });
 
-  // Deduplicate expectedManifest cleanly
-  const dedupedManifest = [];
-  const manifestKeys = new Set();
-  mergedManifest.forEach((m) => {
-    const code = (m?.code || '').replace(/\s+/g, '').toUpperCase();
-    const type = m?.type || 'Tutorial';
-    const batches = normalizeBatchTokens(m?.batches || []);
-    const k = `${code}|${type}|${[...batches].sort().join(',')}`;
-    if (!code || manifestKeys.has(k)) return;
-    manifestKeys.add(k);
-    dedupedManifest.push({ code, name: m.name || code, type, batches });
-  });
-
-  let allExpandedEntries = expandCompoundBatchEntries(mergedEntries);
+  const dedupedManifest = deduplicateManifestItems(mergedManifest);
+  let allExpandedEntries = reconcileAndDedupeEntries(mergedEntries, detectedLunchWindow);
 
   // Automatic Missing-Class Audit Pass against expectedManifest[]
   if (dedupedManifest.length > 0 && dayPageNumbers.length > 0) {
@@ -804,11 +1233,12 @@ export async function analyzeDualImport({
           });
           if (auditRes.ok) {
             const auditData = await auditRes.json().catch(() => ({}));
+            if (auditData?.modelUsed) modelsUsed.add(auditData.modelUsed);
             if (Array.isArray(auditData?.recoveredEntries) && auditData.recoveredEntries.length > 0) {
-              allExpandedEntries = expandCompoundBatchEntries([
-                ...allExpandedEntries,
-                ...auditData.recoveredEntries,
-              ]);
+              allExpandedEntries = reconcileAndDedupeEntries(
+                [...allExpandedEntries, ...auditData.recoveredEntries],
+                detectedLunchWindow
+              );
             }
           }
         } catch {
@@ -818,7 +1248,7 @@ export async function analyzeDualImport({
     }
   }
 
-  if (allExpandedEntries.length === 0) {
+  if (allExpandedEntries.length === 0 && failedPages.length === 0) {
     throw new VisionApiError(
       'Vision AI scanned all selected pages but found 0 Mon–Sat timetable sessions matching your section. Check your Section name or page selection and retry.',
       {
@@ -829,62 +1259,12 @@ export async function analyzeDualImport({
     );
   }
 
-  const catalogMap = new Map();
-  mergedCatalog.forEach((item) => {
-    const code = (item?.code || '').replace(/\s+/g, '').toUpperCase();
-    if (!code) return;
-    catalogMap.set(code, {
-      fullName: (item.fullName || '').trim(),
-      examSlot: item.examSlot ? String(item.examSlot).trim().toUpperCase() : null,
-    });
-  });
-
-  // Fallback title map from Batch Manifest (Pages 7–8) for lab-only courses like SAA102
-  const manifestNameMap = new Map();
-  dedupedManifest.forEach((m) => {
-    const code = (m?.code || '').replace(/\s+/g, '').toUpperCase();
-    const mName = (m?.name || '').trim();
-    if (!code || !mName || mName.toUpperCase() === code) return;
-    const prev = manifestNameMap.get(code);
-    if (!prev || mName.length > prev.length) {
-      manifestNameMap.set(code, mName);
-    }
-  });
-
-  const enrichedEntries = allExpandedEntries.map((ent) => {
-    const code = (ent?.subjectCode || '').replace(/\s+/g, '').toUpperCase();
-    const cat = catalogMap.get(code);
-    const manifestName = manifestNameMap.get(code);
-    const existingName = (ent?.subjectName || '').trim();
-    const bestName =
-      cat?.fullName ||
-      (existingName && existingName.toUpperCase() !== code ? existingName : null) ||
-      manifestName ||
-      existingName ||
-      code;
-    return {
-      ...ent,
-      subjectName: bestName,
-    };
-  });
-
-  const enrichedSubjects = mergedSubjects.map((sub) => {
-    const code = (sub?.code || '').replace(/\s+/g, '').toUpperCase();
-    const cat = catalogMap.get(code);
-    const manifestName = manifestNameMap.get(code);
-    const existingName = (sub?.name || '').trim();
-    const bestName =
-      cat?.fullName ||
-      (existingName && existingName.toUpperCase() !== code ? existingName : null) ||
-      manifestName ||
-      existingName ||
-      code;
-    return {
-      ...sub,
-      name: bestName,
-      examSlot: sub.examSlot || cat?.examSlot || null,
-    };
-  });
+  const { enrichedSubjects, enrichedEntries } = enrichCatalogAndManifestNames(
+    mergedSubjects,
+    allExpandedEntries,
+    mergedCatalog,
+    dedupedManifest
+  );
 
   const examEvents = [];
   if (calendarResult?.examSlots?.length) {
@@ -928,11 +1308,14 @@ export async function analyzeDualImport({
     detectedFormat,
     detectedBatchesOrSections: [...mergedBatches],
     semesterDates: semStart || semEnd ? { semesterStart: semStart, semesterEnd: semEnd } : null,
+    lunchWindow: detectedLunchWindow,
     subjects: enrichedSubjects,
     courseCatalog: mergedCatalog,
     expectedManifest: dedupedManifest,
     allEntries: enrichedEntries,
     warnings: Array.from(new Set(mergedWarnings.filter(Boolean))),
+    failedPages,
+    modelsUsed: [...modelsUsed],
     calendar: calendarResult
       ? {
           ...calendarResult,
@@ -942,6 +1325,131 @@ export async function analyzeDualImport({
   };
 
   return rebuildImportedSchedule(rawImportData, {
+    practicalBatch,
+    tutorialBatch,
+    countTutorialsWithLectures,
+  });
+}
+
+/**
+ * Re-scan a single previously failed timetable page and merge its extracted data
+ * cleanly into existing rawImportData without re-scanning already-succeeded pages.
+ */
+export async function retrySingleTimetablePage({
+  preparedTimetable,
+  pageNumber,
+  rawImportData,
+  section = '',
+  practicalBatch = '',
+  tutorialBatch = '',
+  countTutorialsWithLectures = false,
+  onProgress = null,
+  retryDelayMs = CLIENT_RETRY_DELAY_MS,
+}) {
+  if (!preparedTimetable || !rawImportData) {
+    throw new Error('Missing prepared timetable or cached import state.');
+  }
+  const pageMeta = preparedTimetable.pages?.find((p) => p.pageNumber === pageNumber);
+  onProgress?.(`Retrying Page ${pageNumber}…`);
+  const payloadPage = await prepareSinglePagePayload(preparedTimetable, pageNumber, pageMeta);
+
+  const outcome = await fetchTimetablePageWithRetry({
+    payloadPage,
+    section,
+    practicalBatch,
+    tutorialBatch,
+    hasSelectablePdfText: preparedTimetable.kind === 'pdf',
+    onProgress,
+    retryDelayMs,
+  });
+
+  if (!outcome.ok) {
+    throw new VisionApiError(
+      outcome.error || `Failed to scan Page ${pageNumber}.`,
+      { status: outcome.status, code: outcome.code }
+    );
+  }
+
+  const data = outcome.data || {};
+  const nextLunchWindow =
+    rawImportData.lunchWindow ||
+    (data.lunchWindow?.startTime && data.lunchWindow?.endTime ? data.lunchWindow : null);
+  const nextCatalog = [
+    ...(rawImportData.courseCatalog || []),
+    ...(Array.isArray(data.courseCatalog) ? data.courseCatalog : []),
+  ];
+  const nextManifest = deduplicateManifestItems([
+    ...(rawImportData.expectedManifest || []),
+    ...(Array.isArray(data.expectedManifest) ? data.expectedManifest : []),
+  ]);
+  const nextSubjects = [
+    ...(rawImportData.subjects || []),
+    ...(Array.isArray(data.subjects) ? data.subjects : []),
+  ];
+  const mergedEntries = reconcileAndDedupeEntries(
+    [
+      ...(rawImportData.allEntries || []),
+      ...(Array.isArray(data.entries) ? data.entries : []),
+    ],
+    nextLunchWindow
+  );
+
+  const { enrichedSubjects, enrichedEntries } = enrichCatalogAndManifestNames(
+    nextSubjects,
+    mergedEntries,
+    nextCatalog,
+    nextManifest
+  );
+
+  const nextBatches = Array.from(
+    new Set([
+      ...(rawImportData.detectedBatchesOrSections || []),
+      ...(Array.isArray(data.detectedBatchesOrSections)
+        ? data.detectedBatchesOrSections
+        : []),
+    ])
+  ).filter(Boolean);
+
+  const nextModels = Array.from(
+    new Set([
+      ...(rawImportData.modelsUsed || []),
+      ...(data.modelUsed ? [data.modelUsed] : []),
+    ])
+  );
+
+  const nextWarnings = Array.from(
+    new Set([
+      ...(rawImportData.warnings || []),
+      ...(Array.isArray(data.warnings) ? data.warnings : []),
+    ])
+  ).filter(Boolean);
+
+  const nextSemDates =
+    rawImportData.semesterDates ||
+    (data.semesterStart || data.semesterEnd
+      ? {
+          semesterStart: data.semesterStart || null,
+          semesterEnd: data.semesterEnd || null,
+        }
+      : null);
+
+  const nextRawImportData = {
+    ...rawImportData,
+    semesterDates: nextSemDates,
+    lunchWindow: nextLunchWindow,
+    subjects: enrichedSubjects,
+    courseCatalog: nextCatalog,
+    expectedManifest: nextManifest,
+    allEntries: enrichedEntries,
+    detectedBatchesOrSections: nextBatches,
+    warnings: nextWarnings,
+    modelsUsed: nextModels,
+    failedPages: (rawImportData.failedPages || []).filter(
+      (fp) => fp.pageNumber !== pageNumber
+    ),
+  };
+
+  return rebuildImportedSchedule(nextRawImportData, {
     practicalBatch,
     tutorialBatch,
     countTutorialsWithLectures,
