@@ -1,1 +1,8 @@
-[]
+[{
+      "relation": ["delegate_permission/common.handle_all_urls"],
+      "target": {
+        "namespace": "android_app",
+        "package_name": "com.harsha061.attendance",
+        "sha256_cert_fingerprints": ["BC:C6:CE:23:50:53:C8:A9:70:88:44:95:BD:35:2D:10:00:6F:B9:07:36:7E:1F:A8:D9:5B:0D:C8:6E:30:6D:B0"]
+      }
+    }]
