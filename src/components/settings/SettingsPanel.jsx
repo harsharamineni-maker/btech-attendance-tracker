@@ -8,13 +8,13 @@ import {
   Trash2,
   Lock,
   Unlock,
-  Sparkles,
+  Calendar as CalendarIcon,
   RotateCcw,
   ShieldCheck,
   LogOut,
   Cloud,
   Palmtree,
-  FileUp,
+  Gauge,
 } from 'lucide-react';
 import { AnimatePresence } from 'framer-motion';
 import WeeklyTimetableBuilder from '../timetable/WeeklyTimetableBuilder';
@@ -26,6 +26,8 @@ export default function SettingsPanel({
   state,
   user = null,
   syncStatus = 'idle',
+  reducedGlass = false,
+  onToggleReducedGlass = null,
   onUpdateState,
   onLoadDemo,
   onResetOnboarding,
@@ -46,6 +48,11 @@ export default function SettingsPanel({
   const [holidayEnd, setHolidayEnd] = useState(
     state.profile?.semesterStart || getTodayLocal()
   );
+  const [ovrDate, setOvrDate] = useState(
+    state.profile?.semesterStart || getTodayLocal()
+  );
+  const [ovrFollowDay, setOvrFollowDay] = useState('Tue');
+  const [ovrLabel, setOvrLabel] = useState('');
 
   const permissionStatus =
     typeof window !== 'undefined' && 'Notification' in window
@@ -169,7 +176,7 @@ export default function SettingsPanel({
   return (
     <div className="space-y-6">
       {/* Profile & Attendance Rules */}
-      <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
+      <div className="grid grid-cols-1 lg:grid-cols-2 gap-5 items-start">
         <section className="editorial-card rounded-3xl p-5 sm:p-6 space-y-4">
           <h2 className="font-display text-xl font-semibold text-[#1F2418]">
             Semester & Per-Subject 75% Rules
@@ -473,7 +480,7 @@ export default function SettingsPanel({
                 onClick={onLoadDemo}
                 className="w-full sm:w-auto inline-flex items-center justify-center gap-1.5 px-4 py-2.5 sm:py-2 rounded-xl bg-[#F4EFE6] border border-[#E4DAC7] text-xs font-semibold text-[#3A4620] hover:border-[#4F5D2F] cursor-pointer"
               >
-                <Sparkles className="w-3.5 h-3.5 text-[#4F5D2F]" />
+                <CalendarIcon className="w-3.5 h-3.5 text-[#4F5D2F]" />
                 <span>Load Demo Schedule</span>
               </button>
 
@@ -487,6 +494,40 @@ export default function SettingsPanel({
               </button>
             </div>
           </section>
+
+          {/* Visual Performance / Reduced Glass Toggle */}
+          {onToggleReducedGlass && (
+            <section className="editorial-card rounded-3xl p-5 sm:p-6 space-y-3">
+              <div className="flex items-start justify-between gap-3">
+                <div className="flex items-start gap-2.5">
+                  <div className="glass-liquid-pill p-2 rounded-xl text-[#3F5023] shrink-0">
+                    <Gauge className="w-4 h-4" />
+                  </div>
+                  <div>
+                    <h2 className="font-display text-lg font-semibold text-[#171C11]">
+                      Performance / Reduced Glass
+                    </h2>
+                    <p className="text-xs text-[#434A3B] mt-0.5">
+                      Replaces backdrop blur with lightweight solid-tinted cream surfaces for older devices or battery saver mode.
+                    </p>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  role="switch"
+                  aria-checked={reducedGlass}
+                  onClick={onToggleReducedGlass}
+                  className={`px-3.5 py-1.5 rounded-full text-xs font-semibold border transition-all cursor-pointer shrink-0 ${
+                    reducedGlass
+                      ? 'bg-gradient-to-br from-[#5B6B38] to-[#3A4620] text-[#FAF7F0] border-[#3A4620]'
+                      : 'glass-liquid-pill text-[#2E3B18]'
+                  }`}
+                >
+                  {reducedGlass ? 'Reduced Glass ON' : 'Liquid Glass'}
+                </button>
+              </div>
+            </section>
+          )}
         </div>
       </div>
 
@@ -616,6 +657,110 @@ export default function SettingsPanel({
         )}
       </section>
 
+      {/* Working Saturdays & Day-Order Overrides */}
+      <section className="editorial-card rounded-3xl p-5 sm:p-6 space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h2 className="font-display text-xl font-semibold text-[#1F2418]">
+              Working Saturdays & Day Overrides
+            </h2>
+            <p className="text-xs text-[#5C6152]">
+              Substitute any date (e.g. a Working Saturday) to follow a specific Monday–Friday timetable across your Dashboard, Forecast, and Simulator.
+            </p>
+          </div>
+          <span className="font-mono-num text-xs text-[#5C6152]">
+            {Object.keys(state.dayOverrides || {}).length} configured
+          </span>
+        </div>
+
+        <form
+          onSubmit={(e) => {
+            e.preventDefault();
+            if (!ovrDate) return;
+            const label =
+              ovrLabel.trim() || `Instruction Day (${ovrFollowDay} Timetable)`;
+            onUpdateState((prev) => ({
+              ...prev,
+              dayOverrides: {
+                ...(prev.dayOverrides || {}),
+                [ovrDate]: { followDay: ovrFollowDay, label },
+              },
+            }));
+            setOvrLabel('');
+            onShowToast(`Set ${ovrDate} to follow ${ovrFollowDay} timetable.`);
+          }}
+          className="grid grid-cols-1 sm:grid-cols-12 gap-2.5 p-3.5 rounded-2xl bg-[#F4EFE6]/80 border border-[#E4DAC7]"
+        >
+          <input
+            type="date"
+            value={ovrDate}
+            onChange={(e) => setOvrDate(e.target.value)}
+            aria-label="Working Saturday date"
+            className="sm:col-span-3 px-3 py-2 rounded-xl bg-[#FAF7F0] border border-[#E4DAC7] text-xs font-mono-num"
+          />
+          <select
+            value={ovrFollowDay}
+            onChange={(e) => setOvrFollowDay(e.target.value)}
+            aria-label="Follow weekday timetable"
+            className="sm:col-span-3 px-3 py-2 rounded-xl bg-[#FAF7F0] border border-[#E4DAC7] text-xs font-semibold"
+          >
+            {['Mon', 'Tue', 'Wed', 'Thu', 'Fri'].map((wd) => (
+              <option key={wd} value={wd}>
+                Follow {wd} Timetable
+              </option>
+            ))}
+          </select>
+          <input
+            type="text"
+            placeholder="Label (optional, e.g. Working Saturday)"
+            value={ovrLabel}
+            onChange={(e) => setOvrLabel(e.target.value)}
+            className="sm:col-span-4 px-3 py-2 rounded-xl bg-[#FAF7F0] border border-[#E4DAC7] text-xs"
+          />
+          <button
+            type="submit"
+            className="sm:col-span-2 inline-flex items-center justify-center gap-1 px-3 py-2.5 sm:py-2 rounded-xl bg-[#4F5D2F] text-[#FAF7F0] text-xs font-semibold hover:bg-[#3A4620] cursor-pointer"
+          >
+            <Plus className="w-3.5 h-3.5" />
+            <span>Add Override</span>
+          </button>
+        </form>
+
+        {Object.keys(state.dayOverrides || {}).length > 0 && (
+          <div className="flex flex-wrap gap-2">
+            {Object.entries(state.dayOverrides || {})
+              .sort(([a], [b]) => a.localeCompare(b))
+              .map(([dateKey, ovr]) => (
+                <div
+                  key={dateKey}
+                  className="inline-flex items-center gap-2 px-3 py-1.5 rounded-xl bg-[#B5741A]/12 border border-[#B5741A]/35 text-xs"
+                >
+                  <span className="font-mono-num font-semibold text-[#1F2418]">
+                    {formatPrettyDate(dateKey, true)}
+                  </span>
+                  <span className="font-semibold text-[#8E5B12]">
+                    Follows {ovr.followDay}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      onUpdateState((prev) => {
+                        const next = { ...(prev.dayOverrides || {}) };
+                        delete next[dateKey];
+                        return { ...prev, dayOverrides: next };
+                      })
+                    }
+                    className="text-[#5C6152] hover:text-[#B8543B] cursor-pointer"
+                    aria-label={`Remove override on ${dateKey}`}
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+              ))}
+          </div>
+        )}
+      </section>
+
       {/* Manage Courses */}
       <section className="editorial-card rounded-3xl p-5 sm:p-6 space-y-4">
         <h2 className="font-display text-xl font-semibold text-[#1F2418]">
@@ -700,19 +845,9 @@ export default function SettingsPanel({
 
       {/* Edit Weekly Timetable */}
       <section className="editorial-card rounded-3xl p-5 sm:p-6 space-y-4">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <h2 className="font-display text-xl font-semibold text-[#1F2418]">
-            Edit Weekly Timetable
-          </h2>
-          <button
-            type="button"
-            onClick={() => setShowPdfDetector(true)}
-            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full bg-[#4F5D2F]/12 border border-[#4F5D2F]/30 text-xs font-semibold text-[#3A4620] hover:bg-[#4F5D2F] hover:text-[#FAF7F0] transition-colors cursor-pointer"
-          >
-            <FileUp className="w-3.5 h-3.5" />
-            <span>Re-import Timetable from PDF / Image</span>
-          </button>
-        </div>
+        <h2 className="font-display text-xl font-semibold text-[#1F2418]">
+          Edit Weekly Timetable
+        </h2>
         <WeeklyTimetableBuilder
           subjects={state.subjects}
           timeSlots={state.timeSlots}
@@ -772,6 +907,19 @@ export default function SettingsPanel({
                           detected.semesterDates.semesterEnd || prev.profile.semesterEnd,
                       }
                     : prev.profile,
+                  holidays:
+                    Array.isArray(detected.holidays) && detected.holidays.length > 0
+                      ? detected.holidays
+                      : prev.holidays,
+                  dayOverrides:
+                    detected.dayOverrides &&
+                    Object.keys(detected.dayOverrides).length > 0
+                      ? { ...(prev.dayOverrides || {}), ...detected.dayOverrides }
+                      : prev.dayOverrides,
+                  calendarEvents:
+                    Array.isArray(detected.calendarEvents) && detected.calendarEvents.length > 0
+                      ? detected.calendarEvents
+                      : prev.calendarEvents,
                   subjects: mergedSubjects,
                   timeSlots:
                     detected.timeSlots?.length > 0 ? detected.timeSlots : prev.timeSlots,
@@ -779,7 +927,7 @@ export default function SettingsPanel({
                 };
               });
               onShowToast(
-                `Imported ${detected.subjects.length} subjects & weekly timetable from PDF!`
+                `Imported ${detected.subjects.length} courses & schedule!`
               );
             }}
           />

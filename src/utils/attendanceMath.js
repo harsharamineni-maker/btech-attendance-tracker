@@ -2,40 +2,39 @@ import {
   addDays,
   eachDateInRange,
   getDayShort,
-  getHolidayForDate,
   getTodayLocal,
-  isWithinSemester,
 } from './dateUtils.js';
+import { getEffectiveDayInfo } from './scheduleEngine.js';
 
 export const EPSILON = 1e-9;
 
 export const STATUS_COLORS = {
   safe: {
-    hex: '#4F5D2F',
-    deepHex: '#3A4620',
+    hex: '#3F4F24',
+    deepHex: '#2E3B18',
     label: 'Safe Zone',
-    badgeBg: 'bg-[#4F5D2F]/12 text-[#3A4620] border-[#4F5D2F]/25',
-    barColor: '#4F5D2F',
+    badgeBg: 'bg-[#3F4F24]/12 text-[#2E3B18] border-[#3F4F24]/25',
+    barColor: '#3F4F24',
   },
   borderline: {
-    hex: '#C98A2E',
-    deepHex: '#9C681B',
+    hex: '#B5741A',
+    deepHex: '#8E5B12',
     label: 'Borderline',
-    badgeBg: 'bg-[#C98A2E]/15 text-[#8A5A12] border-[#C98A2E]/30',
-    barColor: '#C98A2E',
+    badgeBg: 'bg-[#B5741A]/14 text-[#8E5B12] border-[#B5741A]/30',
+    barColor: '#B5741A',
   },
   danger: {
-    hex: '#B8543B',
-    deepHex: '#8E3B27',
+    hex: '#AE422B',
+    deepHex: '#872E1B',
     label: 'Danger Zone',
-    badgeBg: 'bg-[#B8543B]/14 text-[#8E3B27] border-[#B8543B]/30',
-    barColor: '#B8543B',
+    badgeBg: 'bg-[#AE422B]/14 text-[#872E1B] border-[#AE422B]/30',
+    barColor: '#AE422B',
   },
   unlogged: {
-    hex: '#8E9B6E',
-    deepHex: '#5C6152',
+    hex: '#7A7E6E',
+    deepHex: '#4A5042',
     label: 'No Classes Yet',
-    badgeBg: 'bg-[#E4DAC7]/55 text-[#5C6152] border-[#E4DAC7]',
+    badgeBg: 'bg-[#E4DAC7]/55 text-[#4A5042] border-[#E4DAC7]',
     barColor: '#8E9B6E',
   },
 };
@@ -86,6 +85,7 @@ export function getSubjectSemesterForecast(
   const logs = state.logs || {};
   const timetable = state.timetable || {};
   const holidays = state.holidays || [];
+  const dayOverrides = state.dayOverrides || {};
 
   const targetPct = Number(profile.targetPercentage) || 75;
   const p = targetPct / 100;
@@ -114,13 +114,17 @@ export function getSubjectSemesterForecast(
   let unmarkedPastHours = 0;
   let unmarkedPastSessions = 0;
 
-  // 1. Scan [effectiveStart, semesterEnd] for scheduled timetable slots
+  // 1. Scan [effectiveStart, semesterEnd] using Single Source of Truth getEffectiveDayInfo
   if (effectiveStart && semesterEnd && effectiveStart <= semesterEnd) {
     const dates = eachDateInRange(effectiveStart, semesterEnd, 450);
     dates.forEach((d) => {
-      if (getHolidayForDate(d, holidays)) return;
-      const dayName = getDayShort(d);
-      const daySlots = timetable[dayName] || [];
+      const dayInfo = getEffectiveDayInfo(d, {
+        profile,
+        timetable,
+        holidays,
+        dayOverrides,
+      });
+      const daySlots = dayInfo.slots || [];
       if (daySlots.length === 0) return;
 
       const dayLogs = logs[d] || [];
@@ -162,7 +166,8 @@ export function getSubjectSemesterForecast(
     });
   }
 
-  // 2. Scan Extra Classes (isExtra: true) across any date in state.logs
+  // 2. Scan Extra / Quick-Log Classes (isExtra: true) across ALL dates in state.logs
+  // (including logs recorded before semesterStart during pre-semester setup/testing)
   let remainingExtraHours = 0;
   let remainingExtraSessions = 0;
 
@@ -336,11 +341,12 @@ export function calculateSubjectStats(
   overrides = null,
   timetable = {},
   holidays = [],
-  todayIso = getTodayLocal()
+  todayIso = getTodayLocal(),
+  dayOverrides = {}
 ) {
   return getSubjectSemesterForecast(
     subject,
-    { profile, logs, timetable, holidays },
+    { profile, logs, timetable, holidays, dayOverrides },
     todayIso,
     overrides
   );
@@ -356,7 +362,8 @@ export function getSubjectWiseSummary(
   subjectOverrides = {},
   timetable = {},
   holidays = [],
-  todayIso = getTodayLocal()
+  todayIso = getTodayLocal(),
+  dayOverrides = {}
 ) {
   const targetPct = Number(profile.targetPercentage) || 75;
   const safeThreshold = targetPct <= 75 ? 80 : targetPct + 5;
@@ -376,7 +383,7 @@ export function getSubjectWiseSummary(
     const ov = subjectOverrides[subject.id] || null;
     const stats = getSubjectSemesterForecast(
       subject,
-      { profile, logs, timetable, holidays },
+      { profile, logs, timetable, holidays, dayOverrides },
       todayIso,
       ov
     );
@@ -461,14 +468,17 @@ export function getProactiveRiskAlerts(
   timetable = {},
   profile = {},
   todayIso = getTodayLocal(),
-  holidays = []
+  holidays = [],
+  dayOverrides = {}
 ) {
   const tomorrowIso = addDays(todayIso, 1);
-  if (!isWithinSemester(tomorrowIso, profile)) return [];
-  if (getHolidayForDate(tomorrowIso, holidays)) return [];
-
-  const tomorrowDay = getDayShort(tomorrowIso);
-  const tomorrowSlots = timetable[tomorrowDay] || [];
+  const tomorrowInfo = getEffectiveDayInfo(tomorrowIso, {
+    profile,
+    timetable,
+    holidays,
+    dayOverrides,
+  });
+  const tomorrowSlots = tomorrowInfo.slots || [];
   if (tomorrowSlots.length === 0) return [];
 
   const targetPct = Number(profile.targetPercentage) || 75;
@@ -490,7 +500,7 @@ export function getProactiveRiskAlerts(
     if (!sub) return;
     const stats = getSubjectSemesterForecast(
       sub,
-      { profile, logs, timetable, holidays },
+      { profile, logs, timetable, holidays, dayOverrides },
       todayIso
     );
     if (stats.total === 0) return;
@@ -526,7 +536,8 @@ export function getUnmarkedPastClasses(
   timetable = {},
   profile = {},
   todayIso = getTodayLocal(),
-  holidays = []
+  holidays = [],
+  dayOverrides = {}
 ) {
   const yesterdayIso = addDays(todayIso, -1);
   const semStart = profile.semesterStart || yesterdayIso;
@@ -543,9 +554,15 @@ export function getUnmarkedPastClasses(
   const unmarked = [];
 
   dates.forEach((dateIso) => {
-    if (getHolidayForDate(dateIso, holidays)) return;
-    const dayName = getDayShort(dateIso);
-    const scheduled = timetable[dayName] || [];
+    const dayInfo = getEffectiveDayInfo(dateIso, {
+      profile,
+      timetable,
+      holidays,
+      dayOverrides,
+    });
+    const scheduled = dayInfo.slots || [];
+    if (scheduled.length === 0) return;
+    const dayName = dayInfo.effectiveWeekday || getDayShort(dateIso);
     const dayLogs = logs[dateIso] || [];
 
     scheduled.forEach((ttEntry) => {

@@ -4,7 +4,6 @@ import {
   Sliders,
   RotateCcw,
   ArrowRight,
-  Sparkles,
   CalendarX,
   AlertTriangle,
   CheckCircle2,
@@ -19,10 +18,9 @@ import {
   addDays,
   eachDateInRange,
   formatPrettyDate,
-  getDayShort,
-  getHolidayForDate,
   getTodayLocal,
 } from '../../utils/dateUtils';
+import { getEffectiveDayInfo } from '../../utils/scheduleEngine';
 
 export default function WhatIfSimulator({ state, baselineSummary }) {
   const todayIso = getTodayLocal();
@@ -30,12 +28,11 @@ export default function WhatIfSimulator({ state, baselineSummary }) {
   const semEnd = state.profile?.semesterEnd || '';
 
   const upcomingDates = useMemo(() => {
-    const tomorrow = addDays(todayIso, 1);
-    const start = semStart && semStart > tomorrow ? semStart : tomorrow;
-    let end = addDays(start, 13);
+    const baseDate = semStart && semStart > todayIso ? semStart : addDays(todayIso, 1);
+    let end = addDays(baseDate, 13);
     if (semEnd && end > semEnd) end = semEnd;
-    if (start > end) return [];
-    return eachDateInRange(start, end, 14);
+    if (baseDate > end) return [];
+    return eachDateInRange(baseDate, end, 14);
   }, [todayIso, semStart, semEnd]);
 
   const [actions, setActions] = useState({});
@@ -52,16 +49,21 @@ export default function WhatIfSimulator({ state, baselineSummary }) {
 
   const upcomingDays = useMemo(() => {
     return upcomingDates.map((dateIso) => {
-      const holiday = getHolidayForDate(dateIso, state.holidays || []);
-      const dayName = getDayShort(dateIso);
-      const entries = holiday
-        ? []
-        : [...(state.timetable[dayName] || [])].sort(
-            (a, b) => (slotMap[a.slotId]?.idx ?? 99) - (slotMap[b.slotId]?.idx ?? 99)
-          );
-      return { dateIso, dayName, entries, holiday };
+      const info = getEffectiveDayInfo(dateIso, state);
+      const entries = [...(info.slots || [])].sort(
+        (a, b) => (slotMap[a.slotId]?.idx ?? 99) - (slotMap[b.slotId]?.idx ?? 99)
+      );
+      return {
+        dateIso,
+        dayName: info.effectiveWeekday,
+        rawWeekday: info.rawWeekday,
+        mode: info.mode,
+        override: info.override,
+        holiday: info.holiday,
+        entries,
+      };
     });
-  }, [upcomingDates, state.timetable, state.holidays, slotMap]);
+  }, [upcomingDates, state, slotMap]);
 
   const toggleClassAction = (dateIso, ttEntryId, mode) => {
     const key = `${dateIso}_${ttEntryId}`;
@@ -95,12 +97,15 @@ export default function WhatIfSimulator({ state, baselineSummary }) {
   const applyPreset = (presetType) => {
     const next = {};
     if (presetType === 'tomorrow') {
-      const tomorrow = upcomingDays[0];
-      tomorrow?.entries.forEach((e) => {
-        next[`${tomorrow.dateIso}_${e.id}`] = 'skip';
+      const targetDay =
+        upcomingDays.find((d) => !d.holiday && d.entries.length > 0) || upcomingDays[0];
+      targetDay?.entries.forEach((e) => {
+        next[`${targetDay.dateIso}_${e.id}`] = 'skip';
       });
     } else if (presetType === 'friday') {
-      const fri = upcomingDays.find((d) => d.dayName === 'Fri');
+      const fri =
+        upcomingDays.find((d) => d.dayName === 'Fri' && !d.holiday && d.entries.length > 0) ||
+        upcomingDays.find((d) => d.dayName === 'Fri');
       fri?.entries.forEach((e) => {
         next[`${fri.dateIso}_${e.id}`] = 'skip';
       });
@@ -158,7 +163,8 @@ export default function WhatIfSimulator({ state, baselineSummary }) {
       overrides,
       state.timetable,
       state.holidays || [],
-      todayIso
+      todayIso,
+      state.dayOverrides || {}
     );
 
     const droppedBelow = state.subjects.filter((sub) => {
@@ -197,6 +203,8 @@ export default function WhatIfSimulator({ state, baselineSummary }) {
           id: sub.id,
           code: sub.code,
           name: sub.name,
+          type: sub.type || 'Lecture',
+          weight: sub.weight || 1,
           status: st?.status || 'unlogged',
           percentage: st?.percentage ?? null,
         };
@@ -258,17 +266,21 @@ export default function WhatIfSimulator({ state, baselineSummary }) {
             percentage={simulatedSummary.eligibilityRatioPct}
             status={simulatedSummary.status}
             targetPercentage={targetPct}
-            hudTopLabel="Projected Eligibility"
+            hudTopLabel="PROJECTED"
             hudMainValue={
               simulatedSummary.trackedCount > 0
                 ? `${simulatedSummary.safeCount} / ${simulatedSummary.trackedCount} SAFE`
+                : state.subjects.length > 0
+                ? `0 / ${state.subjects.length}`
                 : '—'
             }
             hudSubline={
               skippedCount + attendedCount === 0
                 ? simLowest
                   ? `Lowest: ${simLowest.subject.code} · ${simLowest.stats.percentage.toFixed(1)}%`
-                  : 'Select classes to simulate'
+                  : state.subjects.length > 0
+                  ? 'Tap classes below'
+                  : 'No courses yet'
                 : `${skippedCount} skipped · ${attendedCount} attended`
             }
             satellites={simSatellites}
@@ -280,7 +292,9 @@ export default function WhatIfSimulator({ state, baselineSummary }) {
             <div>
               <span className="text-[#5C6152] block">Current Safe Subjects</span>
               <span className="font-mono-num text-base font-semibold text-[#1F2418]">
-                {baselineSummary.safeCount} / {baselineSummary.trackedCount} ≥ {targetPct}%
+                {baselineSummary.trackedCount === 0 && state.subjects.length > 0
+                  ? `0 / ${state.subjects.length} loaded`
+                  : `${baselineSummary.safeCount} / ${baselineSummary.trackedCount} ≥ ${targetPct}%`}
               </span>
             </div>
             <ArrowRight className="w-4 h-4 text-[#5C6152]" />
@@ -290,7 +304,9 @@ export default function WhatIfSimulator({ state, baselineSummary }) {
                 className="font-mono-num text-base font-semibold"
                 style={{ color: STATUS_COLORS[simulatedSummary.status]?.hex }}
               >
-                {simulatedSummary.safeCount} / {simulatedSummary.trackedCount} ≥ {targetPct}%
+                {simulatedSummary.trackedCount === 0 && state.subjects.length > 0
+                  ? `0 / ${state.subjects.length} loaded`
+                  : `${simulatedSummary.safeCount} / ${simulatedSummary.trackedCount} ≥ ${targetPct}%`}
               </span>
             </div>
           </div>
@@ -333,14 +349,13 @@ export default function WhatIfSimulator({ state, baselineSummary }) {
                 onClick={() => applyPreset(preset.id)}
                 className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-[#FAF7F0] border border-[#E4DAC7] hover:border-[#4F5D2F] text-xs font-medium text-[#3A4620] transition-colors cursor-pointer"
               >
-                <Sparkles className="w-3 h-3 text-[#4F5D2F]" />
                 <span>{preset.label}</span>
               </button>
             ))}
           </div>
 
           {/* Per-subject Before vs After Cards */}
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 max-h-[290px] overflow-y-auto pr-1">
+          <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-2.5 max-h-[420px] overflow-y-auto pr-1">
             {state.subjects.map((sub) => {
               const before = baselineSummary.subjectStatsMap[sub.id];
               const after = simulatedSummary.subjectStatsMap[sub.id];
@@ -348,6 +363,8 @@ export default function WhatIfSimulator({ state, baselineSummary }) {
                 before.total !== after.total || before.attended !== after.attended;
               const afterMeta = STATUS_COLORS[after.status] || STATUS_COLORS.unlogged;
               const statusShifted = before.status !== after.status;
+              const shortType =
+                sub.type === 'Lab' ? `Lab ${sub.weight || 2}h` : sub.type === 'Tutorial' ? 'Tut' : 'Lec';
 
               return (
                 <motion.div
@@ -361,10 +378,23 @@ export default function WhatIfSimulator({ state, baselineSummary }) {
                 >
                   <div className="flex items-start justify-between gap-2">
                     <div className="min-w-0">
-                      <span className="font-mono-num text-[10px] font-semibold text-[#4F5D2F]">
-                        {sub.code}
-                      </span>
-                      <p className="text-xs font-semibold text-[#1F2418] truncate">
+                      <div className="flex items-center gap-1.5">
+                        <span className="font-mono-num text-[10px] font-semibold text-[#4F5D2F]">
+                          {sub.code}
+                        </span>
+                        <span
+                          className={`text-[10px] font-semibold px-1.5 py-0.5 rounded-full border ${
+                            sub.type === 'Lab'
+                              ? 'bg-[#4F5D2F]/12 text-[#3A4620] border-[#4F5D2F]/25'
+                              : sub.type === 'Tutorial'
+                              ? 'bg-[#C98A2E]/14 text-[#8E5B12] border-[#C98A2E]/30'
+                              : 'bg-[#FAF7F0] text-[#5C6152] border-[#E4DAC7]'
+                          }`}
+                        >
+                          {shortType}
+                        </span>
+                      </div>
+                      <p className="text-xs font-semibold text-[#1F2418] truncate mt-0.5">
                         {sub.name}
                       </p>
                     </div>
@@ -426,9 +456,21 @@ export default function WhatIfSimulator({ state, baselineSummary }) {
               >
                 <div className="flex items-center justify-between gap-2">
                   <div>
-                    <p className="text-sm font-semibold text-[#1F2418]">
-                      {formatPrettyDate(dayObj.dateIso)}
-                    </p>
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <p className="text-sm font-semibold text-[#1F2418]">
+                        {formatPrettyDate(dayObj.dateIso)}
+                      </p>
+                      {dayObj.override && (
+                        <span className="px-1.5 py-0.5 rounded bg-[#B5741A]/15 border border-[#B5741A]/35 text-[10px] font-semibold text-[#8E5B12]">
+                          Follows {dayObj.override.followDay}
+                        </span>
+                      )}
+                      {dayObj.holiday && (
+                        <span className="px-1.5 py-0.5 rounded bg-[#E4DAC7]/70 text-[10px] font-semibold text-[#4A5042]">
+                          {dayObj.holiday.label}
+                        </span>
+                      )}
+                    </div>
                     <p className="text-[11px] text-[#5C6152] font-mono-num">
                       {dayObj.entries.length} scheduled{' '}
                       {dayObj.entries.length === 1 ? 'class' : 'classes'}

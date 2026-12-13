@@ -1,7 +1,6 @@
 import { useState } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import {
-  Sparkles,
   Lock,
   Unlock,
   Plus,
@@ -12,7 +11,6 @@ import {
   BookOpen,
   Layers,
   CheckCircle2,
-  GraduationCap,
   FileUp,
   LogOut,
 } from 'lucide-react';
@@ -41,6 +39,9 @@ export default function OnboardingWizard({
   const [subjects, setSubjects] = useState(initialState.subjects);
   const [timeSlots, setTimeSlots] = useState(initialState.timeSlots);
   const [timetable, setTimetable] = useState(initialState.timetable);
+  const [holidays, setHolidays] = useState(initialState.holidays || []);
+  const [dayOverrides, setDayOverrides] = useState(initialState.dayOverrides || {});
+  const [calendarEvents, setCalendarEvents] = useState(initialState.calendarEvents || []);
   const [syncMode, setSyncMode] = useState('fresh');
   const [syncDate, setSyncDate] = useState(getTodayLocal());
   const [launching, setLaunching] = useState(false);
@@ -142,7 +143,9 @@ export default function OnboardingWizard({
         subjects: finalizedSubjects,
         timeSlots,
         timetable,
-        holidays: initialState.holidays || [],
+        holidays,
+        dayOverrides,
+        calendarEvents,
       });
     }, 650);
   };
@@ -169,12 +172,12 @@ export default function OnboardingWizard({
             <motion.div
               animate={{ rotate: 360, scale: [0.92, 1.05, 1] }}
               transition={{ duration: 0.9, ease: 'easeInOut' }}
-              className="w-16 h-16 rounded-full border-4 border-[#E4DAC7] border-t-[#4F5D2F] flex items-center justify-center"
+              className="w-14 h-14 rounded-full border-2 border-[#E4DAC7] border-t-[#3F4F24] flex items-center justify-center"
             >
-              <GraduationCap className="w-7 h-7 text-[#4F5D2F]" />
+              <span className="w-2.5 h-2.5 rounded-full bg-[#3F4F24]" />
             </motion.div>
-            <p className="font-display text-2xl font-semibold text-[#1F2418]">
-              Crafting your 3D Attendance Studio…
+            <p className="font-display text-2xl font-medium text-[#161A11]">
+              Preparing your Attendance workspace…
             </p>
           </motion.div>
         )}
@@ -205,14 +208,13 @@ export default function OnboardingWizard({
           animate={{ opacity: 1, y: 0 }}
           className="text-center mb-6"
         >
-          <span className="inline-flex items-center gap-2 px-3.5 py-1 rounded-full bg-[#FAF7F0]/90 border border-[#E4DAC7] text-xs font-medium text-[#4F5D2F] shadow-xs mb-3">
-            <GraduationCap className="w-3.5 h-3.5" />
-            <span>B.Tech Subject-Wise 75% Architecture</span>
-          </span>
-          <h1 className="font-display text-3xl sm:text-5xl font-semibold tracking-tight text-[#1F2418]">
+          <p className="text-[11px] font-semibold uppercase tracking-[0.18em] text-[#3F4F24] mb-2">
+            B.Tech Subject-Wise 75% Tracker
+          </p>
+          <h1 className="font-display text-3xl sm:text-5xl font-normal tracking-[-0.025em] text-[#161A11]">
             Set Your Schedule First.
           </h1>
-          <p className="text-sm sm:text-base text-[#5C6152] mt-2 max-w-xl mx-auto">
+          <p className="text-sm sm:text-base text-[#4A5042] mt-2 max-w-xl mx-auto">
             Configure your semester, weighted labs, and weekly grid — then track per-subject 75% eligibility, safe bunks, and recovery targets in real time.
           </p>
         </motion.div>
@@ -275,34 +277,32 @@ export default function OnboardingWizard({
                 className="space-y-6"
               >
                 {/* Prominent One-Click Demo & AI PDF CTA */}
-                <div className="p-4 sm:p-5 rounded-2xl bg-gradient-to-r from-[#4F5D2F]/12 via-[#8E9B6E]/12 to-[#FAF7F0]/90 border border-[#4F5D2F]/25 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+                <div className="glass-liquid-inset p-4 sm:p-5 rounded-2xl flex flex-col sm:flex-row sm:items-center justify-between gap-4">
                   <div>
-                    <div className="flex items-center gap-2 text-[#3A4620] font-semibold text-sm">
-                      <Sparkles className="w-4 h-4 text-[#4F5D2F]" />
-                      <span>Want to explore immediately?</span>
-                    </div>
-                    <p className="text-xs text-[#5C6152] mt-1">
-                      Pre-load realistic B.Tech CSE courses (Data Structures, DSA Lab, Discrete Math, Digital Logic, OS) or auto-detect from a PDF.
+                    <p className="text-[#161A11] font-semibold text-sm">
+                      Want to explore immediately?
+                    </p>
+                    <p className="text-xs text-[#4A5042] mt-1">
+                      Pre-load realistic B.Tech CSE courses or auto-detect your schedule from a PDF or screenshot.
                     </p>
                   </div>
                   <div className="flex flex-wrap items-center gap-2 shrink-0">
                     <button
                       type="button"
                       onClick={() => setShowPdfDetector(true)}
-                      className="inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-[#FAF7F0] border border-[#4F5D2F]/40 text-[#3A4620] text-xs sm:text-sm font-semibold hover:border-[#4F5D2F] shadow-xs cursor-pointer"
+                      className="glass-liquid-pill inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-full text-[#2E3B18] text-xs sm:text-sm font-semibold cursor-pointer"
                     >
-                      <FileUp className="w-4 h-4 text-[#4F5D2F]" />
-                      <span>AI Detect from PDF / Image</span>
+                      <FileUp className="w-4 h-4 text-[#3F4F24]" />
+                      <span>Import Calendar & Timetable</span>
                     </button>
                     <motion.button
                       type="button"
                       whileHover={{ scale: 1.02 }}
                       whileTap={{ scale: 0.97 }}
                       onClick={handleTriggerDemo}
-                      className="inline-flex items-center justify-center gap-2 px-5 py-2.5 rounded-xl bg-[#4F5D2F] text-[#FAF7F0] text-sm font-semibold hover:bg-[#3A4620] shadow-sm cursor-pointer"
+                      className="inline-flex items-center justify-center gap-2 px-5 py-2.5 rounded-full bg-[#3A4620] text-[#FCF9F2] text-sm font-semibold hover:bg-[#2E3B18] shadow-sm cursor-pointer"
                     >
-                      <Sparkles className="w-4 h-4" />
-                      <span>Load Demo B.Tech Schedule</span>
+                      <span>Load Demo Schedule</span>
                     </motion.button>
                   </div>
                 </div>
@@ -740,8 +740,8 @@ export default function OnboardingWizard({
                 onClick={handleLaunchTracker}
                 className="inline-flex items-center gap-2 px-6 py-3 rounded-xl bg-[#4F5D2F] text-[#FAF7F0] text-sm font-semibold hover:bg-[#3A4620] shadow-md cursor-pointer"
               >
-                <Sparkles className="w-4 h-4" />
                 <span>Generate My Tracker</span>
+                <ArrowRight className="w-4 h-4" />
               </motion.button>
             )}
           </div>
@@ -758,6 +758,15 @@ export default function OnboardingWizard({
               setSubjects(detected.subjects);
               if (detected.timeSlots?.length > 0) setTimeSlots(detected.timeSlots);
               setTimetable(detected.timetable);
+              if (Array.isArray(detected.holidays)) {
+                setHolidays(detected.holidays);
+              }
+              if (detected.dayOverrides && typeof detected.dayOverrides === 'object') {
+                setDayOverrides(detected.dayOverrides);
+              }
+              if (Array.isArray(detected.calendarEvents)) {
+                setCalendarEvents(detected.calendarEvents);
+              }
               if (detected.semesterDates?.semesterStart || detected.semesterDates?.semesterEnd) {
                 setProfile((p) => ({
                   ...p,

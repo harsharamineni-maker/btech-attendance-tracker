@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
-import { Check, X, ShieldAlert, Sparkles, Compass } from 'lucide-react';
+import { Check, X, ShieldAlert, Compass, RotateCcw } from 'lucide-react';
 import TiltCard from '../ui/TiltCard';
 import { STATUS_COLORS } from '../../utils/attendanceMath';
 
@@ -8,8 +8,10 @@ export default function SubjectCard({
   subject,
   stats,
   isInspected = false,
+  hasUndoHistory = false,
   onInspect3D = null,
   onQuickLog,
+  onUndoLast = null,
 }) {
   const [flashStatus, setFlashStatus] = useState(null);
   const statusMeta = STATUS_COLORS[stats.status] || STATUS_COLORS.unlogged;
@@ -25,13 +27,14 @@ export default function SubjectCard({
       ? 'class'
       : 'classes';
 
-  const handleQuickAction = (status) => {
+  const handleQuickAction = (e, status) => {
+    e?.stopPropagation?.();
     setFlashStatus(status);
     onQuickLog(subject, status);
     setTimeout(() => setFlashStatus(null), 500);
   };
 
-  let adviceText = 'No classes logged yet — tap today’s schedule or quick log below.';
+  let adviceText = '';
   let adviceTone = 'text-[#5C6152]';
 
   if (stats.total > 0) {
@@ -55,27 +58,31 @@ export default function SubjectCard({
 
   return (
     <TiltCard
-      className={`p-4 sm:p-5 flex flex-col justify-between gap-3.5 sm:gap-4 ${
-        isInspected ? 'ring-2 ring-[#4F5D2F]/60' : ''
+      className={`rounded-[22px] p-4 sm:p-5 flex flex-col justify-between gap-3.5 sm:gap-4 ${
+        isInspected ? 'ring-2 ring-[#3F4F24]/55' : ''
       }`}
     >
       {/* Header Row */}
       <div className="flex items-start justify-between gap-2.5 sm:gap-3">
         <div className="min-w-0">
-          <div className="flex flex-wrap items-center gap-1.5 mb-1.5">
-            <span className="font-mono-num text-[11px] font-semibold px-2 py-0.5 rounded-md bg-[#E4DAC7]/65 text-[#3A4620]">
+          <div className="flex flex-wrap items-center gap-1.5 mb-1 text-[11px] text-[#4A5042]">
+            <span className="font-mono-num font-semibold text-[#3F4F24]">
               {subject.code}
             </span>
-            <span className="text-[11px] font-medium px-2 py-0.5 rounded-md bg-[#F4EFE6] border border-[#E4DAC7] text-[#5C6152]">
+            <span>·</span>
+            <span>
               {subject.type} · {subject.weight}h
             </span>
           </div>
-          <h3 className="font-display text-base sm:text-lg font-semibold text-[#1F2418] leading-snug line-clamp-2">
+          <h3 className="font-display font-medium text-base sm:text-lg text-[#161A11] leading-snug line-clamp-2">
             {subject.name}
           </h3>
         </div>
 
-        <div className="text-right shrink-0">
+        <div
+          className="text-right shrink-0 pointer-events-none"
+          style={{ transform: 'translateZ(12px)' }}
+        >
           <AnimatePresence mode="popLayout" initial={false}>
             <motion.p
               key={pctDisplay}
@@ -89,7 +96,7 @@ export default function SubjectCard({
               {pctDisplay}
             </motion.p>
           </AnimatePresence>
-          <p className="font-mono-num text-[11px] text-[#5C6152]">
+          <p className="font-mono-num text-[11px] text-[#434A3C]">
             {stats.attended}/{stats.total} hrs
           </p>
         </div>
@@ -120,23 +127,27 @@ export default function SubjectCard({
       </div>
 
       {/* Safe Bunk / Recovery Insight */}
-      <motion.div
-        key={adviceText}
-        initial={{ opacity: 0.7 }}
-        animate={{ opacity: 1 }}
-        className={`rounded-xl px-3 py-2.5 border text-xs font-medium flex items-start gap-2 ${statusMeta.badgeBg}`}
-      >
-        {stats.status === 'danger' ? (
-          <ShieldAlert className="w-4 h-4 shrink-0 mt-0.5" />
-        ) : (
-          <Sparkles className="w-4 h-4 shrink-0 mt-0.5" />
-        )}
-        <span className={adviceTone}>{adviceText}</span>
-      </motion.div>
+      {stats.total > 0 ? (
+        <motion.div
+          key={adviceText}
+          initial={{ opacity: 0.7 }}
+          animate={{ opacity: 1 }}
+          className={`rounded-xl px-3 py-2 border text-xs font-medium flex items-start gap-2 ${statusMeta.badgeBg}`}
+        >
+          {stats.status === 'danger' && (
+            <ShieldAlert className="w-4 h-4 shrink-0 mt-0.5" />
+          )}
+          <span className={adviceTone}>{adviceText}</span>
+        </motion.div>
+      ) : (
+        <p className="text-[11px] text-[#5C6152] px-0.5">
+          No classes logged yet
+        </p>
+      )}
 
-      {/* Semester Forecast Strip: Remaining Till End-Sem & Total Semester Sessions */}
+      {/* Semester Forecast Strip: Remaining Till End-Sem & Total Semester Sessions (Tier 3 inset) */}
       {typeof stats.totalSemesterSessions === 'number' && stats.totalSemesterSessions > 0 && (
-        <div className="rounded-xl px-3 py-2.5 bg-[#F4EFE6]/85 border border-[#E4DAC7]/90 space-y-2">
+        <div className="glass-liquid-inset rounded-xl px-3 py-2.5 space-y-2">
           <div className="grid grid-cols-3 gap-2 text-center sm:text-left">
             <div className="min-w-0">
               <p className="text-[10px] uppercase tracking-wider text-[#5C6152]">Remaining</p>
@@ -193,12 +204,15 @@ export default function SubjectCard({
         {onInspect3D ? (
           <motion.button
             type="button"
-            whileTap={{ scale: 0.94 }}
-            onClick={() => onInspect3D(subject.id)}
-            className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-semibold border transition-colors cursor-pointer ${
+            whileTap={{ scale: 0.93 }}
+            onClick={(e) => {
+              e.stopPropagation();
+              onInspect3D(subject.id);
+            }}
+            className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-semibold border transition-all cursor-pointer ${
               isInspected
-                ? 'bg-[#3A4620] text-[#FAF7F0] border-[#3A4620]'
-                : 'bg-[#FAF7F0] text-[#3A4620] border-[#E4DAC7] hover:border-[#4F5D2F]'
+                ? 'glass-jewel-olive'
+                : 'glass-liquid-pill text-[#3A4620] hover:border-[#4F5D2F]/60'
             }`}
             title="Inspect this subject in the 3D Astrolabe"
           >
@@ -206,19 +220,35 @@ export default function SubjectCard({
             <span>{isInspected ? 'In 3D View' : 'Inspect in 3D'}</span>
           </motion.button>
         ) : (
-          <span className="text-[11px] text-[#5C6152]">Quick log ({subject.weight}h):</span>
+          <span className="text-[11px] text-[#434A3C]">Quick log ({subject.weight}h):</span>
         )}
 
         <div className="flex items-center gap-1.5">
+          {hasUndoHistory && onUndoLast && (
+            <motion.button
+              type="button"
+              whileTap={{ scale: 0.93 }}
+              onClick={(e) => {
+                e.stopPropagation();
+                onUndoLast(subject);
+              }}
+              className="glass-liquid-pill inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-semibold text-[#434A3C] hover:text-[#14190E] cursor-pointer"
+              title="Undo latest attendance log for this course"
+            >
+              <RotateCcw className="w-3 h-3" />
+              <span>Undo</span>
+            </motion.button>
+          )}
           <motion.button
             type="button"
-            whileTap={{ scale: 0.88 }}
+            whileTap={{ scale: 0.93 }}
             whileHover={{ y: -1 }}
-            onClick={() => handleQuickAction('present')}
-            className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-xs font-semibold border transition-colors cursor-pointer ${
+            transition={{ type: 'spring', stiffness: 420, damping: 22 }}
+            onClick={(e) => handleQuickAction(e, 'present')}
+            className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-xs font-semibold transition-all cursor-pointer ${
               flashStatus === 'present'
-                ? 'bg-[#4F5D2F] text-[#FAF7F0] border-[#3A4620]'
-                : 'bg-[#F4EFE6] text-[#4F5D2F] border-[#E4DAC7] hover:bg-[#4F5D2F] hover:text-[#FAF7F0]'
+                ? 'glass-jewel-olive'
+                : 'glass-liquid-pill text-[#3F4F24] hover:border-[#3F4F24]/55'
             }`}
           >
             <Check className="w-3 h-3" />
@@ -226,13 +256,14 @@ export default function SubjectCard({
           </motion.button>
           <motion.button
             type="button"
-            whileTap={{ scale: 0.88 }}
+            whileTap={{ scale: 0.93 }}
             whileHover={{ y: -1 }}
-            onClick={() => handleQuickAction('absent')}
-            className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-xs font-semibold border transition-colors cursor-pointer ${
+            transition={{ type: 'spring', stiffness: 420, damping: 22 }}
+            onClick={(e) => handleQuickAction(e, 'absent')}
+            className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-xs font-semibold transition-all cursor-pointer ${
               flashStatus === 'absent'
-                ? 'bg-[#B8543B] text-[#FAF7F0] border-[#8E3B27]'
-                : 'bg-[#F4EFE6] text-[#B8543B] border-[#E4DAC7] hover:bg-[#B8543B] hover:text-[#FAF7F0]'
+                ? 'glass-jewel-danger'
+                : 'glass-liquid-pill text-[#AE422B] hover:border-[#AE422B]/55'
             }`}
           >
             <X className="w-3 h-3" />

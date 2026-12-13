@@ -2,13 +2,16 @@ import { useEffect, useRef, useState } from 'react';
 import { motion } from 'framer-motion';
 
 /**
- * Tactile 3D perspective tilt card with layered Z-depth and warm sunlit specular sheen.
- * Automatically disables pointer-tilt on touch devices for crisp mobile taps.
+ * Physical 3D Liquid Glass Perspective Card.
+ * - Desktop pointer devices: smooth 3D perspective (rotateX/Y ±5deg, hover lift -3px),
+ *   cursor-tracking liquid specular glare + nearest-edge rim refraction.
+ * - Touch devices: disables hover tilt and applies tactile press compression.
+ * - Interactive buttons stay flat on the card surface for deterministic click hit-testing.
  */
 export default function TiltCard({
   children,
   className = '',
-  maxTilt = 5.5,
+  maxTilt = 5,
   pulseKey = null,
 }) {
   const cardRef = useRef(null);
@@ -62,7 +65,7 @@ export default function TiltCard({
       style={
         canHoverTilt
           ? {
-              transformPerspective: 1000,
+              transformPerspective: 1100,
               transformStyle: 'preserve-3d',
             }
           : undefined
@@ -72,42 +75,45 @@ export default function TiltCard({
           ? {
               rotateX: tilt.rotateX,
               rotateY: tilt.rotateY,
-              scale: tilt.active ? 1.016 : 1,
+              y: tilt.active ? -3 : 0,
+              scale: tilt.active ? 1.012 : 1,
             }
           : undefined
       }
-      transition={{ type: 'spring', stiffness: 300, damping: 22, mass: 0.55 }}
-      className={`relative editorial-card rounded-2xl transition-all duration-200 ${
-        !canHoverTilt ? 'active:scale-[0.99]' : ''
+      transition={{ type: 'spring', stiffness: 280, damping: 24, mass: 0.6 }}
+      className={`relative glass-liquid-card rounded-2xl transition-shadow duration-200 ${
+        !canHoverTilt ? 'active:scale-[0.985]' : ''
       } ${
         tilt.active
-          ? 'shadow-[0_26px_52px_-16px_rgba(58,70,32,0.22),0_4px_14px_-2px_rgba(58,70,32,0.08)] border-[#CFC2AA]'
+          ? 'shadow-[0_28px_56px_-16px_rgba(28,34,20,0.22),0_6px_14px_rgba(28,34,20,0.08),inset_0_2px_1px_rgba(255,255,255,0.96)]'
           : ''
       } ${className}`}
     >
-      {/* Warm sunlit radial glare tracking the cursor on desktop */}
+      {/* Live cursor-tracking liquid specular pool + dynamic nearest-edge rim refraction */}
       {canHoverTilt && (
-        <div
-          className="pointer-events-none absolute inset-0 rounded-2xl transition-opacity duration-300"
-          style={{
-            opacity: tilt.active ? 0.65 : 0,
-            background: `radial-gradient(circle at ${tilt.sheenX}% ${tilt.sheenY}%, rgba(255, 253, 246, 0.85), rgba(228, 218, 199, 0.2) 38%, transparent 65%)`,
-          }}
-        />
+        <>
+          <div
+            className="pointer-events-none z-0 absolute inset-0 rounded-[inherit] transition-opacity duration-300"
+            style={{
+              opacity: tilt.active ? 0.82 : 0,
+              background: `radial-gradient(240px circle at ${tilt.sheenX}% ${tilt.sheenY}%, rgba(255, 255, 255, 0.78), rgba(250, 244, 230, 0.24) 38%, transparent 68%)`,
+            }}
+          />
+          <div
+            className="pointer-events-none z-0 absolute inset-0 rounded-[inherit] transition-opacity duration-300"
+            style={{
+              opacity: tilt.active ? 0.95 : 0,
+              padding: '1.5px',
+              background: `radial-gradient(210px circle at ${tilt.sheenX}% ${tilt.sheenY}%, rgba(255, 255, 255, 1), rgba(63, 79, 36, 0.28) 46%, transparent 74%)`,
+              WebkitMask:
+                'linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0)',
+              WebkitMaskComposite: 'xor',
+              maskComposite: 'exclude',
+            }}
+          />
+        </>
       )}
-      <div
-        className="relative z-10 transition-transform duration-200"
-        style={
-          canHoverTilt
-            ? {
-                transform: tilt.active ? 'translateZ(14px)' : 'translateZ(0px)',
-                transformStyle: 'preserve-3d',
-              }
-            : undefined
-        }
-      >
-        {children}
-      </div>
+      <div className="relative z-10">{children}</div>
     </motion.div>
   );
 }

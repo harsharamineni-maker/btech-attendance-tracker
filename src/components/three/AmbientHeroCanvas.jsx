@@ -1,16 +1,22 @@
 import { useEffect, useRef, useState } from 'react';
 import * as THREE from 'three';
+import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
 
 /**
- * Interactive Ceramic & Frosted Glass 3D Sculpture Field.
- * Features cursor magnetic repulsion, scroll-linked depth parallax,
- * sunlit dust particles, and click impulse ripples.
+ * Studio-Lit 3D Sculpted Liquid Glass Backdrop.
+ * Uses PMREMGenerator + RoomEnvironment for realistic curved studio reflections,
+ * slow vertex-morphing liquid glass droplets, and a fluid TorusKnot ribbon.
  */
-export default function AmbientHeroCanvas({ className = '', intensity = 1 }) {
+export default function AmbientHeroCanvas({
+  className = '',
+  intensity = 1,
+  disabled = false,
+}) {
   const containerRef = useRef(null);
   const [webglUnsupported, setWebglUnsupported] = useState(false);
 
   useEffect(() => {
+    if (disabled) return undefined;
     const container = containerRef.current;
     if (!container) return undefined;
 
@@ -29,32 +35,44 @@ export default function AmbientHeroCanvas({ className = '', intensity = 1 }) {
     const scene = new THREE.Scene();
     const width = container.clientWidth || window.innerWidth;
     const height = container.clientHeight || 520;
+    const isMobileViewport = width < 768;
 
-    const camera = new THREE.PerspectiveCamera(42, width / height, 0.1, 100);
-    camera.position.set(0, 0, 12.5);
+    const camera = new THREE.PerspectiveCamera(40, width / height, 0.1, 100);
+    camera.position.set(0, 0, 12.8);
 
-    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+    renderer.setPixelRatio(
+      Math.min(window.devicePixelRatio || 1, isMobileViewport ? 1.25 : 1.75)
+    );
     renderer.setSize(width, height);
     renderer.setClearColor(0x000000, 0);
+    renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    renderer.toneMappingExposure = 1.08;
     renderer.domElement.style.display = 'block';
     renderer.domElement.style.width = '100%';
     renderer.domElement.style.height = '100%';
     container.appendChild(renderer.domElement);
 
-    // Golden-hour warm studio lighting
-    const ambientLight = new THREE.AmbientLight(0xfaf7f0, 1.35);
+    // Studio environment map reflections
+    const pmremGenerator = new THREE.PMREMGenerator(renderer);
+    const roomEnv = new RoomEnvironment();
+    const envRT = pmremGenerator.fromScene(roomEnv, 0.04);
+    scene.environment = envRT.texture;
+    roomEnv.dispose();
+
+    // Warm studio directional & rim lighting
+    const ambientLight = new THREE.AmbientLight(0xfffaf0, 1.15);
     scene.add(ambientLight);
 
-    const sunKey = new THREE.DirectionalLight(0xfff4df, 1.55);
-    sunKey.position.set(7, 8, 9);
+    const sunKey = new THREE.DirectionalLight(0xfffcf4, 2.2);
+    sunKey.position.set(7, 9, 10);
     scene.add(sunKey);
 
-    const sageRim = new THREE.DirectionalLight(0x8e9b6e, 0.85);
-    sageRim.position.set(-7, -4, 5);
+    const sageRim = new THREE.DirectionalLight(0xb7c69c, 1.35);
+    sageRim.position.set(-8, -5, 6);
     scene.add(sageRim);
 
-    const warmFill = new THREE.PointLight(0xf6ead6, 6, 26);
-    warmFill.position.set(0, 2, 7);
+    const warmFill = new THREE.PointLight(0xf8f1e3, 6.5, 30);
+    warmFill.position.set(0, 2.5, 8);
     scene.add(warmFill);
 
     const rootGroup = new THREE.Group();
@@ -63,163 +81,128 @@ export default function AmbientHeroCanvas({ className = '', intensity = 1 }) {
     const geometries = [];
     const materials = [];
     const sculptures = [];
+    const morphTargets = [];
 
-    const oliveCeramic = new THREE.MeshPhysicalMaterial({
-      color: 0x4f5d2f,
-      roughness: 0.48,
-      metalness: 0.06,
-      clearcoat: 0.35,
-      clearcoatRoughness: 0.4,
-    });
-    const sageCeramic = new THREE.MeshPhysicalMaterial({
-      color: 0x8e9b6e,
-      roughness: 0.46,
-      metalness: 0.05,
-      clearcoat: 0.3,
-      clearcoatRoughness: 0.45,
-    });
-    const creamCeramic = new THREE.MeshPhysicalMaterial({
-      color: 0xfaf7f0,
-      roughness: 0.45,
-      metalness: 0.04,
-      clearcoat: 0.35,
-      clearcoatRoughness: 0.35,
-    });
-    const sandCeramic = new THREE.MeshPhysicalMaterial({
-      color: 0xdfd3be,
-      roughness: 0.56,
-      metalness: 0.04,
-      clearcoat: 0.2,
-    });
-    const frostedGlass = new THREE.MeshPhysicalMaterial({
-      color: 0xfaf7f0,
-      roughness: 0.24,
-      metalness: 0.02,
-      transmission: 0.35,
-      transparent: true,
-      opacity: 0.78,
-    });
-    materials.push(oliveCeramic, sageCeramic, creamCeramic, sandCeramic, frostedGlass);
+    const makeLiquidGlassMaterial = (colorHex, emissiveHex) => {
+      const mat = new THREE.MeshPhysicalMaterial({
+        color: colorHex,
+        emissive: emissiveHex,
+        emissiveIntensity: 0.08,
+        transmission: 0.88,
+        thickness: 1.6,
+        roughness: 0.08,
+        metalness: 0.0,
+        ior: 1.45,
+        clearcoat: 1.0,
+        clearcoatRoughness: 0.05,
+        iridescence: 0.35,
+        iridescenceIOR: 1.3,
+        envMapIntensity: 1.25,
+        transparent: true,
+        opacity: 0.9,
+      });
+      materials.push(mat);
+      return mat;
+    };
 
-    // 1. Olive ceramic sculptural torus knot
-    const knotGeo = new THREE.TorusKnotGeometry(1.12, 0.31, 96, 20);
+    const champagneQuartz = makeLiquidGlassMaterial(0xf8f1e3, 0xfffaf0);
+    const sageOliveGlass = makeLiquidGlassMaterial(0xb7c69c, 0xd8e2c7);
+    const warmPearl = makeLiquidGlassMaterial(0xfffdf8, 0xfaf6ec);
+    const honeyGold = makeLiquidGlassMaterial(0xdfc394, 0xf3e4c6);
+
+    // 1. Fluid TorusKnot Liquid Ribbon (framed gently on upper-right edge)
+    const knotGeo = new THREE.TorusKnotGeometry(
+      1.05,
+      0.27,
+      isMobileViewport ? 72 : 120,
+      isMobileViewport ? 16 : 24
+    );
     geometries.push(knotGeo);
-    const knotMesh = new THREE.Mesh(knotGeo, oliveCeramic);
-    knotMesh.position.set(4.7, 1.3, -1.2);
-    knotMesh.scale.setScalar(0.84 * intensity);
+    const knotMesh = new THREE.Mesh(knotGeo, sageOliveGlass);
+    knotMesh.position.set(5.2, 1.65, -1.6);
+    knotMesh.scale.setScalar(0.86 * intensity);
     rootGroup.add(knotMesh);
     sculptures.push({
       mesh: knotMesh,
       basePos: knotMesh.position.clone(),
-      baseScale: 0.84 * intensity,
+      baseScale: 0.86 * intensity,
       offset: new THREE.Vector3(),
-      vel: new THREE.Vector3(),
-      speed: 0.46,
-      amp: 0.25,
-      rotSpeed: { x: 0.08, y: 0.12, z: 0.04 },
-      depthSpeed: 0.36,
-      phase: 0.3,
+      speed: 0.42,
+      amp: 0.24,
+      rotSpeed: { x: 0.07, y: 0.11, z: 0.04 },
+      depthSpeed: 0.34,
+      phase: 0.4,
     });
 
-    // 2. Frosted glass & sage concentric rings
-    const ringGeo = new THREE.TorusGeometry(0.98, 0.22, 24, 64);
-    geometries.push(ringGeo);
-    const sageRing = new THREE.Mesh(ringGeo, sageCeramic);
-    sageRing.position.set(-4.8, -0.9, -1.0);
-    sageRing.rotation.set(0.6, 0.4, 0.2);
-    sageRing.scale.setScalar(0.9 * intensity);
-    rootGroup.add(sageRing);
-    sculptures.push({
-      mesh: sageRing,
-      basePos: sageRing.position.clone(),
-      baseScale: 0.9 * intensity,
-      offset: new THREE.Vector3(),
-      vel: new THREE.Vector3(),
-      speed: 0.54,
-      amp: 0.22,
-      rotSpeed: { x: -0.06, y: 0.1, z: 0.05 },
-      depthSpeed: 0.42,
-      phase: 1.4,
-    });
-
-    const haloGeo = new THREE.TorusGeometry(1.26, 0.06, 18, 64);
-    geometries.push(haloGeo);
-    const glassHalo = new THREE.Mesh(haloGeo, frostedGlass);
-    glassHalo.position.set(-4.8, -0.9, -0.7);
-    glassHalo.rotation.set(-0.4, 0.8, 0.3);
-    glassHalo.scale.setScalar(0.9 * intensity);
-    rootGroup.add(glassHalo);
-    sculptures.push({
-      mesh: glassHalo,
-      basePos: glassHalo.position.clone(),
-      baseScale: 0.9 * intensity,
-      offset: new THREE.Vector3(),
-      vel: new THREE.Vector3(),
-      speed: 0.54,
-      amp: 0.22,
-      rotSpeed: { x: 0.08, y: -0.07, z: 0.04 },
-      depthSpeed: 0.48,
-      phase: 1.4,
-    });
-
-    // 3. Matte ceramic spheres across depth layers
-    const sphereGeo = new THREE.SphereGeometry(0.6, 32, 32);
-    geometries.push(sphereGeo);
-    const sphereConfigs = [
-      { pos: [-3.4, 2.2, -2.4], scale: 0.85, mat: creamCeramic, phase: 0.8, depth: 0.22 },
-      { pos: [2.9, -2.0, -1.9], scale: 0.68, mat: sageCeramic, phase: 2.3, depth: 0.3 },
-      { pos: [-0.8, 2.6, -3.2], scale: 0.52, mat: oliveCeramic, phase: 3.1, depth: 0.16 },
-      { pos: [1.4, 2.4, -2.8], scale: 0.45, mat: sandCeramic, phase: 4.2, depth: 0.19 },
+    // 2. Three Vertex-Morphing Sculpted Liquid Glass Droplets around viewport perimeter
+    const dropletDetail = isMobileViewport ? 4 : 5;
+    const dropletSpecs = [
+      {
+        pos: [-5.1, -1.15, -1.4],
+        radius: 1.02,
+        scale: 0.95 * intensity,
+        mat: champagneQuartz,
+        phase: 1.2,
+        freq: 1.55,
+        morphAmp: 0.085,
+        depthSpeed: 0.4,
+      },
+      {
+        pos: [-4.1, 2.55, -2.5],
+        radius: 0.78,
+        scale: 0.88 * intensity,
+        mat: warmPearl,
+        phase: 2.6,
+        freq: 1.75,
+        morphAmp: 0.075,
+        depthSpeed: 0.24,
+      },
+      {
+        pos: [4.65, -2.15, -2.1],
+        radius: 0.84,
+        scale: 0.9 * intensity,
+        mat: honeyGold,
+        phase: 4.0,
+        freq: 1.65,
+        morphAmp: 0.08,
+        depthSpeed: 0.3,
+      },
     ];
-    sphereConfigs.forEach((cfg) => {
-      const m = new THREE.Mesh(sphereGeo, cfg.mat);
-      m.position.set(...cfg.pos);
-      const sc = cfg.scale * intensity;
-      m.scale.setScalar(sc);
-      rootGroup.add(m);
+
+    dropletSpecs.forEach((spec) => {
+      const geo = new THREE.IcosahedronGeometry(spec.radius, dropletDetail);
+      geometries.push(geo);
+      const posAttr = geo.getAttribute('position');
+      const basePositions = new Float32Array(posAttr.array.length);
+      basePositions.set(posAttr.array);
+      morphTargets.push({
+        geo,
+        posAttr,
+        basePositions,
+        phase: spec.phase,
+        freq: spec.freq,
+        amp: spec.morphAmp,
+      });
+
+      const droplet = new THREE.Mesh(geo, spec.mat);
+      droplet.position.set(...spec.pos);
+      droplet.scale.setScalar(spec.scale);
+      rootGroup.add(droplet);
       sculptures.push({
-        mesh: m,
-        basePos: m.position.clone(),
-        baseScale: sc,
+        mesh: droplet,
+        basePos: droplet.position.clone(),
+        baseScale: spec.scale,
         offset: new THREE.Vector3(),
-        vel: new THREE.Vector3(),
-        speed: 0.6,
-        amp: 0.2,
-        rotSpeed: { x: 0.03, y: 0.05, z: 0.02 },
-        depthSpeed: cfg.depth,
-        phase: cfg.phase,
+        speed: 0.5,
+        amp: 0.22,
+        rotSpeed: { x: 0.04, y: 0.06, z: 0.03 },
+        depthSpeed: spec.depthSpeed,
+        phase: spec.phase,
       });
     });
 
-    // 4. Frosted floating glass tiles
-    const tileGeo = new THREE.BoxGeometry(1.45, 0.92, 0.1);
-    geometries.push(tileGeo);
-    const tileConfigs = [
-      { pos: [-5.3, 1.0, -1.8], rot: [0.3, 0.5, -0.2], phase: 1.1, depth: 0.34 },
-      { pos: [5.1, -1.7, -2.2], rot: [-0.25, -0.4, 0.3], phase: 2.7, depth: 0.28 },
-    ];
-    tileConfigs.forEach((cfg) => {
-      const tile = new THREE.Mesh(tileGeo, frostedGlass);
-      tile.position.set(...cfg.pos);
-      tile.rotation.set(...cfg.rot);
-      tile.scale.setScalar(intensity);
-      rootGroup.add(tile);
-      sculptures.push({
-        mesh: tile,
-        basePos: tile.position.clone(),
-        baseScale: intensity,
-        offset: new THREE.Vector3(),
-        vel: new THREE.Vector3(),
-        speed: 0.44,
-        amp: 0.18,
-        rotSpeed: { x: 0.04, y: -0.05, z: 0.03 },
-        depthSpeed: cfg.depth,
-        phase: cfg.phase,
-      });
-    });
-
-    // 5. Warm sunlit dust particles
-    const dustCount = 70;
+    // 3. Subtle floating sunlit dust motes
+    const dustCount = isMobileViewport ? 32 : 56;
     const dustBase = new Float32Array(dustCount * 3);
     const dustPos = new Float32Array(dustCount * 3);
     const dustPhases = new Float32Array(dustCount);
@@ -240,17 +223,17 @@ export default function AmbientHeroCanvas({ className = '', intensity = 1 }) {
     geometries.push(dustGeo);
 
     const dustMat = new THREE.PointsMaterial({
-      color: 0xc98a2e,
-      size: 0.06,
+      color: 0xc99c4d,
+      size: 0.055,
       transparent: true,
-      opacity: 0.35,
+      opacity: 0.28,
       depthWrite: false,
     });
     materials.push(dustMat);
     const dustPoints = new THREE.Points(dustGeo, dustMat);
     rootGroup.add(dustPoints);
 
-    // Interactive state: pointer magnetism, scroll parallax, click ripple
+    // Interactive state: pointer parallax, scroll depth, gentle ripple impulse
     const pointer = { nx: 0, ny: 0, targetNx: 0, targetNy: 0, active: false };
     const scrollState = { current: window.scrollY || 0, target: window.scrollY || 0 };
     const ripples = [];
@@ -264,7 +247,6 @@ export default function AmbientHeroCanvas({ className = '', intensity = 1 }) {
       scrollState.target = window.scrollY || 0;
     };
     const handleBackgroundClick = (e) => {
-      // Trigger gentle kinetic ripple when clicking open background / non-button areas
       if (e.target?.closest?.('button, a, input, select, textarea, [role="button"]')) return;
       const wx = ((e.clientX / window.innerWidth) * 2 - 1) * 6.5;
       const wy = (-((e.clientY / window.innerHeight) * 2 - 1)) * 3.8;
@@ -280,18 +262,27 @@ export default function AmbientHeroCanvas({ className = '', intensity = 1 }) {
       if (!container) return;
       const w = container.clientWidth || window.innerWidth;
       const h = container.clientHeight || 520;
+      const mobile = w < 768;
       camera.aspect = w / h;
       camera.updateProjectionMatrix();
+      renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, mobile ? 1.25 : 1.75));
       renderer.setSize(w, h);
     };
     const resizeObserver = new ResizeObserver(handleResize);
     resizeObserver.observe(container);
 
     let rafId = 0;
+    let isDisposed = false;
+    let isInViewport = true;
+    let isTabActive = typeof document !== 'undefined' ? !document.hidden : true;
     const clock = new THREE.Clock();
     const cursorWorld = new THREE.Vector3();
 
     const animate = () => {
+      if (isDisposed || !isInViewport || !isTabActive) {
+        rafId = 0;
+        return;
+      }
       rafId = requestAnimationFrame(animate);
       const elapsed = clock.getElapsedTime();
       const nowMs = performance.now();
@@ -302,16 +293,36 @@ export default function AmbientHeroCanvas({ className = '', intensity = 1 }) {
 
       cursorWorld.set(pointer.nx * 6.4, pointer.ny * 3.8, 0);
 
-      // Subtle global camera tilt
-      rootGroup.rotation.y = pointer.nx * 0.1;
-      rootGroup.rotation.x = -pointer.y * 0.06 || -pointer.ny * 0.06;
+      rootGroup.rotation.y = pointer.nx * 0.09;
+      rootGroup.rotation.x = -pointer.ny * 0.05;
 
-      // Prune expired ripples
       while (ripples.length > 0 && nowMs - ripples[0].start > 1500) {
         ripples.shift();
       }
 
-      const scrollShift = Math.min(4.5, scrollState.current * 0.0035);
+      // Organic liquid vertex undulation on droplet forms
+      for (let m = 0; m < morphTargets.length; m += 1) {
+        const mt = morphTargets[m];
+        const { posAttr, basePositions, phase, freq, amp } = mt;
+        const arr = posAttr.array;
+        for (let idx = 0; idx < arr.length; idx += 3) {
+          const bx = basePositions[idx];
+          const by = basePositions[idx + 1];
+          const bz = basePositions[idx + 2];
+          const wave =
+            Math.sin(bx * freq + elapsed * 0.85 + phase) *
+            Math.cos(by * (freq * 0.9) + elapsed * 0.65) *
+            Math.sin(bz * 1.15 - elapsed * 0.55 + phase);
+          const disp = 1 + wave * amp;
+          arr[idx] = bx * disp;
+          arr[idx + 1] = by * disp;
+          arr[idx + 2] = bz * disp;
+        }
+        posAttr.needsUpdate = true;
+        mt.geo.computeVertexNormals();
+      }
+
+      const scrollShift = Math.min(4.5, scrollState.current * 0.0032);
 
       for (let i = 0; i < sculptures.length; i += 1) {
         const s = sculptures[i];
@@ -321,20 +332,18 @@ export default function AmbientHeroCanvas({ className = '', intensity = 1 }) {
 
         const targetOffset = new THREE.Vector3(0, 0, 0);
 
-        // Cursor repulsion / magnetism
         if (pointer.active) {
           const dx = s.basePos.x + idleX - cursorWorld.x;
           const dy = s.basePos.y + idleY - cursorWorld.y;
           const dist = Math.hypot(dx, dy);
-          if (dist < 4.2 && dist > 0.001) {
-            const strength = (1 - dist / 4.2) * 0.85;
+          if (dist < 4.4 && dist > 0.001) {
+            const strength = (1 - dist / 4.4) * 0.8;
             targetOffset.x += (dx / dist) * strength;
             targetOffset.y += (dy / dist) * strength;
-            targetOffset.z += strength * 0.35;
+            targetOffset.z += strength * 0.3;
           }
         }
 
-        // Click impulse ripples
         let rippleScaleBoost = 0;
         for (let r = 0; r < ripples.length; r += 1) {
           const rip = ripples[r];
@@ -343,17 +352,17 @@ export default function AmbientHeroCanvas({ className = '', intensity = 1 }) {
           const dx = s.basePos.x - rip.x;
           const dy = s.basePos.y - rip.y;
           const dist = Math.hypot(dx, dy);
-          const band = Math.exp(-Math.pow(dist - waveRadius, 2) / 1.4) * Math.max(0, 1 - ageSec / 1.4);
+          const band =
+            Math.exp(-Math.pow(dist - waveRadius, 2) / 1.4) * Math.max(0, 1 - ageSec / 1.4);
           if (band > 0.01 && dist > 0.001) {
-            targetOffset.x += (dx / dist) * band * 0.75;
-            targetOffset.y += (dy / dist) * band * 0.75;
-            targetOffset.z += band * 0.5;
-            rippleScaleBoost += band * 0.1;
+            targetOffset.x += (dx / dist) * band * 0.7;
+            targetOffset.y += (dy / dist) * band * 0.7;
+            targetOffset.z += band * 0.45;
+            rippleScaleBoost += band * 0.09;
           }
         }
 
         s.offset.lerp(targetOffset, 0.08);
-
         s.mesh.position.set(
           s.basePos.x + idleX + s.offset.x,
           s.basePos.y + idleY + s.offset.y + scrollYOffset,
@@ -361,33 +370,21 @@ export default function AmbientHeroCanvas({ className = '', intensity = 1 }) {
         );
 
         const nextScale = s.baseScale * (1 + rippleScaleBoost);
-        s.mesh.scale.lerp(new THREE.Vector3(nextScale, nextScale, nextScale), 0.15);
+        s.mesh.scale.lerp(new THREE.Vector3(nextScale, nextScale, nextScale), 0.14);
 
         s.mesh.rotation.x += s.rotSpeed.x * 0.008;
         s.mesh.rotation.y += s.rotSpeed.y * 0.008 + pointer.nx * 0.0015;
         s.mesh.rotation.z += s.rotSpeed.z * 0.008;
       }
 
-      // Animate sunlit dust motes with gentle drift & ripple shimmer
       const posAttr = dustGeo.getAttribute('position');
       for (let i = 0; i < dustCount; i += 1) {
         const bx = dustBase[i * 3];
         const by = dustBase[i * 3 + 1];
         const bz = dustBase[i * 3 + 2];
         const ph = dustPhases[i];
-        let x = bx + Math.sin(elapsed * 0.35 + ph) * 0.25;
-        let y = by + Math.cos(elapsed * 0.4 + ph) * 0.22 + scrollShift * 0.15;
-        for (let r = 0; r < ripples.length; r += 1) {
-          const rip = ripples[r];
-          const ageSec = (nowMs - rip.start) / 1000;
-          const waveRadius = ageSec * 6.5;
-          const dist = Math.hypot(bx - rip.x, by - rip.y);
-          const band = Math.exp(-Math.pow(dist - waveRadius, 2) / 1.1) * Math.max(0, 1 - ageSec / 1.4);
-          if (band > 0.01 && dist > 0.001) {
-            x += ((bx - rip.x) / dist) * band * 0.45;
-            y += ((by - rip.y) / dist) * band * 0.45;
-          }
-        }
+        const x = bx + Math.sin(elapsed * 0.35 + ph) * 0.24;
+        const y = by + Math.cos(elapsed * 0.4 + ph) * 0.2 + scrollShift * 0.14;
         posAttr.setXYZ(i, x, y, bz);
       }
       posAttr.needsUpdate = true;
@@ -395,27 +392,61 @@ export default function AmbientHeroCanvas({ className = '', intensity = 1 }) {
       renderer.render(scene, camera);
     };
 
-    animate();
+    const syncAnimationState = () => {
+      const shouldRun = !isDisposed && isInViewport && isTabActive;
+      if (shouldRun && !rafId) {
+        clock.getDelta();
+        animate();
+      } else if (!shouldRun && rafId) {
+        cancelAnimationFrame(rafId);
+        rafId = 0;
+      }
+    };
+
+    const handleVisibilityChange = () => {
+      isTabActive = !document.hidden;
+      syncAnimationState();
+    };
+    document.addEventListener('visibilitychange', handleVisibilityChange);
+
+    let intersectionObserver = null;
+    if (typeof IntersectionObserver !== 'undefined') {
+      intersectionObserver = new IntersectionObserver(
+        (entries) => {
+          isInViewport = entries.some((e) => e.isIntersecting);
+          syncAnimationState();
+        },
+        { threshold: 0.01 }
+      );
+      intersectionObserver.observe(container);
+    }
+
+    syncAnimationState();
 
     return () => {
+      isDisposed = true;
       cancelAnimationFrame(rafId);
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
+      intersectionObserver?.disconnect();
       window.removeEventListener('pointermove', handlePointerMove);
       window.removeEventListener('scroll', handleScroll);
       window.removeEventListener('pointerdown', handleBackgroundClick);
       resizeObserver.disconnect();
       geometries.forEach((g) => g.dispose());
       materials.forEach((m) => m.dispose());
+      envRT.dispose();
+      pmremGenerator.dispose();
       renderer.dispose();
       if (renderer.domElement && renderer.domElement.parentNode === container) {
         container.removeChild(renderer.domElement);
       }
     };
-  }, [intensity]);
+  }, [intensity, disabled]);
 
-  if (webglUnsupported) {
+  if (disabled || webglUnsupported) {
     return (
       <div
-        className={`pointer-events-none bg-gradient-to-br from-[#FAF7F0]/70 via-[#F4EFE6]/30 to-[#8E9B6E]/10 ${className}`}
+        className={`pointer-events-none bg-gradient-to-br from-[#FAF7F0]/70 via-[#EDE6D9]/35 to-[#CFD9BC]/25 ${className}`}
         aria-hidden="true"
       />
     );

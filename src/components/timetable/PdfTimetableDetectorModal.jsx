@@ -2,7 +2,7 @@ import { useRef, useState } from 'react';
 import { motion } from 'framer-motion';
 import {
   FileUp,
-  Sparkles,
+  ScanLine,
   X,
   CheckCircle2,
   AlertCircle,
@@ -13,17 +13,22 @@ import {
   Layers,
   Trash2,
   Calendar,
+  CalendarDays,
   Filter,
   Image as ImageIcon,
   RefreshCw,
+  Plus,
 } from 'lucide-react';
 import {
-  analyzePreparedTimetable,
-  materializeSchedule,
+  analyzeDualImport,
   prepareTimetableUpload,
-} from '../../utils/pdfTimetableDetector';
+  rebuildImportedSchedule,
+  runLocalDualFallback,
+  VisionApiError,
+} from '../../utils/dualPdfImporter';
+import { materializeSchedule } from '../../utils/pdfTimetableDetector';
 import { createSampleTimetablePdfFile } from '../../utils/sampleTimetablePdf';
-import { DAYS_MON_SAT } from '../../utils/dateUtils';
+import { DAYS_MON_SAT, getTodayLocal } from '../../utils/dateUtils';
 
 const FILTER_TABS = [
   { id: 'All', label: 'All' },
@@ -36,139 +41,241 @@ export default function PdfTimetableDetectorModal({
   onClose,
   onApplyDetected,
 }) {
-  const fileInputRef = useRef(null);
-  const [dragActive, setDragActive] = useState(false);
+  const calendarInputRef = useRef(null);
+  const timetableInputRef = useRef(null);
+
+  const [calDragActive, setCalDragActive] = useState(false);
+  const [ttDragActive, setTtDragActive] = useState(false);
   const [preparing, setPreparing] = useState(false);
   const [analyzing, setAnalyzing] = useState(false);
   const [stageText, setStageText] = useState('');
   const [error, setError] = useState('');
+  const [errorMeta, setErrorMeta] = useState(null); // { canRetry, canFallbackLocal }
 
-  const [prepared, setPrepared] = useState(null);
-  const [selectedPages, setSelectedPages] = useState([]);
-  const [studentFilter, setStudentFilter] = useState('');
+  // Prepared files
+  const [preparedCalendar, setPreparedCalendar] = useState(null);
+  const [preparedTimetable, setPreparedTimetable] = useState(null);
+  const [selectedTtPages, setSelectedTtPages] = useState([]);
+
+  // 3-field inline filter
+  const [section, setSection] = useState('');
+  const [practicalBatch, setPracticalBatch] = useState('');
+  const [tutorialBatch, setTutorialBatch] = useState('');
+
+  // Review state (Dual-Tab + Live Interactive Batch Filter)
   const [detected, setDetected] = useState(null);
+  const [rawImportData, setRawImportData] = useState(null);
+  const [reviewPracticalBatch, setReviewPracticalBatch] = useState('All');
+  const [reviewTutorialBatch, setReviewTutorialBatch] = useState('All');
+  const [reviewTab, setReviewTab] = useState('timetable'); // 'calendar' | 'timetable'
   const [countTutorialsWithLectures, setCountTutorialsWithLectures] = useState(false);
   const [typeFilter, setTypeFilter] = useState('All');
 
-  const handlePrepareFile = async (file, { autoAnalyze = false } = {}) => {
-    if (!file) return;
-    setError('');
-    setDetected(null);
-    setPrepared(null);
-    setTypeFilter('All');
-    setPreparing(true);
-    setStageText('Rendering page previews & extracting hints…');
+  // Editable Calendar review state
+  const [calSemStart, setCalSemStart] = useState('');
+  const [calSemEnd, setCalSemEnd] = useState('');
+  const [calHolidays, setCalHolidays] = useState([]);
+  const [calDayOverrides, setCalDayOverrides] = useState([]);
+  const [calEvents, setCalEvents] = useState([]);
 
+  // Quick-add override / holiday inside Tab 1
+  const [newOvrDate, setNewOvrDate] = useState(getTodayLocal());
+  const [newOvrFollow, setNewOvrFollow] = useState('Tue');
+  const [newHolLabel, setNewHolLabel] = useState('');
+  const [newHolStart, setNewHolStart] = useState(getTodayLocal());
+
+  const isValidUpload = (file) => {
+    const lower = (file?.name || '').toLowerCase();
+    return (
+      file &&
+      (file.type === 'application/pdf' ||
+        file.type.startsWith('image/') ||
+        /\.(pdf|png|jpe?g|webp)$/i.test(lower))
+    );
+  };
+
+  const handlePrepareCalendar = async (file) => {
+    if (!isValidUpload(file)) {
+      setError('Academic Calendar must be a .pdf, .png, .jpg, or .webp file.');
+      return;
+    }
+    setError('');
+    setPreparing(true);
+    setStageText('Rendering Academic Calendar preview…');
     try {
       const prep = await prepareTimetableUpload(file);
-      const defaultSelected =
-        prep.kind === 'image' || prep.pages.length <= 2
-          ? prep.pages.map((p) => p.pageNumber)
-          : prep.pages.slice(0, 2).map((p) => p.pageNumber);
-
-      setPrepared(prep);
-      setSelectedPages(defaultSelected);
-      setPreparing(false);
-      setStageText('');
-
-      if (autoAnalyze) {
-        await runVisionAnalysis(prep, defaultSelected, studentFilter);
-      }
+      setPreparedCalendar(prep);
     } catch (err) {
-      setError(err.message || 'Could not read the uploaded PDF or image.');
+      setError(err?.message || 'Could not read Academic Calendar file.');
+    } finally {
       setPreparing(false);
       setStageText('');
     }
   };
 
-  const runVisionAnalysis = async (
-    prepObj = prepared,
-    pagesToUse = selectedPages,
-    filterStr = studentFilter
+  const handlePrepareTimetable = async (file, { autoAnalyze = false } = {}) => {
+    if (!isValidUpload(file)) {
+      setError('Weekly Timetable must be a .pdf, .png, .jpg, or .webp file.');
+      return;
+    }
+    setError('');
+    setDetected(null);
+    setPreparing(true);
+    setStageText('Rendering timetable page previews…');
+
+    try {
+      const prep = await prepareTimetableUpload(file);
+      const defaultSelected = prep.pages.map((p) => p.pageNumber);
+      setPreparedTimetable(prep);
+      setSelectedTtPages(defaultSelected);
+      setPreparing(false);
+      setStageText('');
+
+      if (autoAnalyze) {
+        await runDualAnalysis(prep, defaultSelected);
+      }
+    } catch (err) {
+      setError(err?.message || 'Could not read Weekly Timetable file.');
+      setPreparing(false);
+      setStageText('');
+    }
+  };
+
+  const runDualAnalysis = async (
+    ttPrep = preparedTimetable,
+    ttPages = selectedTtPages
   ) => {
-    if (!prepObj) return;
-    if (pagesToUse.length === 0) {
-      setError('Select at least 1 page (up to 4) to analyze.');
+    if (!ttPrep) {
+      setError('Please upload a Weekly Timetable PDF or screenshot first.');
+      return;
+    }
+    if (ttPages.length === 0) {
+      setError('Select at least 1 timetable page to analyze.');
       return;
     }
 
     setError('');
+    setErrorMeta(null);
     setAnalyzing(true);
     setStageText(
-      `Compressing ${pagesToUse.length} ${
-        pagesToUse.length === 1 ? 'page' : 'pages'
-      } & running Multimodal Vision AI…`
+      preparedCalendar
+        ? 'Reading Academic Calendar…'
+        : 'Preparing Vision AI scan…'
     );
 
     try {
-      const result = await analyzePreparedTimetable(prepObj, {
-        selectedPageNumbers: pagesToUse,
-        studentFilter: filterStr,
+      const result = await analyzeDualImport({
+        preparedCalendar,
+        preparedTimetable: ttPrep,
+        selectedTimetablePages: ttPages,
+        section,
+        practicalBatch,
+        tutorialBatch,
         countTutorialsWithLectures,
+        onProgress: (msg) => setStageText(msg),
       });
-      setDetected(result);
-      setTypeFilter('All');
+
+      applyResultToReviewState(result);
     } catch (err) {
-      setError(err.message || 'Could not extract timetable from this upload.');
+      setError(err?.message || 'Could not extract schedule from uploaded files.');
+      setErrorMeta({
+        canRetry: true,
+        canFallbackLocal:
+          err instanceof VisionApiError
+            ? err.canFallbackLocal
+            : ttPrep?.kind === 'pdf',
+      });
     } finally {
       setAnalyzing(false);
       setStageText('');
     }
   };
 
+  const applyResultToReviewState = (result) => {
+    setDetected(result);
+    setRawImportData(result.rawImportData || null);
+    setReviewPracticalBatch(practicalBatch.trim().toUpperCase() || 'All');
+    setReviewTutorialBatch(tutorialBatch.trim().toUpperCase() || 'All');
+    setTypeFilter('All');
+    const cal = result.calendar;
+    setCalSemStart(result.semesterDates?.semesterStart || '');
+    setCalSemEnd(result.semesterDates?.semesterEnd || '');
+    setCalHolidays(cal?.holidays || []);
+    setCalDayOverrides(cal?.dayOverrides || []);
+    setCalEvents(cal?.events || []);
+
+    if (cal && (cal.holidays?.length || cal.dayOverrides?.length || cal.semesterStart)) {
+      setReviewTab('calendar');
+    } else {
+      setReviewTab('timetable');
+    }
+  };
+
+  const handleBatchSwitch = (nextPrac, nextTut, nextMergeTut = countTutorialsWithLectures) => {
+    setReviewPracticalBatch(nextPrac);
+    setReviewTutorialBatch(nextTut);
+    if (!rawImportData) return;
+    const rebuilt = rebuildImportedSchedule(rawImportData, {
+      practicalBatch: nextPrac === 'All' ? '' : nextPrac,
+      tutorialBatch: nextTut === 'All' ? '' : nextTut,
+      countTutorialsWithLectures: nextMergeTut,
+    });
+    if (rebuilt) {
+      setDetected(rebuilt);
+      setTypeFilter('All');
+    }
+  };
+
+  const handleLocalFallback = () => {
+    if (!preparedTimetable) return;
+    setError('');
+    setErrorMeta(null);
+    try {
+      const result = runLocalDualFallback({
+        preparedCalendar,
+        preparedTimetable,
+        selectedTimetablePages: selectedTtPages,
+        countTutorialsWithLectures,
+      });
+      applyResultToReviewState(result);
+    } catch (err) {
+      setError(err?.message || 'Local text fallback failed.');
+      setErrorMeta({ canRetry: true, canFallbackLocal: false });
+    }
+  };
+
   const togglePageSelection = (pageNumber) => {
     setError('');
-    setSelectedPages((prev) => {
-      if (prev.includes(pageNumber)) {
-        return prev.filter((p) => p !== pageNumber);
-      }
-      if (prev.length >= 4) {
-        setError('You can select up to 4 pages per AI scan to keep detection fast and accurate.');
-        return prev;
-      }
-      return [...prev, pageNumber].sort((a, b) => a - b);
-    });
+    setSelectedTtPages((prev) =>
+      prev.includes(pageNumber)
+        ? prev.filter((p) => p !== pageNumber)
+        : [...prev, pageNumber].sort((a, b) => a - b)
+    );
   };
 
   const handleToggleMergeTutorials = () => {
     const nextVal = !countTutorialsWithLectures;
     setCountTutorialsWithLectures(nextVal);
+    if (rawImportData) {
+      handleBatchSwitch(reviewPracticalBatch, reviewTutorialBatch, nextVal);
+      return;
+    }
     if (detected?.rawEntries) {
       const rematerialized = materializeSchedule(detected, {
         countTutorialsWithLectures: nextVal,
       });
-      setDetected(rematerialized);
+      setDetected({
+        ...rematerialized,
+        collisions: detected.collisions || [],
+        calendar: detected.calendar,
+      });
       setTypeFilter('All');
-    }
-  };
-
-  const handleFileChange = (e) => {
-    const file = e.target.files?.[0];
-    if (file) handlePrepareFile(file);
-    e.target.value = '';
-  };
-
-  const handleDrop = (e) => {
-    e.preventDefault();
-    setDragActive(false);
-    const file = e.dataTransfer?.files?.[0];
-    if (!file) return;
-    const lower = file.name.toLowerCase();
-    const valid =
-      file.type === 'application/pdf' ||
-      file.type.startsWith('image/') ||
-      /\.(pdf|png|jpe?g|webp)$/i.test(lower);
-
-    if (valid) {
-      handlePrepareFile(file);
-    } else {
-      setError('Please drop a .pdf timetable or a .png, .jpg, or .webp screenshot.');
     }
   };
 
   const handleTrySamplePdf = () => {
     const sampleFile = createSampleTimetablePdfFile();
-    handlePrepareFile(sampleFile, { autoAnalyze: true });
+    handlePrepareTimetable(sampleFile, { autoAnalyze: true });
   };
 
   const handleDownloadSamplePdf = () => {
@@ -237,7 +344,7 @@ export default function PdfTimetableDetectorModal({
     });
   };
 
-  const handleApplyClean = () => {
+  const handleApplyComplete = () => {
     if (!detected) return;
     const cleanSubjects = detected.subjects.map((s) => ({
       id: s.id,
@@ -245,6 +352,7 @@ export default function PdfTimetableDetectorModal({
       code: s.code,
       type: s.type,
       weight: s.weight,
+      examSlot: s.examSlot || null,
       initialAttended: 0,
       initialTotal: 0,
     }));
@@ -260,8 +368,29 @@ export default function PdfTimetableDetectorModal({
       }));
     });
 
+    const dayOverridesDict = {};
+    calDayOverrides.forEach((ovr) => {
+      if (!ovr?.date || !ovr?.followDay) return;
+      dayOverridesDict[ovr.date] = {
+        followDay: ovr.followDay,
+        label: ovr.label || `Instruction Day (${ovr.followDay} Timetable)`,
+        confidence: ovr.confidence || 'high',
+        reason: ovr.reason || null,
+      };
+    });
+
     onApplyDetected({
       ...detected,
+      semesterDates:
+        calSemStart || calSemEnd
+          ? {
+              semesterStart: calSemStart || null,
+              semesterEnd: calSemEnd || null,
+            }
+          : detected.semesterDates,
+      holidays: calHolidays,
+      dayOverrides: dayOverridesDict,
+      calendarEvents: calEvents,
       subjects: cleanSubjects,
       timetable: cleanTimetable,
     });
@@ -288,216 +417,305 @@ export default function PdfTimetableDetectorModal({
   const isWorking = preparing || analyzing;
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-[#1F2418]/40 backdrop-blur-xs">
+    <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 glass-modal-scrim">
       <motion.div
-        initial={{ opacity: 0, scale: 0.96, y: 10 }}
+        initial={{ opacity: 0, scale: 0.94, y: 16 }}
         animate={{ opacity: 1, scale: 1, y: 0 }}
-        exit={{ opacity: 0, scale: 0.96 }}
-        className="w-[calc(100%-1.5rem)] max-w-3xl max-h-[88dvh] editorial-card-elevated rounded-3xl flex flex-col overflow-hidden"
+        exit={{ opacity: 0, scale: 0.94, y: 12 }}
+        transition={{ type: 'spring', stiffness: 340, damping: 26 }}
+        className="w-[calc(100%-1.5rem)] max-w-4xl max-h-[89dvh] glass-liquid-chrome rounded-[28px] flex flex-col overflow-hidden"
       >
         {/* Sticky Header */}
-        <div className="px-5 sm:px-7 pt-5 pb-3.5 border-b border-[#E4DAC7]/75 flex items-start justify-between gap-3 shrink-0">
+        <div className="px-5 sm:px-7 pt-5 pb-3.5 border-b border-white/60 flex items-start justify-between gap-3 shrink-0">
           <div className="flex items-start gap-3 min-w-0">
-            <div className="p-2.5 rounded-2xl bg-[#4F5D2F]/12 text-[#4F5D2F] shrink-0">
-              <Sparkles className="w-5 h-5" />
+            <div className="glass-liquid-pill p-2.5 rounded-2xl text-[#3F4F24] shrink-0">
+              <ScanLine className="w-5 h-5" />
             </div>
             <div className="min-w-0">
-              <h3 className="font-display text-lg sm:text-2xl font-semibold text-[#1F2418]">
-                Universal AI Timetable Detector
+              <h3 className="font-display text-lg sm:text-2xl font-medium text-[#14190E]">
+                Dual-PDF Vision AI Importer
               </h3>
-              <p className="text-xs text-[#5C6152] mt-0.5">
-                Reads grids, merged labs, transposed tables, slot matrices, multi-column PDFs, and screenshots (.pdf, .png, .jpg, .webp).
+              <p className="text-xs text-[#434A3C] mt-0.5">
+                Scans Academic Calendars (holidays & Working Saturdays) + 1–12+ page Timetables (.pdf, .png, .jpg, .webp).
               </p>
             </div>
           </div>
           <button
             type="button"
             onClick={onClose}
-            className="p-1.5 rounded-full hover:bg-[#E4DAC7]/50 text-[#5C6152] cursor-pointer shrink-0"
+            className="glass-liquid-pill p-1.5 rounded-full text-[#434A3C] hover:text-[#14190E] cursor-pointer shrink-0"
+            aria-label="Close modal"
           >
             <X className="w-4 h-4" />
           </button>
         </div>
 
         {/* Scrollable Middle Body */}
-        <div className="p-5 sm:p-7 overflow-y-auto space-y-5 flex-1">
-          {/* File Dropzone (shown when no file prepared yet, or compact replace bar) */}
-          {!prepared ? (
-            <div
-              onDragOver={(e) => {
-                e.preventDefault();
-                setDragActive(true);
-              }}
-              onDragLeave={() => setDragActive(false)}
-              onDrop={handleDrop}
-              className={`rounded-2xl border-2 border-dashed p-5 text-center transition-colors ${
-                dragActive
-                  ? 'border-[#4F5D2F] bg-[#4F5D2F]/10'
-                  : 'border-[#E4DAC7] bg-[#F4EFE6]/70 hover:border-[#8E9B6E]'
-              }`}
-            >
-              <input
-                ref={fileInputRef}
-                type="file"
-                accept=".pdf,.png,.jpg,.jpeg,.webp,application/pdf,image/png,image/jpeg,image/webp"
-                onChange={handleFileChange}
-                className="hidden"
-              />
-
-              <div className="flex flex-col items-center gap-2.5">
-                <div className="w-11 h-11 rounded-2xl bg-[#FAF7F0] border border-[#E4DAC7] flex items-center justify-center text-[#4F5D2F]">
-                  {isWorking ? (
-                    <Loader2 className="w-5 h-5 animate-spin" />
-                  ) : (
-                    <FileUp className="w-5 h-5" />
-                  )}
-                </div>
-
-                {isWorking ? (
-                  <div className="space-y-1">
-                    <p className="text-sm font-semibold text-[#1F2418]">Preparing file…</p>
-                    <p className="text-xs text-[#5C6152]">{stageText}</p>
-                  </div>
-                ) : (
-                  <>
-                    <div>
-                      <p className="text-sm font-semibold text-[#1F2418]">
-                        Drop your timetable PDF or screenshot, or{' '}
-                        <button
-                          type="button"
-                          onClick={() => fileInputRef.current?.click()}
-                          className="text-[#4F5D2F] underline underline-offset-2 hover:text-[#3A4620] cursor-pointer"
-                        >
-                          browse file
-                        </button>
-                      </p>
-                      <p className="text-[11px] text-[#5C6152] mt-0.5">
-                        Accepts PDF, PNG, JPG, or WEBP. Uses secure server-side Gemini Vision AI with automatic local PDF fallback.
-                      </p>
-                    </div>
-
-                    <div className="flex flex-wrap items-center justify-center gap-2 pt-1">
-                      <button
-                        type="button"
-                        onClick={handleTrySamplePdf}
-                        className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full bg-[#4F5D2F] text-[#FAF7F0] text-xs font-semibold hover:bg-[#3A4620] cursor-pointer"
-                      >
-                        <Sparkles className="w-3.5 h-3.5" />
-                        <span>Try Sample B.Tech PDF</span>
-                      </button>
-                      <button
-                        type="button"
-                        onClick={handleDownloadSamplePdf}
-                        className="inline-flex items-center gap-1.5 px-3 py-2 rounded-full bg-[#FAF7F0] border border-[#E4DAC7] text-xs font-medium text-[#3A4620] hover:border-[#4F5D2F] cursor-pointer"
-                      >
-                        <Download className="w-3.5 h-3.5" />
-                        <span>Download Sample PDF</span>
-                      </button>
-                    </div>
-                  </>
-                )}
-              </div>
-            </div>
-          ) : (
+        <div className="p-5 sm:p-6 overflow-y-auto flex-1 space-y-4">
+          {!detected ? (
             <div className="space-y-4">
-              {/* Prepared File Header + Change File */}
-              <div className="p-3.5 rounded-2xl bg-[#F4EFE6]/85 border border-[#E4DAC7] flex flex-wrap items-center justify-between gap-2.5">
-                <div className="flex items-center gap-2.5 min-w-0">
-                  <div className="w-9 h-9 rounded-xl bg-[#4F5D2F]/12 text-[#4F5D2F] flex items-center justify-center shrink-0">
-                    {prepared.kind === 'image' ? (
-                      <ImageIcon className="w-4 h-4" />
-                    ) : (
-                      <FileUp className="w-4 h-4" />
-                    )}
-                  </div>
-                  <div className="min-w-0">
-                    <p className="text-xs font-semibold text-[#1F2418] truncate">
-                      {prepared.fileName}
+              {/* Dual Dropzones Grid */}
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                {/* Dropzone 1: Academic Calendar */}
+                <div
+                  onDragOver={(e) => {
+                    e.preventDefault();
+                    setCalDragActive(true);
+                  }}
+                  onDragLeave={() => setCalDragActive(false)}
+                  onDrop={(e) => {
+                    e.preventDefault();
+                    setCalDragActive(false);
+                    const f = e.dataTransfer?.files?.[0];
+                    if (f) handlePrepareCalendar(f);
+                  }}
+                  className={`rounded-2xl border-2 border-dashed p-5 transition-all flex flex-col justify-between gap-3 ${
+                    calDragActive
+                      ? 'border-[#3F4F24] bg-[#3F4F24]/10'
+                      : preparedCalendar
+                      ? 'border-[#3F4F24]/60 bg-white/55'
+                      : 'border-[#D5C9B4] bg-white/35'
+                  }`}
+                >
+                  <div className="space-y-1.5">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#3F4F24]">
+                        <CalendarDays className="w-4 h-4" />
+                        <span>1. Academic Calendar</span>
+                      </span>
+                      <span className="text-[10px] font-medium text-[#7A7E6E]">
+                        Optional · Recommended
+                      </span>
+                    </div>
+                    <p className="text-xs text-[#434A3C]">
+                      Extracts semester start, last teaching date, holidays, mid-sem breaks, and Working Saturday overrides.
                     </p>
-                    <p className="text-[11px] text-[#5C6152] font-mono-num">
-                      {prepared.kind === 'image'
-                        ? 'Image Screenshot · Compressed to ≤1600px JPEG'
-                        : `${prepared.totalPages} PDF page${prepared.totalPages === 1 ? '' : 's'} · ${selectedPages.length}/4 selected`}
-                    </p>
                   </div>
-                </div>
 
-                <div className="flex items-center gap-2">
+                  {preparedCalendar ? (
+                    <div className="glass-liquid-inset p-3 rounded-xl flex items-center justify-between gap-2">
+                      <div className="min-w-0">
+                        <p className="text-xs font-semibold text-[#14190E] truncate">
+                          {preparedCalendar.fileName}
+                        </p>
+                        <p className="text-[11px] font-mono-num text-[#3F4F24]">
+                          {preparedCalendar.totalPages} page(s) ready
+                        </p>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => setPreparedCalendar(null)}
+                        className="text-xs text-[#AE422B] hover:underline shrink-0 cursor-pointer"
+                      >
+                        Remove
+                      </button>
+                    </div>
+                  ) : (
+                    <button
+                      type="button"
+                      disabled={isWorking}
+                      onClick={() => calendarInputRef.current?.click()}
+                      className="glass-liquid-pill w-full py-2.5 px-3 rounded-xl text-xs font-semibold text-[#2E3B18] inline-flex items-center justify-center gap-1.5 cursor-pointer"
+                    >
+                      <FileUp className="w-3.5 h-3.5" />
+                      <span>Upload Calendar PDF / Image</span>
+                    </button>
+                  )}
+
                   <input
-                    ref={fileInputRef}
+                    ref={calendarInputRef}
                     type="file"
-                    accept=".pdf,.png,.jpg,.jpeg,.webp,application/pdf,image/png,image/jpeg,image/webp"
-                    onChange={handleFileChange}
+                    accept="application/pdf,.pdf,image/png,image/jpeg,image/webp,.png,.jpg,.jpeg,.webp"
+                    onChange={(e) => {
+                      const f = e.target.files?.[0];
+                      if (f) handlePrepareCalendar(f);
+                      e.target.value = '';
+                    }}
                     className="hidden"
                   />
-                  <button
-                    type="button"
-                    disabled={isWorking}
-                    onClick={() => fileInputRef.current?.click()}
-                    className="px-3 py-1.5 rounded-full bg-[#FAF7F0] border border-[#E4DAC7] text-xs font-semibold text-[#3A4620] hover:border-[#4F5D2F] cursor-pointer disabled:opacity-50"
-                  >
-                    Change File
-                  </button>
+                </div>
+
+                {/* Dropzone 2: Weekly Timetable */}
+                <div
+                  onDragOver={(e) => {
+                    e.preventDefault();
+                    setTtDragActive(true);
+                  }}
+                  onDragLeave={() => setTtDragActive(false)}
+                  onDrop={(e) => {
+                    e.preventDefault();
+                    setTtDragActive(false);
+                    const f = e.dataTransfer?.files?.[0];
+                    if (f) handlePrepareTimetable(f);
+                  }}
+                  className={`rounded-2xl border-2 border-dashed p-5 transition-all flex flex-col justify-between gap-3 ${
+                    ttDragActive
+                      ? 'border-[#3F4F24] bg-[#3F4F24]/10'
+                      : preparedTimetable
+                      ? 'border-[#3F4F24]/60 bg-white/55'
+                      : 'border-[#D5C9B4] bg-white/35'
+                  }`}
+                >
+                  <div className="space-y-1.5">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#14190E]">
+                        <Layers className="w-4 h-4 text-[#3F4F24]" />
+                        <span>2. Weekly Timetable *</span>
+                      </span>
+                      <span className="text-[10px] font-medium text-[#3F4F24]">
+                        1–12+ pages chunked
+                      </span>
+                    </div>
+                    <p className="text-xs text-[#434A3C]">
+                      Reads multi-page grid PDFs, slot matrices, multi-column lists, and screenshots.
+                    </p>
+                  </div>
+
+                  {preparedTimetable ? (
+                    <div className="glass-liquid-inset p-3 rounded-xl flex items-center justify-between gap-2">
+                      <div className="min-w-0">
+                        <p className="text-xs font-semibold text-[#14190E] truncate">
+                          {preparedTimetable.fileName}
+                        </p>
+                        <p className="text-[11px] font-mono-num text-[#3F4F24]">
+                          {preparedTimetable.totalPages} page(s) · {selectedTtPages.length} selected
+                        </p>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setPreparedTimetable(null);
+                          setSelectedTtPages([]);
+                        }}
+                        className="text-xs text-[#AE422B] hover:underline shrink-0 cursor-pointer"
+                      >
+                        Change
+                      </button>
+                    </div>
+                  ) : (
+                    <div className="space-y-2">
+                      <button
+                        type="button"
+                        disabled={isWorking}
+                        onClick={() => timetableInputRef.current?.click()}
+                        className="glass-jewel-olive w-full py-2.5 px-3 rounded-xl text-xs font-semibold inline-flex items-center justify-center gap-1.5 cursor-pointer"
+                      >
+                        <FileUp className="w-3.5 h-3.5" />
+                        <span>Upload Timetable PDF / Screenshot</span>
+                      </button>
+                      <div className="flex items-center justify-center gap-3 text-[11px]">
+                        <button
+                          type="button"
+                          onClick={handleTrySamplePdf}
+                          className="text-[#3F4F24] font-semibold underline underline-offset-2 cursor-pointer"
+                        >
+                          Try Sample PDF
+                        </button>
+                        <button
+                          type="button"
+                          onClick={handleDownloadSamplePdf}
+                          className="text-[#434A3C] inline-flex items-center gap-1 hover:text-[#14190E] cursor-pointer"
+                        >
+                          <Download className="w-3 h-3" />
+                          <span>Download Sample</span>
+                        </button>
+                      </div>
+                    </div>
+                  )}
+
+                  <input
+                    ref={timetableInputRef}
+                    type="file"
+                    accept="application/pdf,.pdf,image/png,image/jpeg,image/webp,.png,.jpg,.jpeg,.webp"
+                    onChange={(e) => {
+                      const f = e.target.files?.[0];
+                      if (f) handlePrepareTimetable(f);
+                      e.target.value = '';
+                    }}
+                    className="hidden"
+                  />
                 </div>
               </div>
 
-              {/* Page Picker (shown prominently for >2 pages, compact thumbnail strip for <=2 pages) */}
-              {prepared.pages.length > 0 && !detected && (
-                <div className="space-y-2">
-                  <div className="flex items-center justify-between gap-2">
-                    <p className="text-xs font-semibold text-[#3A4620]">
-                      {prepared.pages.length > 2
-                        ? 'Select up to 4 pages containing your schedule & course legend'
-                        : 'Page Preview'}
-                    </p>
-                    {prepared.pages.length > 2 && (
-                      <span className="font-mono-num text-[11px] text-[#5C6152]">
-                        {selectedPages.length} / 4 selected
-                      </span>
-                    )}
-                  </div>
+              {/* 3-Field Compact Section & Batch Filter */}
+              <div className="glass-liquid-inset p-4 rounded-2xl space-y-2.5">
+                <div className="flex items-center gap-2 text-xs font-semibold text-[#14190E]">
+                  <Filter className="w-3.5 h-3.5 text-[#3F4F24]" />
+                  <span>Section & Batch Filter (optional — isolates your classes in multi-batch PDFs)</span>
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                  <input
+                    type="text"
+                    placeholder="Section (e.g. CSE-R, Sec A)"
+                    value={section}
+                    onChange={(e) => setSection(e.target.value)}
+                    className="glass-liquid-pill px-3 py-2 rounded-xl text-sm"
+                  />
+                  <input
+                    type="text"
+                    placeholder="Practical Batch (e.g. P2)"
+                    value={practicalBatch}
+                    onChange={(e) => setPracticalBatch(e.target.value)}
+                    className="glass-liquid-pill px-3 py-2 rounded-xl text-sm"
+                  />
+                  <input
+                    type="text"
+                    placeholder="Tutorial Batch (e.g. T2)"
+                    value={tutorialBatch}
+                    onChange={(e) => setTutorialBatch(e.target.value)}
+                    className="glass-liquid-pill px-3 py-2 rounded-xl text-sm"
+                  />
+                </div>
+              </div>
 
-                  <div
-                    className={`grid gap-2.5 ${
-                      prepared.pages.length === 1
-                        ? 'grid-cols-1 max-w-[240px]'
-                        : prepared.pages.length === 2
-                        ? 'grid-cols-2 max-w-md'
-                        : 'grid-cols-2 sm:grid-cols-4'
-                    }`}
-                  >
-                    {prepared.pages.map((pg) => {
-                      const isSel = selectedPages.includes(pg.pageNumber);
+              {/* Timetable Page Picker (when >1 page PDF) */}
+              {preparedTimetable?.kind === 'pdf' && preparedTimetable.pages.length > 1 && (
+                <div className="glass-liquid-inset p-4 rounded-2xl space-y-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <p className="text-xs font-semibold text-[#14190E]">
+                      Timetable Pages ({selectedTtPages.length} of {preparedTimetable.pages.length} selected · processed automatically in 2-page chunks)
+                    </p>
+                    <div className="flex items-center gap-2 text-[11px]">
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setSelectedTtPages(preparedTimetable.pages.map((p) => p.pageNumber))
+                        }
+                        className="font-semibold text-[#3F4F24] hover:underline cursor-pointer"
+                      >
+                        Select All
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setSelectedTtPages([])}
+                        className="text-[#434A3C] hover:underline cursor-pointer"
+                      >
+                        Clear
+                      </button>
+                    </div>
+                  </div>
+                  <div className="grid grid-cols-3 sm:grid-cols-6 gap-2">
+                    {preparedTimetable.pages.map((p) => {
+                      const isSelected = selectedTtPages.includes(p.pageNumber);
                       return (
                         <button
-                          key={pg.pageNumber}
+                          key={p.pageNumber}
                           type="button"
-                          disabled={prepared.pages.length <= 2}
-                          onClick={() => togglePageSelection(pg.pageNumber)}
-                          className={`group relative rounded-xl overflow-hidden border-2 text-left transition-all ${
-                            isSel
-                              ? 'border-[#4F5D2F] ring-2 ring-[#4F5D2F]/25'
-                              : 'border-[#E4DAC7] opacity-75 hover:opacity-100'
-                          } ${prepared.pages.length > 2 ? 'cursor-pointer' : 'cursor-default'}`}
+                          onClick={() => togglePageSelection(p.pageNumber)}
+                          className={`relative rounded-xl overflow-hidden border-2 transition-all text-left cursor-pointer ${
+                            isSelected
+                              ? 'border-[#3F4F24] ring-2 ring-[#3F4F24]/20 bg-white'
+                              : 'border-[#E4DAC7] bg-white/60 opacity-65 hover:opacity-100'
+                          }`}
                         >
                           <img
-                            src={pg.previewUrl}
-                            alt={`Page ${pg.pageNumber}`}
-                            className="w-full h-28 sm:h-32 object-cover object-top bg-white"
+                            src={p.previewUrl}
+                            alt={`Page ${p.pageNumber}`}
+                            className="w-full h-24 object-cover object-top bg-white"
                           />
-                          <div className="px-2 py-1 bg-[#FAF7F0] border-t border-[#E4DAC7] flex items-center justify-between text-[11px] font-mono-num">
-                            <span className="font-semibold text-[#1F2418]">
-                              Page {pg.pageNumber}
-                            </span>
-                            <span
-                              className={`w-4 h-4 rounded-full flex items-center justify-center text-[10px] font-bold ${
-                                isSel
-                                  ? 'bg-[#4F5D2F] text-[#FAF7F0]'
-                                  : 'bg-[#E4DAC7] text-[#5C6152]'
-                              }`}
-                            >
-                              {isSel ? '✓' : ''}
-                            </span>
+                          <div className="px-1.5 py-1 flex items-center justify-between text-[10px] font-mono-num bg-white/90">
+                            <span>Pg {p.pageNumber}</span>
+                            {isSelected && <CheckCircle2 className="w-3 h-3 text-[#3F4F24]" />}
                           </div>
                         </button>
                       );
@@ -506,385 +724,623 @@ export default function PdfTimetableDetectorModal({
                 </div>
               )}
 
-              {/* Optional Section / Batch Filter + Analyze with AI CTA */}
-              {!detected && (
-                <div className="p-4 rounded-2xl bg-[#FAF7F0] border border-[#E4DAC7] space-y-3">
+              {/* Analyze CTA + Live Progress */}
+              <button
+                type="button"
+                disabled={isWorking || !preparedTimetable || selectedTtPages.length === 0}
+                onClick={() => runDualAnalysis()}
+                className="glass-jewel-olive w-full inline-flex items-center justify-center gap-2 px-5 py-3 rounded-2xl text-sm font-semibold transition-all disabled:opacity-55 cursor-pointer"
+              >
+                {isWorking ? (
+                  <>
+                    <Loader2 className="w-4 h-4 animate-spin" />
+                    <span>{stageText || 'Analyzing with Vision AI…'}</span>
+                  </>
+                ) : (
+                  <>
+                    <ScanLine className="w-4 h-4" />
+                    <span>
+                      Analyze {preparedCalendar ? 'Calendar & Timetable' : 'Timetable'} with Vision AI
+                    </span>
+                  </>
+                )}
+              </button>
+            </div>
+          ) : (
+            /* Dual-Tab Review View */
+            <div className="space-y-4">
+              {/* Top Mode Banner & Warnings */}
+              <div className="glass-liquid-inset rounded-2xl p-3.5 flex flex-wrap items-center justify-between gap-2.5">
+                <div className="flex items-start gap-2.5">
+                  <CheckCircle2 className="w-4 h-4 text-[#3F4F24] shrink-0 mt-0.5" />
                   <div>
-                    <label className="flex items-center gap-1.5 text-xs font-semibold text-[#3A4620] mb-1.5">
-                      <Filter className="w-3.5 h-3.5 text-[#4F5D2F]" />
-                      <span>Your Section / Batch (optional — e.g. CSE-R, P2, T2)</span>
-                    </label>
-                    <input
-                      type="text"
-                      placeholder="e.g., CSE-R, P2, T2 (leave blank if single-section timetable)"
-                      value={studentFilter}
-                      onChange={(e) => setStudentFilter(e.target.value)}
-                      className="w-full px-3.5 py-2.5 rounded-xl bg-[#F4EFE6]/80 border border-[#E4DAC7] text-xs focus:outline-none focus:border-[#4F5D2F]"
-                    />
+                    <p className="text-xs font-semibold text-[#14190E]">
+                      {detected.strategy} · {detected.subjects.length} courses · {totalSessions} weekly slots
+                      {calDayOverrides.length > 0 ? ` · ${calDayOverrides.length} Working Saturdays` : ''}
+                    </p>
+                    {detected.fallbackNotice && (
+                      <p className="text-[11px] text-[#8E5B12] mt-0.5">{detected.fallbackNotice}</p>
+                    )}
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setDetected(null);
+                    setRawImportData(null);
+                  }}
+                  className="glass-liquid-pill px-3 py-1 rounded-full text-[11px] font-semibold text-[#3F4F24] cursor-pointer"
+                >
+                  Re-upload
+                </button>
+              </div>
+
+              {/* Live Interactive Batch Filter (Practical P1–P4 + Tutorial T1–T4) */}
+              {rawImportData && (
+                <div className="glass-liquid-inset p-3.5 rounded-2xl space-y-2.5">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#14190E]">
+                      <Filter className="w-3.5 h-3.5 text-[#3F4F24]" />
+                      <span>Instant Batch Filter (switches live without re-scanning)</span>
+                    </span>
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <span className="text-[11px] font-semibold text-[#434A3C] mr-1">
+                        Practical:
+                      </span>
+                      {['All', 'P1', 'P2', 'P3', 'P4'].map((b) => (
+                        <button
+                          key={b}
+                          type="button"
+                          onClick={() => handleBatchSwitch(b, reviewTutorialBatch)}
+                          className={`px-2.5 py-1 rounded-full text-[11px] font-mono-num font-semibold cursor-pointer transition-all ${
+                            reviewPracticalBatch === b
+                              ? 'glass-jewel-olive'
+                              : 'glass-liquid-pill text-[#434A3C] hover:text-[#14190E]'
+                          }`}
+                        >
+                          {b}
+                        </button>
+                      ))}
+                    </div>
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <span className="text-[11px] font-semibold text-[#434A3C] mr-1">
+                        Tutorial:
+                      </span>
+                      {['All', 'T1', 'T2', 'T3', 'T4'].map((b) => (
+                        <button
+                          key={b}
+                          type="button"
+                          onClick={() => handleBatchSwitch(reviewPracticalBatch, b)}
+                          className={`px-2.5 py-1 rounded-full text-[11px] font-mono-num font-semibold cursor-pointer transition-all ${
+                            reviewTutorialBatch === b
+                              ? 'glass-jewel-olive'
+                              : 'glass-liquid-pill text-[#434A3C] hover:text-[#14190E]'
+                          }`}
+                        >
+                          {b}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                </div>
+              )}
+
+              {/* Slot Collision / Conflict Guard Banner */}
+              {detected.collisions?.length > 0 && (
+                <div className="p-3.5 rounded-2xl bg-[#B5741A]/14 border border-[#B5741A]/45 flex items-start gap-2.5 text-xs text-[#7A5114]">
+                  <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5 text-[#B5741A]" />
+                  <div>
+                    <p className="font-semibold">
+                      Multiple batches detected in the same time slot ({detected.collisions[0]}).
+                    </p>
+                    <p className="text-[11px] mt-0.5">
+                      Select your Practical & Tutorial batch above so only your classes are imported.
+                    </p>
+                  </div>
+                </div>
+              )}
+
+              {detected.warnings?.length > 0 && (
+                <div className="p-3 rounded-2xl bg-[#B5741A]/12 border border-[#B5741A]/35 space-y-1 text-xs text-[#7A5114]">
+                  {detected.warnings.map((w, i) => (
+                    <p key={i} className="flex items-start gap-1.5">
+                      <AlertTriangle className="w-3.5 h-3.5 shrink-0 mt-0.5" />
+                      <span>{w}</span>
+                    </p>
+                  ))}
+                  {detected.detectedBatchesOrSections?.length > 0 && (
+                    <div className="flex flex-wrap items-center gap-1.5 pt-1">
+                      <span className="text-[11px] font-semibold">Quick filter:</span>
+                      {detected.detectedBatchesOrSections.slice(0, 8).map((b) => (
+                        <button
+                          key={b}
+                          type="button"
+                          onClick={() => {
+                            setSection(b);
+                            runDualAnalysis();
+                          }}
+                          className="glass-liquid-pill px-2 py-0.5 rounded-full text-[10px] font-mono-num text-[#14190E] cursor-pointer"
+                        >
+                          <RefreshCw className="w-2.5 h-2.5 inline mr-1" />
+                          {b}
+                        </button>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {/* Dual-Tab Switcher */}
+              <div className="glass-liquid-inset p-1 rounded-full inline-flex items-center gap-1">
+                <button
+                  type="button"
+                  onClick={() => setReviewTab('calendar')}
+                  className={`inline-flex items-center gap-1.5 px-4 py-1.5 rounded-full text-xs font-semibold transition-all cursor-pointer ${
+                    reviewTab === 'calendar'
+                      ? 'glass-jewel-olive'
+                      : 'text-[#434A3C] hover:text-[#14190E]'
+                  }`}
+                >
+                  <Calendar className="w-3.5 h-3.5" />
+                  <span>
+                    Calendar & Working Saturdays ({calHolidays.length + calDayOverrides.length})
+                  </span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setReviewTab('timetable')}
+                  className={`inline-flex items-center gap-1.5 px-4 py-1.5 rounded-full text-xs font-semibold transition-all cursor-pointer ${
+                    reviewTab === 'timetable'
+                      ? 'glass-jewel-olive'
+                      : 'text-[#434A3C] hover:text-[#14190E]'
+                  }`}
+                >
+                  <BookOpen className="w-3.5 h-3.5" />
+                  <span>
+                    Timetable & Courses ({detected.subjects.length})
+                  </span>
+                </button>
+              </div>
+
+              {reviewTab === 'calendar' ? (
+                <div className="space-y-4">
+                  {/* Semester Commencement & Last Teaching Date */}
+                  <div className="glass-liquid-inset p-4 rounded-2xl grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <div>
+                      <label className="block text-[11px] font-semibold text-[#3F4F24] mb-1">
+                        Commencement of Classes
+                      </label>
+                      <input
+                        type="date"
+                        value={calSemStart}
+                        onChange={(e) => setCalSemStart(e.target.value)}
+                        className="glass-liquid-pill w-full px-3 py-2 rounded-xl text-sm font-mono-num"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[11px] font-semibold text-[#3F4F24] mb-1">
+                        Last Date of Formal Teaching
+                      </label>
+                      <input
+                        type="date"
+                        value={calSemEnd}
+                        onChange={(e) => setCalSemEnd(e.target.value)}
+                        className="glass-liquid-pill w-full px-3 py-2 rounded-xl text-sm font-mono-num"
+                      />
+                    </div>
                   </div>
 
-                  <button
-                    type="button"
-                    disabled={isWorking || selectedPages.length === 0}
-                    onClick={() => runVisionAnalysis()}
-                    className="w-full inline-flex items-center justify-center gap-2 px-5 py-3 rounded-xl bg-[#4F5D2F] hover:bg-[#3A4620] text-[#FAF7F0] text-sm font-semibold shadow-sm transition-colors disabled:opacity-60 cursor-pointer"
-                  >
-                    {analyzing ? (
-                      <>
-                        <Loader2 className="w-4 h-4 animate-spin" />
-                        <span>{stageText || 'Analyzing with Vision AI…'}</span>
-                      </>
-                    ) : (
-                      <>
-                        <Sparkles className="w-4 h-4" />
-                        <span>Analyze with AI</span>
-                      </>
+                  {/* Working Saturdays / Day Overrides Table */}
+                  <div className="glass-liquid-inset p-4 rounded-2xl space-y-3">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div>
+                        <h4 className="text-xs font-semibold text-[#14190E]">
+                          Working Saturdays & Day-Order Overrides ({calDayOverrides.length})
+                        </h4>
+                        <p className="text-[11px] text-[#434A3C]">
+                          Medium/low confidence rows are highlighted in Ochre for double-checking.
+                        </p>
+                      </div>
+                    </div>
+
+                    {calDayOverrides.length > 0 && (
+                      <div className="space-y-2 max-h-48 overflow-y-auto pr-1">
+                        {calDayOverrides.map((ovr) => {
+                          const needsCheck = ovr.confidence && ovr.confidence !== 'high';
+                          return (
+                            <div
+                              key={ovr.id}
+                              className={`p-2.5 rounded-xl border flex flex-wrap items-center justify-between gap-2 text-xs ${
+                                needsCheck
+                                  ? 'bg-[#B5741A]/12 border-[#B5741A]/45'
+                                  : 'bg-white/65 border-[#E4DAC7]'
+                              }`}
+                            >
+                              <div className="flex flex-wrap items-center gap-2 min-w-0">
+                                <input
+                                  type="date"
+                                  value={ovr.date}
+                                  onChange={(e) =>
+                                    setCalDayOverrides((prev) =>
+                                      prev.map((x) =>
+                                        x.id === ovr.id ? { ...x, date: e.target.value } : x
+                                      )
+                                    )
+                                  }
+                                  className="glass-liquid-pill px-2 py-1 rounded-lg text-xs font-mono-num"
+                                />
+                                <select
+                                  value={ovr.followDay}
+                                  onChange={(e) =>
+                                    setCalDayOverrides((prev) =>
+                                      prev.map((x) =>
+                                        x.id === ovr.id ? { ...x, followDay: e.target.value } : x
+                                      )
+                                    )
+                                  }
+                                  className="glass-liquid-pill px-2 py-1 rounded-lg text-xs font-semibold"
+                                >
+                                  {['Mon', 'Tue', 'Wed', 'Thu', 'Fri'].map((wd) => (
+                                    <option key={wd} value={wd}>
+                                      Follows {wd}
+                                    </option>
+                                  ))}
+                                </select>
+                                {needsCheck && (
+                                  <span className="text-[10px] font-semibold text-[#8E5B12]">
+                                    {ovr.reason || 'Verify date/weekday'}
+                                  </span>
+                                )}
+                              </div>
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setCalDayOverrides((prev) => prev.filter((x) => x.id !== ovr.id))
+                                }
+                                className="p-1 text-[#434A3C] hover:text-[#AE422B] cursor-pointer"
+                              >
+                                <Trash2 className="w-3.5 h-3.5" />
+                              </button>
+                            </div>
+                          );
+                        })}
+                      </div>
                     )}
-                  </button>
+
+                    {/* + Add Working Saturday */}
+                    <div className="flex flex-wrap items-center gap-2 pt-1 border-t border-white/55">
+                      <input
+                        type="date"
+                        value={newOvrDate}
+                        onChange={(e) => setNewOvrDate(e.target.value)}
+                        className="glass-liquid-pill px-2.5 py-1.5 rounded-xl text-xs font-mono-num"
+                      />
+                      <select
+                        value={newOvrFollow}
+                        onChange={(e) => setNewOvrFollow(e.target.value)}
+                        className="glass-liquid-pill px-2.5 py-1.5 rounded-xl text-xs font-semibold"
+                      >
+                        {['Mon', 'Tue', 'Wed', 'Thu', 'Fri'].map((wd) => (
+                          <option key={wd} value={wd}>
+                            Follows {wd}
+                          </option>
+                        ))}
+                      </select>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          if (!newOvrDate) return;
+                          setCalDayOverrides((prev) => [
+                            ...prev,
+                            {
+                              id: `ovr_manual_${Date.now()}`,
+                              date: newOvrDate,
+                              followDay: newOvrFollow,
+                              label: `Working Saturday (${newOvrFollow} Timetable)`,
+                              confidence: 'high',
+                            },
+                          ]);
+                        }}
+                        className="glass-liquid-pill inline-flex items-center gap-1 px-3 py-1.5 rounded-full text-xs font-semibold text-[#3F4F24] cursor-pointer"
+                      >
+                        <Plus className="w-3.5 h-3.5" />
+                        <span>Add Working Saturday</span>
+                      </button>
+                    </div>
+                  </div>
+
+                  {/* Holidays & Exam Breaks List */}
+                  <div className="glass-liquid-inset p-4 rounded-2xl space-y-3">
+                    <h4 className="text-xs font-semibold text-[#14190E]">
+                      Holidays & Mid-Sem Exam Breaks ({calHolidays.length})
+                    </h4>
+                    {calHolidays.length > 0 && (
+                      <div className="flex flex-wrap gap-2 max-h-40 overflow-y-auto">
+                        {calHolidays.map((h) => (
+                          <span
+                            key={h.id}
+                            className="glass-liquid-pill inline-flex items-center gap-1.5 px-2.5 py-1 rounded-xl text-[11px]"
+                          >
+                            <span className="font-semibold text-[#14190E]">{h.label}</span>
+                            <span className="font-mono-num text-[#434A3C]">
+                              {h.startDate === h.endDate ? h.startDate : `${h.startDate}–${h.endDate}`}
+                            </span>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setCalHolidays((prev) => prev.filter((x) => x.id !== h.id))
+                              }
+                              className="text-[#7A7E6E] hover:text-[#AE422B] cursor-pointer"
+                            >
+                              <X className="w-3 h-3" />
+                            </button>
+                          </span>
+                        ))}
+                      </div>
+                    )}
+                    <div className="flex flex-wrap items-center gap-2 pt-1 border-t border-white/55">
+                      <input
+                        type="text"
+                        placeholder="Add holiday label"
+                        value={newHolLabel}
+                        onChange={(e) => setNewHolLabel(e.target.value)}
+                        className="glass-liquid-pill px-2.5 py-1.5 rounded-xl text-xs"
+                      />
+                      <input
+                        type="date"
+                        value={newHolStart}
+                        onChange={(e) => setNewHolStart(e.target.value)}
+                        className="glass-liquid-pill px-2.5 py-1.5 rounded-xl text-xs font-mono-num"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => {
+                          if (!newHolStart) return;
+                          setCalHolidays((prev) => [
+                            ...prev,
+                            {
+                              id: `hol_manual_${Date.now()}`,
+                              label: newHolLabel.trim() || 'College Holiday',
+                              startDate: newHolStart,
+                              endDate: newHolStart,
+                              kind: 'public_holiday',
+                            },
+                          ]);
+                          setNewHolLabel('');
+                        }}
+                        className="glass-liquid-pill inline-flex items-center gap-1 px-3 py-1.5 rounded-full text-xs font-semibold text-[#3F4F24] cursor-pointer"
+                      >
+                        <Plus className="w-3.5 h-3.5" />
+                        <span>Add Holiday</span>
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              ) : (
+                /* Tab 2: Timetable & Courses */
+                <div className="space-y-4">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      {FILTER_TABS.map((tab) => (
+                        <button
+                          key={tab.id}
+                          type="button"
+                          onClick={() => setTypeFilter(tab.id)}
+                          className={`px-3 py-1 rounded-full text-xs font-semibold transition-all cursor-pointer ${
+                            typeFilter === tab.id
+                              ? 'glass-jewel-olive'
+                              : 'glass-liquid-pill text-[#434A3C]'
+                          }`}
+                        >
+                          {tab.label} ({countsByType[tab.id]})
+                        </button>
+                      ))}
+                    </div>
+
+                    <label className="glass-liquid-pill px-3 py-1.5 rounded-full inline-flex items-center gap-2 text-xs font-medium text-[#14190E] cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={countTutorialsWithLectures}
+                        onChange={handleToggleMergeTutorials}
+                      />
+                      <span>Count Tutorials with Lectures</span>
+                    </label>
+                  </div>
+
+                  {/* Courses List */}
+                  <div className="space-y-2 max-h-60 overflow-y-auto pr-1">
+                    {visibleSubjects.map((sub) => (
+                      <div
+                        key={sub.id}
+                        className={`p-3 rounded-2xl border flex flex-wrap items-center justify-between gap-2.5 ${
+                          sub.hasLowConfidence
+                            ? 'bg-[#B5741A]/12 border-[#B5741A]/40'
+                            : 'glass-liquid-inset'
+                        }`}
+                      >
+                        <div className="min-w-0 flex-1">
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <span className="font-mono-num text-[11px] font-semibold text-[#3F4F24]">
+                              {sub.code}
+                            </span>
+                            {sub.examSlot && (
+                              <span className="px-1.5 py-0.5 rounded bg-[#B5741A]/15 text-[10px] font-mono-num font-semibold text-[#8E5B12]">
+                                Slot {sub.examSlot}
+                              </span>
+                            )}
+                            {(sub.type === 'Lab' || sub.type === 'Tutorial') &&
+                              Array.isArray(sub.batches) &&
+                              sub.batches.length > 0 && (
+                                <span className="px-1.5 py-0.5 rounded bg-[#3F4F24]/12 text-[10px] font-mono-num font-semibold text-[#2E3B18]">
+                                  {sub.batches.join('/')}
+                                </span>
+                              )}
+                          </div>
+                          <input
+                            type="text"
+                            value={sub.name}
+                            onChange={(e) =>
+                              updateDetectedSubject(sub.id, { name: e.target.value })
+                            }
+                            className="w-full bg-transparent text-xs font-semibold text-[#14190E] focus:outline-none mt-0.5"
+                          />
+                        </div>
+
+                        <div className="flex items-center gap-1.5 shrink-0">
+                          {['Lecture', 'Tutorial', 'Lab'].map((t) => (
+                            <button
+                              key={t}
+                              type="button"
+                              onClick={() =>
+                                updateDetectedSubject(sub.id, {
+                                  type: t,
+                                  weight: t === 'Lab' ? Math.max(2, sub.weight) : 1,
+                                })
+                              }
+                              className={`px-2 py-1 rounded-full text-[10px] font-semibold cursor-pointer ${
+                                sub.type === t
+                                  ? 'glass-jewel-olive'
+                                  : 'glass-liquid-pill text-[#434A3C]'
+                              }`}
+                            >
+                              {t === 'Lecture' ? 'Lec' : t === 'Tutorial' ? 'Tut' : 'Lab'}
+                            </button>
+                          ))}
+
+                          <select
+                            value={sub.weight}
+                            onChange={(e) =>
+                              updateDetectedSubject(sub.id, { weight: Number(e.target.value) || 1 })
+                            }
+                            className="glass-liquid-pill px-2 py-1 rounded-full text-[10px] font-mono-num font-semibold"
+                          >
+                            {[1, 2, 3, 4].map((w) => (
+                              <option key={w} value={w}>
+                                {w}h
+                              </option>
+                            ))}
+                          </select>
+
+                          <button
+                            type="button"
+                            onClick={() => removeDetectedSubject(sub.id)}
+                            className="p-1 text-[#434A3C] hover:text-[#AE422B] cursor-pointer"
+                            title="Remove course"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+
+                  {/* Weekly Slots Summary */}
+                  <div className="glass-liquid-inset p-3.5 rounded-2xl space-y-2 max-h-48 overflow-y-auto">
+                    <p className="text-[11px] font-semibold uppercase tracking-wider text-[#434A3C]">
+                      Weekly Mon–Sat Slots ({totalSessions})
+                    </p>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                      {DAYS_MON_SAT.map((day) => {
+                        const entries = detected.timetable[day] || [];
+                        if (entries.length === 0) return null;
+                        return (
+                          <div key={day} className="glass-liquid-pill p-2.5 rounded-xl space-y-1">
+                            <p className="text-[11px] font-semibold text-[#3F4F24]">{day}</p>
+                            {entries.map((ent) => {
+                              const sub = detected.subjects.find((s) => s.id === ent.subjectId);
+                              return (
+                                <div
+                                  key={ent.id}
+                                  className="flex items-center justify-between gap-1 text-[11px]"
+                                >
+                                  <span className="truncate text-[#14190E]">
+                                    <span className="font-mono-num text-[#434A3C]">
+                                      {ent.slotLabel || ''}
+                                    </span>{' '}
+                                    · {sub?.code || 'SUB'} ({sub?.type === 'Lab' ? 'Lab' : sub?.type === 'Tutorial' ? 'Tut' : 'Lec'})
+                                    {Array.isArray(ent.batches) && ent.batches.length > 0 && (
+                                      <span className="ml-1 px-1 py-0.2 rounded bg-[#3F4F24]/12 font-mono-num text-[9px] font-semibold text-[#2E3B18]">
+                                        {ent.batches.join('/')}
+                                      </span>
+                                    )}
+                                  </span>
+                                  <button
+                                    type="button"
+                                    onClick={() => removeDetectedTimetableEntry(day, ent.id)}
+                                    className="text-[#7A7E6E] hover:text-[#AE422B] cursor-pointer shrink-0"
+                                  >
+                                    <X className="w-3 h-3" />
+                                  </button>
+                                </div>
+                              );
+                            })}
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </div>
                 </div>
               )}
             </div>
           )}
 
           {error && (
-            <div className="p-3.5 rounded-2xl bg-[#B8543B]/10 border border-[#B8543B]/35 flex items-start gap-2.5 text-xs text-[#8E3B27]">
-              <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
-              <span>{error}</span>
-            </div>
-          )}
-
-          {/* Review Section */}
-          {detected && (
-            <div className="space-y-4 pt-1">
-              {/* Fallback Inline Notice */}
-              {detected.fallbackNotice && (
-                <div className="p-3.5 rounded-2xl bg-[#C98A2E]/14 border border-[#C98A2E]/40 flex items-start gap-2.5 text-xs text-[#7A5114]">
-                  <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5 text-[#C98A2E]" />
-                  <span>{detected.fallbackNotice}</span>
-                </div>
-              )}
-
-              {/* Summary + Mode Badge + Detected Semester Dates */}
-              <div className="p-3.5 rounded-2xl bg-[#4F5D2F]/10 border border-[#4F5D2F]/30 space-y-2">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div className="flex items-center gap-2">
-                    <CheckCircle2 className="w-4 h-4 text-[#4F5D2F] shrink-0" />
-                    <span className="text-xs font-semibold text-[#1F2418]">
-                      Detected {detected.subjects.length} subjects, {detected.timeSlots.length} slots, {totalSessions} weekly sessions
-                    </span>
-                  </div>
-                  <span
-                    className={`font-mono-num text-[10px] uppercase px-2.5 py-0.5 rounded-full border font-semibold ${
-                      detected.mode === 'vision_ai'
-                        ? 'bg-[#4F5D2F] text-[#FAF7F0] border-[#3A4620]'
-                        : 'bg-[#C98A2E]/18 text-[#7A5114] border-[#C98A2E]/45'
-                    }`}
-                  >
-                    {detected.mode === 'vision_ai' ? 'Parsed with Vision AI' : 'Local Fallback'}
-                  </span>
-                </div>
-
-                {detected.semesterDates && (
-                  <div className="flex items-center gap-1.5 text-[11px] text-[#3A4620] font-mono-num">
-                    <Calendar className="w-3.5 h-3.5 text-[#4F5D2F] shrink-0" />
-                    <span>
-                      Semester dates: <strong>{detected.semesterDates.semesterStart || '—'}</strong> →{' '}
-                      <strong>{detected.semesterDates.semesterEnd || '—'}</strong> (auto-fills Step 1)
-                    </span>
-                  </div>
-                )}
+            <div className="p-3.5 rounded-2xl bg-[#AE422B]/12 border border-[#AE422B]/35 space-y-2.5 text-xs text-[#872E1B]">
+              <div className="flex items-start gap-2.5">
+                <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
+                <span className="font-medium leading-relaxed">{error}</span>
               </div>
-
-              {/* AI Warnings & Detected Batches Quick Re-scan Shortcut */}
-              {(detected.warnings?.length > 0 || detected.detectedBatchesOrSections?.length > 0) && (
-                <div className="p-3.5 rounded-2xl bg-[#C98A2E]/10 border border-[#C98A2E]/35 space-y-2.5 text-xs text-[#7A5114]">
-                  {detected.warnings?.map((w, idx) => (
-                    <div key={idx} className="flex items-start gap-2">
-                      <AlertTriangle className="w-3.5 h-3.5 shrink-0 mt-0.5 text-[#C98A2E]" />
-                      <span>{w}</span>
-                    </div>
-                  ))}
-
-                  {detected.detectedBatchesOrSections?.length > 0 && (
-                    <div className="space-y-1.5 pt-1">
-                      <p className="text-[11px] font-semibold text-[#3A4620]">
-                        Detected Batches / Sections — tap one to filter &amp; re-scan:
-                      </p>
-                      <div className="flex flex-wrap items-center gap-1.5">
-                        {detected.detectedBatchesOrSections.map((batch) => (
-                          <button
-                            key={batch}
-                            type="button"
-                            disabled={analyzing}
-                            onClick={() => {
-                              setStudentFilter(batch);
-                              runVisionAnalysis(prepared, selectedPages, batch);
-                            }}
-                            className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-mono-num font-semibold border transition-colors cursor-pointer ${
-                              studentFilter === batch
-                                ? 'bg-[#4F5D2F] text-[#FAF7F0] border-[#3A4620]'
-                                : 'bg-[#FAF7F0] text-[#3A4620] border-[#C98A2E]/45 hover:border-[#4F5D2F]'
-                            }`}
-                          >
-                            <RefreshCw className="w-3 h-3" />
-                            <span>Filter: {batch}</span>
-                          </button>
-                        ))}
-                      </div>
-                    </div>
+              {errorMeta && !isWorking && preparedTimetable && (
+                <div className="flex flex-wrap items-center gap-2 pl-6">
+                  {errorMeta.canRetry && (
+                    <button
+                      type="button"
+                      onClick={() => runDualAnalysis()}
+                      className="glass-jewel-olive inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-[11px] font-semibold cursor-pointer"
+                    >
+                      <RefreshCw className="w-3 h-3" />
+                      <span>Retry Vision AI</span>
+                    </button>
+                  )}
+                  {errorMeta.canFallbackLocal && (
+                    <button
+                      type="button"
+                      onClick={handleLocalFallback}
+                      className="glass-liquid-pill inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-[11px] font-semibold text-[#2E3B18] cursor-pointer"
+                    >
+                      <span>Try Local Text Fallback</span>
+                    </button>
                   )}
                 </div>
               )}
-
-              {/* Tutorial Merging Toggle */}
-              <div className="p-3 rounded-2xl bg-[#F4EFE6]/85 border border-[#E4DAC7] flex flex-wrap items-center justify-between gap-3">
-                <div>
-                  <p className="text-xs font-semibold text-[#1F2418]">
-                    Count Tutorials together with Lectures
-                  </p>
-                  <p className="text-[11px] text-[#5C6152]">
-                    {countTutorialsWithLectures
-                      ? 'Tutorials share the Lecture attendance bucket (Labs stay separate with ≥2h weight).'
-                      : 'Lectures, Tutorials, and Labs are tracked separately for strict per-subject 75% accuracy.'}
-                  </p>
-                </div>
-                <button
-                  type="button"
-                  onClick={handleToggleMergeTutorials}
-                  className={`px-3.5 py-1.5 rounded-full text-xs font-semibold border transition-colors cursor-pointer shrink-0 ${
-                    countTutorialsWithLectures
-                      ? 'bg-[#4F5D2F] text-[#FAF7F0] border-[#3A4620]'
-                      : 'bg-[#FAF7F0] text-[#3A4620] border-[#E4DAC7] hover:border-[#4F5D2F]'
-                  }`}
-                >
-                  {countTutorialsWithLectures ? 'Merged with Lectures' : 'Keep Separate (Recommended)'}
-                </button>
-              </div>
-
-              {/* Group / Filter Tabs + Detected Courses */}
-              <div className="space-y-2.5">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div className="flex items-center gap-1.5 text-xs font-semibold text-[#3A4620]">
-                    <BookOpen className="w-3.5 h-3.5" />
-                    <span>Review &amp; Edit Detected Subjects</span>
-                  </div>
-
-                  <div className="flex flex-wrap items-center gap-1">
-                    {FILTER_TABS.map((tab) => {
-                      const active = typeFilter === tab.id;
-                      return (
-                        <button
-                          key={tab.id}
-                          type="button"
-                          onClick={() => setTypeFilter(tab.id)}
-                          className={`px-2.5 py-1 rounded-full text-[11px] font-semibold border transition-colors cursor-pointer ${
-                            active
-                              ? 'bg-[#4F5D2F] text-[#FAF7F0] border-[#3A4620]'
-                              : 'bg-[#FAF7F0] text-[#5C6152] border-[#E4DAC7] hover:border-[#4F5D2F]'
-                          }`}
-                        >
-                          {tab.label} ({countsByType[tab.id]})
-                        </button>
-                      );
-                    })}
-                  </div>
-                </div>
-
-                <div className="space-y-2 max-h-56 overflow-y-auto pr-1">
-                  {visibleSubjects.map((sub) => {
-                    const isFlagged = sub.hasLowConfidence || (sub.confidence && sub.confidence !== 'high');
-                    return (
-                      <div
-                        key={sub.id}
-                        className={`flex flex-col gap-1.5 p-2.5 rounded-xl border ${
-                          isFlagged
-                            ? 'bg-[#C98A2E]/12 border-[#C98A2E]/45'
-                            : 'bg-[#F4EFE6]/80 border-[#E4DAC7]'
-                        }`}
-                      >
-                        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-                          <div className="flex items-center gap-2 flex-1 min-w-0">
-                            <input
-                              type="text"
-                              value={sub.code}
-                              onChange={(e) =>
-                                updateDetectedSubject(sub.id, { code: e.target.value.toUpperCase() })
-                              }
-                              className="w-24 shrink-0 px-2 py-1.5 rounded-lg bg-[#FAF7F0] border border-[#E4DAC7] text-xs font-mono-num"
-                              title="Course Code"
-                            />
-                            <input
-                              type="text"
-                              value={sub.name}
-                              onChange={(e) =>
-                                updateDetectedSubject(sub.id, { name: e.target.value })
-                              }
-                              className="flex-1 min-w-0 px-2.5 py-1.5 rounded-lg bg-[#FAF7F0] border border-[#E4DAC7] text-xs"
-                              title="Course Name"
-                            />
-                          </div>
-
-                          <div className="flex items-center justify-between sm:justify-end gap-2 shrink-0">
-                            {/* One-click Type Toggle */}
-                            <div className="inline-flex rounded-lg border border-[#E4DAC7] bg-[#FAF7F0] p-0.5">
-                              {['Lecture', 'Tutorial', 'Lab'].map((t) => (
-                                <button
-                                  key={t}
-                                  type="button"
-                                  onClick={() =>
-                                    updateDetectedSubject(sub.id, {
-                                      type: t,
-                                      weight: t === 'Lab' ? Math.max(2, sub.weight) : 1,
-                                    })
-                                  }
-                                  className={`px-2 py-1 rounded-md text-[10px] font-semibold transition-colors cursor-pointer ${
-                                    sub.type === t
-                                      ? 'bg-[#4F5D2F] text-[#FAF7F0]'
-                                      : 'text-[#5C6152] hover:text-[#1F2418]'
-                                  }`}
-                                >
-                                  {t}
-                                </button>
-                              ))}
-                            </div>
-
-                            {/* Quick Weight Selector (1h | 2h | 3h) */}
-                            <div className="inline-flex rounded-lg border border-[#E4DAC7] bg-[#FAF7F0] p-0.5">
-                              {[1, 2, 3].map((w) => (
-                                <button
-                                  key={w}
-                                  type="button"
-                                  onClick={() => updateDetectedSubject(sub.id, { weight: w })}
-                                  className={`px-1.5 py-1 rounded-md text-[10px] font-mono-num font-semibold transition-colors cursor-pointer ${
-                                    sub.weight === w
-                                      ? 'bg-[#C98A2E] text-[#FAF7F0]'
-                                      : 'text-[#5C6152] hover:text-[#1F2418]'
-                                  }`}
-                                >
-                                  {w}h
-                                </button>
-                              ))}
-                            </div>
-
-                            <button
-                              type="button"
-                              onClick={() => removeDetectedSubject(sub.id)}
-                              className="p-1.5 rounded-lg text-[#5C6152] hover:text-[#B8543B] cursor-pointer"
-                              title="Remove detected course"
-                            >
-                              <Trash2 className="w-3.5 h-3.5" />
-                            </button>
-                          </div>
-                        </div>
-
-                        {isFlagged && (
-                          <p className="text-[11px] text-[#7A5114] flex items-center gap-1.5">
-                            <AlertTriangle className="w-3 h-3 shrink-0 text-[#C98A2E]" />
-                            <span>
-                              Check {sub.confidence} confidence match
-                              {sub.reasons?.length ? `: ${sub.reasons[0]}` : '.'}
-                            </span>
-                          </p>
-                        )}
-                      </div>
-                    );
-                  })}
-                </div>
-              </div>
-
-              {/* Weekly Slots Preview (with individual delete + medium/low confidence highlight) */}
-              <div className="space-y-2">
-                <div className="flex items-center gap-1.5 text-xs font-semibold text-[#3A4620]">
-                  <Layers className="w-3.5 h-3.5" />
-                  <span>Detected Weekly Schedule Preview</span>
-                </div>
-                <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-2 max-h-48 overflow-y-auto pr-1">
-                  {DAYS_MON_SAT.map((day) => {
-                    const entries = detected.timetable[day] || [];
-                    const subMap = Object.fromEntries(detected.subjects.map((s) => [s.id, s]));
-                    const slotMap = Object.fromEntries(detected.timeSlots.map((s) => [s.id, s]));
-                    return (
-                      <div
-                        key={day}
-                        className="p-2.5 rounded-xl bg-[#FAF7F0] border border-[#E4DAC7] space-y-1.5"
-                      >
-                        <p className="text-[11px] font-semibold text-[#3A4620]">{day}</p>
-                        {entries.length === 0 ? (
-                          <p className="text-[10px] text-[#5C6152]">No classes</p>
-                        ) : (
-                          entries.map((entry) => {
-                            const sub = subMap[entry.subjectId];
-                            const slot = slotMap[entry.slotId];
-                            const w = sub?.weight || entry.durationSlots || 1;
-                            const isWarn = entry.confidence && entry.confidence !== 'high';
-                            return (
-                              <div
-                                key={entry.id}
-                                className={`flex items-center justify-between gap-1.5 px-1.5 py-1 rounded-lg border ${
-                                  isWarn
-                                    ? 'bg-[#C98A2E]/12 border-[#C98A2E]/45 text-[#7A5114]'
-                                    : 'bg-[#F4EFE6]/60 border-transparent text-[#1F2418]'
-                                }`}
-                                title={entry.reason || undefined}
-                              >
-                                <p className="text-[10px] font-mono-num truncate">
-                                  {slot?.startTime || ''} · <strong>{sub?.code}</strong>{' '}
-                                  <span className="text-[#5C6152]">
-                                    ({sub?.type?.slice(0, 3)}
-                                    {w > 1 ? ` · ${w}h` : ''})
-                                  </span>
-                                </p>
-                                <button
-                                  type="button"
-                                  onClick={() => removeDetectedTimetableEntry(day, entry.id)}
-                                  className="text-[#8A8D80] hover:text-[#B8543B] shrink-0 cursor-pointer"
-                                  title="Remove session"
-                                >
-                                  <X className="w-3 h-3" />
-                                </button>
-                              </div>
-                            );
-                          })
-                        )}
-                      </div>
-                    );
-                  })}
-                </div>
-              </div>
             </div>
           )}
         </div>
 
-        {/* Sticky Footer Actions */}
-        <div className="px-5 sm:px-7 py-3.5 border-t border-[#E4DAC7] bg-[#FAF7F0]/90 flex flex-wrap items-center justify-between gap-2 shrink-0">
-          {detected ? (
-            <button
-              type="button"
-              onClick={() => setDetected(null)}
-              className="px-3.5 py-2 rounded-xl text-xs font-semibold text-[#3A4620] bg-[#F4EFE6] border border-[#E4DAC7] hover:border-[#4F5D2F] cursor-pointer"
-            >
-              ← Re-pick Pages / Batch
-            </button>
-          ) : (
-            <div />
-          )}
-
+        {/* Sticky Footer */}
+        <div className="px-5 sm:px-7 py-3.5 border-t border-white/60 flex items-center justify-between gap-3 shrink-0">
+          <span className="text-[11px] text-[#434A3C] hidden sm:inline">
+            {detected
+              ? 'Review tabs above, then apply everything cleanly.'
+              : 'Supports dense institutional PDFs & phone screenshots.'}
+          </span>
           <div className="flex items-center gap-2 ml-auto">
             <button
               type="button"
               onClick={onClose}
-              className="px-4 py-2.5 sm:py-2 rounded-xl text-xs font-medium text-[#5C6152] hover:bg-[#E4DAC7]/40 cursor-pointer"
+              className="glass-liquid-pill px-4 py-2 rounded-full text-xs font-semibold text-[#434A3C] cursor-pointer"
             >
               Cancel
             </button>
             {detected && (
               <button
                 type="button"
-                onClick={handleApplyClean}
-                className="inline-flex items-center justify-center gap-1.5 px-5 py-2.5 rounded-xl bg-[#4F5D2F] text-[#FAF7F0] text-xs font-semibold hover:bg-[#3A4620] shadow-sm cursor-pointer"
+                onClick={handleApplyComplete}
+                className="glass-jewel-olive px-5 py-2 rounded-full text-xs sm:text-sm font-semibold cursor-pointer"
               >
-                <CheckCircle2 className="w-4 h-4 shrink-0" />
-                <span>Apply Detected Timetable</span>
+                Apply Complete Semester Schedule
               </button>
             )}
           </div>

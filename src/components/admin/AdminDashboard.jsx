@@ -16,6 +16,11 @@ import {
   Info,
   Database,
   Trash2,
+  Megaphone,
+  Pin,
+  Pencil,
+  Send,
+  CalendarPlus,
 } from 'lucide-react';
 import {
   collection,
@@ -28,7 +33,16 @@ import {
 } from 'firebase/firestore';
 import { db } from '../../firebase';
 import { getSubjectWiseSummary, STATUS_COLORS } from '../../utils/attendanceMath';
-import { toLocalISO } from '../../utils/dateUtils';
+import { addDays, formatPrettyDate, getTodayLocal } from '../../utils/dateUtils';
+import {
+  createNotice,
+  deleteNotice,
+  formatRelativeTime,
+  isNoticeExpired,
+  NOTICE_CATEGORIES,
+  NOTICE_PRIORITIES,
+  updateNotice,
+} from '../../utils/noticesService';
 
 function parseLastUpdatedMs(val) {
   if (!val) return 0;
@@ -56,7 +70,13 @@ function escapeCsvCell(val) {
   return str;
 }
 
-export default function AdminDashboard({ adminUid = '' }) {
+export default function AdminDashboard({
+  adminUid = '',
+  adminName = 'Administrator',
+  notices = [],
+  onShowToast = null,
+}) {
+  const [adminView, setAdminView] = useState('roster'); // 'roster' | 'notices'
   const [rows, setRows] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
@@ -68,6 +88,28 @@ export default function AdminDashboard({ adminUid = '' }) {
   const [copiedRules, setCopiedRules] = useState(false);
   const [seeding, setSeeding] = useState(false);
 
+  // Broadcast Notices composer state
+  const todayIso = getTodayLocal();
+  const [editingNoticeId, setEditingNoticeId] = useState(null);
+  const [noticeTitle, setNoticeTitle] = useState('');
+  const [noticeBody, setNoticeBody] = useState('');
+  const [noticePriority, setNoticePriority] = useState('info');
+  const [noticeCategory, setNoticeCategory] = useState('General');
+  const [noticeTargetBranch, setNoticeTargetBranch] = useState('ALL');
+  const [noticeExpiresOn, setNoticeExpiresOn] = useState('');
+  const [noticePinned, setNoticePinned] = useState(false);
+  const [attachHoliday, setAttachHoliday] = useState(false);
+  const [holLabel, setHolLabel] = useState('');
+  const [holStart, setHolStart] = useState(todayIso);
+  const [holEnd, setHolEnd] = useState(todayIso);
+  const [attachOverride, setAttachOverride] = useState(false);
+  const [ovrDate, setOvrDate] = useState(todayIso);
+  const [ovrFollowDay, setOvrFollowDay] = useState('Tue');
+  const [ovrLabel, setOvrLabel] = useState('');
+  const [savingNotice, setSavingNotice] = useState(false);
+  const [noticeFormError, setNoticeFormError] = useState('');
+  const [confirmDeleteId, setConfirmDeleteId] = useState(null);
+
   const effectiveAdminUid = adminUid || import.meta.env.VITE_ADMIN_UID || 'YOUR_ADMIN_UID';
   const projectId = import.meta.env.VITE_FIREBASE_PROJECT_ID || 'unknown-project';
   const rulesSnippet = `rules_version = '2';
@@ -78,6 +120,12 @@ service cloud.firestore {
       allow read, write: if request.auth != null && request.auth.uid == userId;
       // Admin can read all student documents (and manage test records)
       allow read, write: if request.auth != null && request.auth.uid == "${effectiveAdminUid}";
+    }
+    match /notices/{noticeId} {
+      // Any signed-in student can read real-time broadcast notices
+      allow read: if request.auth != null;
+      // Only the Admin can create, edit, or delete broadcast notices
+      allow write: if request.auth != null && request.auth.uid == "${effectiveAdminUid}";
     }
   }
 }`;
@@ -340,54 +388,628 @@ service cloud.firestore {
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = `btech-students-eligibility-${toLocalISO()}.csv`;
+    a.download = `btech-students-eligibility-${getTodayLocal()}.csv`;
     a.click();
     URL.revokeObjectURL(url);
   };
 
+  const resetNoticeForm = () => {
+    setEditingNoticeId(null);
+    setNoticeTitle('');
+    setNoticeBody('');
+    setNoticePriority('info');
+    setNoticeCategory('General');
+    setNoticeTargetBranch('ALL');
+    setNoticeExpiresOn('');
+    setNoticePinned(false);
+    setAttachHoliday(false);
+    setHolLabel('');
+    setHolStart(todayIso);
+    setHolEnd(todayIso);
+    setAttachOverride(false);
+    setOvrDate(todayIso);
+    setOvrFollowDay('Tue');
+    setOvrLabel('');
+    setNoticeFormError('');
+  };
+
+  const handleCategoryChange = (cat) => {
+    setNoticeCategory(cat);
+    if (cat === 'Holiday' || cat === 'Exam') {
+      setAttachHoliday(true);
+      if (!holLabel.trim()) {
+        setHolLabel(cat === 'Holiday' ? 'College Holiday' : 'Exam Break');
+      }
+    }
+  };
+
+  const handleSubmitNotice = async (e) => {
+    e.preventDefault();
+    if (!noticeTitle.trim()) {
+      setNoticeFormError('Please enter a notice title.');
+      return;
+    }
+    setNoticeFormError('');
+    setSavingNotice(true);
+
+    const payload = {
+      title: noticeTitle.trim().slice(0, 120),
+      body: noticeBody.trim(),
+      priority: noticePriority,
+      category: noticeCategory,
+      targetBranch: noticeTargetBranch.trim() || 'ALL',
+      pinned: noticePinned,
+      expiresOn: noticeExpiresOn || null,
+      holidaySync:
+        attachHoliday && holStart
+          ? {
+              label: holLabel.trim() || noticeTitle.trim(),
+              startDate: holStart,
+              endDate: holEnd && holEnd >= holStart ? holEnd : holStart,
+            }
+          : null,
+      dayOverrideSync:
+        attachOverride && ovrDate
+          ? {
+              date: ovrDate,
+              followDay: ovrFollowDay,
+              label:
+                ovrLabel.trim() || `Instruction Day (${ovrFollowDay} Timetable)`,
+            }
+          : null,
+      authorName: adminName,
+    };
+
+    try {
+      if (editingNoticeId) {
+        await updateNotice(editingNoticeId, payload);
+        onShowToast?.('Broadcast notice updated.');
+      } else {
+        await createNotice(payload);
+        onShowToast?.('Notice broadcasted to students.');
+      }
+      resetNoticeForm();
+    } catch (err) {
+      setNoticeFormError(err?.message || 'Failed to publish notice. Check Firestore Rules for /notices.');
+    } finally {
+      setSavingNotice(false);
+    }
+  };
+
+  const handleEditNotice = (n) => {
+    setEditingNoticeId(n.id);
+    setNoticeTitle(n.title);
+    setNoticeBody(n.body || '');
+    setNoticePriority(n.priority || 'info');
+    setNoticeCategory(n.category || 'General');
+    setNoticeTargetBranch(n.targetBranch || 'ALL');
+    setNoticeExpiresOn(n.expiresOn || '');
+    setNoticePinned(Boolean(n.pinned));
+    if (n.holidaySync) {
+      setAttachHoliday(true);
+      setHolLabel(n.holidaySync.label || '');
+      setHolStart(n.holidaySync.startDate || todayIso);
+      setHolEnd(n.holidaySync.endDate || n.holidaySync.startDate || todayIso);
+    } else {
+      setAttachHoliday(false);
+    }
+    if (n.dayOverrideSync) {
+      setAttachOverride(true);
+      setOvrDate(n.dayOverrideSync.date || todayIso);
+      setOvrFollowDay(n.dayOverrideSync.followDay || 'Tue');
+      setOvrLabel(n.dayOverrideSync.label || '');
+    } else {
+      setAttachOverride(false);
+    }
+    setNoticeFormError('');
+  };
+
+  const handleTogglePin = async (n) => {
+    try {
+      await updateNotice(n.id, { pinned: !n.pinned });
+      onShowToast?.(n.pinned ? 'Unpinned notice.' : 'Pinned notice.');
+    } catch (err) {
+      setNoticeFormError(err?.message || 'Could not update pin state.');
+    }
+  };
+
+  const handleDeleteNotice = async (id) => {
+    try {
+      await deleteNotice(id);
+      setConfirmDeleteId(null);
+      if (editingNoticeId === id) resetNoticeForm();
+      onShowToast?.('Notice deleted.');
+    } catch (err) {
+      setNoticeFormError(err?.message || 'Could not delete notice.');
+    }
+  };
+
+  const previewPriorityColor =
+    NOTICE_PRIORITIES.find((p) => p.id === noticePriority)?.color || '#3F4F24';
+
   return (
     <div className="space-y-6">
-      {/* Header Bar */}
+      {/* Header Bar + Segmented Switcher */}
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
-          <span className="inline-flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wider text-[#4F5D2F]">
+          <span className="inline-flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wider text-[#3F4F24]">
             <ShieldCheck className="w-3.5 h-3.5" />
             <span>Administrator Console</span>
           </span>
-          <h2 className="font-display text-2xl sm:text-3xl font-semibold text-[#1F2418]">
-            Subject-Wise 75% Eligibility Analytics
+          <h2 className="font-display font-medium text-2xl sm:text-3xl tracking-[-0.02em] text-[#161A11]">
+            {adminView === 'roster'
+              ? 'Subject-Wise 75% Eligibility'
+              : 'Broadcast Student Notices'}
           </h2>
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
-          <button
-            type="button"
-            onClick={() => setShowRulesHelp((v) => !v)}
-            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-[#FAF7F0] border border-[#E4DAC7] hover:border-[#4F5D2F] text-xs font-semibold text-[#3A4620] cursor-pointer"
-          >
-            <Info className="w-3.5 h-3.5" />
-            <span>Firestore Rules</span>
-          </button>
-          <button
-            type="button"
-            onClick={fetchAllStudents}
-            disabled={loading}
-            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-[#FAF7F0] border border-[#E4DAC7] hover:border-[#4F5D2F] text-xs font-semibold text-[#3A4620] cursor-pointer"
-          >
-            <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} />
-            <span>Refresh</span>
-          </button>
-          <button
-            type="button"
-            onClick={handleExportCsv}
-            disabled={filteredAndSorted.length === 0}
-            className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[#4F5D2F] text-[#FAF7F0] text-xs font-semibold hover:bg-[#3A4620] disabled:opacity-50 cursor-pointer"
-          >
-            <Download className="w-3.5 h-3.5" />
-            <span>Export CSV</span>
-          </button>
+          {/* Segmented Switcher: Student Roster | Broadcast Notices */}
+          <div className="glass-liquid-inset p-1 rounded-full inline-flex items-center gap-1">
+            <button
+              type="button"
+              onClick={() => setAdminView('roster')}
+              className={`inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full text-xs font-semibold transition-all cursor-pointer ${
+                adminView === 'roster'
+                  ? 'bg-[#3A4620] text-[#FCF9F2]'
+                  : 'text-[#4A5042] hover:text-[#161A11]'
+              }`}
+            >
+              <Users className="w-3.5 h-3.5" />
+              <span>Student Roster</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setAdminView('notices')}
+              className={`inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full text-xs font-semibold transition-all cursor-pointer ${
+                adminView === 'notices'
+                  ? 'bg-[#3A4620] text-[#FCF9F2]'
+                  : 'text-[#4A5042] hover:text-[#161A11]'
+              }`}
+            >
+              <Megaphone className="w-3.5 h-3.5" />
+              <span>Broadcast Notices</span>
+            </button>
+          </div>
+
+          {adminView === 'roster' && (
+            <>
+              <button
+                type="button"
+                onClick={() => setShowRulesHelp((v) => !v)}
+                className="glass-liquid-pill inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full text-xs font-semibold text-[#2E3B18] cursor-pointer"
+              >
+                <Info className="w-3.5 h-3.5" />
+                <span>Firestore Rules</span>
+              </button>
+              <button
+                type="button"
+                onClick={fetchAllStudents}
+                disabled={loading}
+                className="glass-liquid-pill inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full text-xs font-semibold text-[#2E3B18] cursor-pointer"
+              >
+                <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} />
+                <span>Refresh</span>
+              </button>
+              <button
+                type="button"
+                onClick={handleExportCsv}
+                disabled={filteredAndSorted.length === 0}
+                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-full bg-[#3A4620] text-[#FCF9F2] text-xs font-semibold hover:bg-[#2E3B18] disabled:opacity-50 cursor-pointer"
+              >
+                <Download className="w-3.5 h-3.5" />
+                <span>Export CSV</span>
+              </button>
+            </>
+          )}
         </div>
       </div>
+
+      {adminView === 'notices' ? (
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
+          {/* Broadcast Composer */}
+          <form
+            onSubmit={handleSubmitNotice}
+            className="lg:col-span-7 glass-liquid-card rounded-[22px] p-5 sm:p-6 space-y-4"
+          >
+            <div className="flex items-center justify-between gap-2">
+              <h3 className="font-display font-medium text-lg text-[#161A11]">
+                {editingNoticeId ? 'Edit Broadcast Notice' : 'Compose Notice'}
+              </h3>
+              {editingNoticeId && (
+                <button
+                  type="button"
+                  onClick={resetNoticeForm}
+                  className="text-xs font-medium text-[#AE422B] hover:underline cursor-pointer"
+                >
+                  Cancel Edit
+                </button>
+              )}
+            </div>
+
+            <div>
+              <div className="flex items-center justify-between mb-1">
+                <label className="text-xs font-semibold text-[#2E3B18]">Title *</label>
+                <span className="text-[11px] font-mono-num text-[#7A7E6E]">
+                  {noticeTitle.length}/120
+                </span>
+              </div>
+              <input
+                type="text"
+                maxLength={120}
+                placeholder="e.g., Mid-Sem Exam Break or Lab Rescheduled"
+                value={noticeTitle}
+                onChange={(e) => setNoticeTitle(e.target.value)}
+                className="glass-liquid-inset w-full px-3.5 py-2.5 rounded-xl text-sm focus:outline-none focus:border-[#3F4F24]"
+              />
+            </div>
+
+            <div>
+              <label className="block text-xs font-semibold text-[#2E3B18] mb-1">
+                Message
+              </label>
+              <textarea
+                rows={3}
+                placeholder="Include details, room changes, or links (auto-linked for students)..."
+                value={noticeBody}
+                onChange={(e) => setNoticeBody(e.target.value)}
+                className="glass-liquid-inset w-full px-3.5 py-2.5 rounded-xl text-sm focus:outline-none focus:border-[#3F4F24]"
+              />
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+              <div>
+                <label className="block text-xs font-semibold text-[#2E3B18] mb-1">
+                  Priority
+                </label>
+                <select
+                  value={noticePriority}
+                  onChange={(e) => setNoticePriority(e.target.value)}
+                  className="glass-liquid-inset w-full px-3 py-2 rounded-xl text-xs font-semibold"
+                >
+                  {NOTICE_PRIORITIES.map((p) => (
+                    <option key={p.id} value={p.id}>
+                      {p.label}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div>
+                <label className="block text-xs font-semibold text-[#2E3B18] mb-1">
+                  Category
+                </label>
+                <select
+                  value={noticeCategory}
+                  onChange={(e) => handleCategoryChange(e.target.value)}
+                  className="glass-liquid-inset w-full px-3 py-2 rounded-xl text-xs font-semibold"
+                >
+                  {NOTICE_CATEGORIES.map((c) => (
+                    <option key={c} value={c}>
+                      {c}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div>
+                <label className="block text-xs font-semibold text-[#2E3B18] mb-1">
+                  Target Audience
+                </label>
+                <input
+                  type="text"
+                  placeholder="ALL or branch (e.g. CSE)"
+                  value={noticeTargetBranch}
+                  onChange={(e) => setNoticeTargetBranch(e.target.value)}
+                  className="glass-liquid-inset w-full px-3 py-2 rounded-xl text-xs"
+                />
+              </div>
+            </div>
+
+            {/* Auto-Expiry Date + Quick Chips */}
+            <div className="glass-liquid-inset p-3.5 rounded-2xl space-y-2">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <label className="text-xs font-semibold text-[#2E3B18]">
+                  Auto-Expiry Date (optional)
+                </label>
+                <div className="flex flex-wrap items-center gap-1.5">
+                  {[
+                    { label: 'None', val: '' },
+                    { label: '+1d', val: addDays(todayIso, 1) },
+                    { label: '+3d', val: addDays(todayIso, 3) },
+                    { label: '+7d', val: addDays(todayIso, 7) },
+                  ].map((chip) => (
+                    <button
+                      key={chip.label}
+                      type="button"
+                      onClick={() => setNoticeExpiresOn(chip.val)}
+                      className={`px-2.5 py-1 rounded-full text-[11px] font-semibold cursor-pointer transition-colors ${
+                        noticeExpiresOn === chip.val
+                          ? 'bg-[#3A4620] text-[#FCF9F2]'
+                          : 'glass-liquid-pill text-[#4A5042]'
+                      }`}
+                    >
+                      {chip.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+              <input
+                type="date"
+                value={noticeExpiresOn}
+                min={todayIso}
+                onChange={(e) => setNoticeExpiresOn(e.target.value)}
+                className="glass-liquid-pill px-3 py-1.5 rounded-xl text-xs font-mono-num"
+              />
+            </div>
+
+            {/* Attach Holiday / Break Sync */}
+            <div className="glass-liquid-inset p-3.5 rounded-2xl space-y-3">
+              <div className="flex items-center justify-between gap-2">
+                <label className="inline-flex items-center gap-2 text-xs font-semibold text-[#2E3B18] cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={attachHoliday}
+                    onChange={(e) => setAttachHoliday(e.target.checked)}
+                    className="rounded border-[#4A5042]"
+                  />
+                  <CalendarPlus className="w-3.5 h-3.5 text-[#3F4F24]" />
+                  <span>Attach Holiday / Break Sync for Student Calendars</span>
+                </label>
+              </div>
+
+              {attachHoliday && (
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                  <input
+                    type="text"
+                    placeholder="Holiday / Break Label"
+                    value={holLabel}
+                    onChange={(e) => setHolLabel(e.target.value)}
+                    className="glass-liquid-pill px-3 py-2 rounded-xl text-xs"
+                  />
+                  <input
+                    type="date"
+                    value={holStart}
+                    onChange={(e) => {
+                      setHolStart(e.target.value);
+                      if (!holEnd || holEnd < e.target.value) setHolEnd(e.target.value);
+                    }}
+                    className="glass-liquid-pill px-3 py-2 rounded-xl text-xs font-mono-num"
+                    aria-label="Holiday sync start date"
+                  />
+                  <input
+                    type="date"
+                    value={holEnd}
+                    min={holStart}
+                    onChange={(e) => setHolEnd(e.target.value)}
+                    className="glass-liquid-pill px-3 py-2 rounded-xl text-xs font-mono-num"
+                    aria-label="Holiday sync end date"
+                  />
+                </div>
+              )}
+            </div>
+
+            {/* Attach Working Saturday / Day-Order Override Sync */}
+            <div className="glass-liquid-inset p-3.5 rounded-2xl space-y-3">
+              <div className="flex items-center justify-between gap-2">
+                <label className="inline-flex items-center gap-2 text-xs font-semibold text-[#2E3B18] cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={attachOverride}
+                    onChange={(e) => setAttachOverride(e.target.checked)}
+                    className="rounded border-[#4A5042]"
+                  />
+                  <CalendarPlus className="w-3.5 h-3.5 text-[#B5741A]" />
+                  <span>Attach Working Saturday / Day Override Sync</span>
+                </label>
+              </div>
+
+              {attachOverride && (
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                  <input
+                    type="date"
+                    value={ovrDate}
+                    onChange={(e) => setOvrDate(e.target.value)}
+                    className="glass-liquid-pill px-3 py-2 rounded-xl text-xs font-mono-num"
+                    aria-label="Working Saturday date"
+                  />
+                  <select
+                    value={ovrFollowDay}
+                    onChange={(e) => setOvrFollowDay(e.target.value)}
+                    className="glass-liquid-pill px-3 py-2 rounded-xl text-xs font-semibold"
+                    aria-label="Follow weekday timetable"
+                  >
+                    {['Mon', 'Tue', 'Wed', 'Thu', 'Fri'].map((wd) => (
+                      <option key={wd} value={wd}>
+                        Follow {wd} Timetable
+                      </option>
+                    ))}
+                  </select>
+                  <input
+                    type="text"
+                    placeholder="Label (e.g. Working Saturday)"
+                    value={ovrLabel}
+                    onChange={(e) => setOvrLabel(e.target.value)}
+                    className="glass-liquid-pill px-3 py-2 rounded-xl text-xs"
+                  />
+                </div>
+              )}
+            </div>
+
+            {/* Pin + Live Preview */}
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <label className="inline-flex items-center gap-2 text-xs font-semibold text-[#2E3B18] cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={noticePinned}
+                  onChange={(e) => setNoticePinned(e.target.checked)}
+                />
+                <Pin className="w-3.5 h-3.5 text-[#B5741A]" />
+                <span>Pin banner to student dashboard</span>
+              </label>
+
+              <button
+                type="submit"
+                disabled={savingNotice}
+                className="inline-flex items-center gap-1.5 px-5 py-2.5 rounded-full bg-[#3A4620] hover:bg-[#2E3B18] text-[#FCF9F2] text-xs font-semibold disabled:opacity-60 cursor-pointer"
+              >
+                <Send className="w-3.5 h-3.5" />
+                <span>
+                  {savingNotice
+                    ? 'Publishing…'
+                    : editingNoticeId
+                    ? 'Update Notice'
+                    : 'Send Broadcast'}
+                </span>
+              </button>
+            </div>
+
+            {noticeFormError && (
+              <div className="p-3 rounded-xl bg-[#AE422B]/12 border border-[#AE422B]/35 text-xs text-[#872E1B]">
+                {noticeFormError}
+              </div>
+            )}
+
+            {/* Live Student Card Preview */}
+            <div className="pt-2 border-t border-white/55 space-y-1.5">
+              <p className="text-[11px] uppercase tracking-wider text-[#4A5042] font-semibold">
+                Live Student Preview
+              </p>
+              <div
+                style={{ borderLeft: `3px solid ${previewPriorityColor}` }}
+                className="glass-liquid-inset rounded-2xl p-3.5 space-y-1.5"
+              >
+                <div className="flex items-center gap-2 text-[11px] text-[#4A5042]">
+                  <span
+                    className="font-semibold uppercase tracking-wider"
+                    style={{ color: previewPriorityColor }}
+                  >
+                    {noticeCategory}
+                  </span>
+                  <span>· Just now</span>
+                  {noticePinned && <Pin className="w-3 h-3 text-[#B5741A]" />}
+                </div>
+                <p className="text-sm font-semibold text-[#161A11]">
+                  {noticeTitle.trim() || 'Notice title preview'}
+                </p>
+                {noticeBody.trim() && (
+                  <p className="text-xs text-[#4A5042] whitespace-pre-line">{noticeBody}</p>
+                )}
+                {attachHoliday && holStart && (
+                  <p className="text-[11px] font-medium text-[#3F4F24]">
+                    Calendar sync: {holLabel.trim() || noticeTitle.trim() || 'Holiday'} (
+                    {holStart === holEnd ? holStart : `${holStart} – ${holEnd}`})
+                  </p>
+                )}
+              </div>
+            </div>
+          </form>
+
+          {/* Sent Notices History */}
+          <div className="lg:col-span-5 glass-liquid-card rounded-[22px] p-5 sm:p-6 space-y-4 flex flex-col">
+            <div className="flex items-center justify-between">
+              <h3 className="font-display font-medium text-lg text-[#161A11]">
+                Sent Notices ({notices.length})
+              </h3>
+            </div>
+
+            {notices.length === 0 ? (
+              <div className="glass-liquid-inset p-6 rounded-2xl text-center text-xs text-[#4A5042]">
+                No broadcast notices sent yet.
+              </div>
+            ) : (
+              <div className="space-y-2.5 max-h-[620px] overflow-y-auto pr-1">
+                {notices.map((n) => {
+                  const expired = isNoticeExpired(n, todayIso);
+                  const col =
+                    NOTICE_PRIORITIES.find((p) => p.id === n.priority)?.color || '#3F4F24';
+                  return (
+                    <div
+                      key={n.id}
+                      style={{ borderLeft: `3px solid ${col}` }}
+                      className="glass-liquid-inset p-3.5 rounded-2xl space-y-2"
+                    >
+                      <div className="flex items-start justify-between gap-2">
+                        <div className="min-w-0">
+                          <p className="text-[11px] text-[#4A5042]">
+                            <span className="font-semibold uppercase" style={{ color: col }}>
+                              {n.category}
+                            </span>{' '}
+                            · {formatRelativeTime(n.createdAtMs)} ·{' '}
+                            <span className={expired ? 'text-[#AE422B]' : 'text-[#3F4F24]'}>
+                              {expired ? 'Expired' : 'Active'}
+                            </span>
+                          </p>
+                          <p className="text-sm font-semibold text-[#161A11] truncate mt-0.5">
+                            {n.title}
+                          </p>
+                        </div>
+                        <span className="text-[10px] font-mono-num text-[#7A7E6E] shrink-0">
+                          {n.targetBranch}
+                        </span>
+                      </div>
+
+                      {n.body && (
+                        <p className="text-xs text-[#4A5042] line-clamp-2">{n.body}</p>
+                      )}
+
+                      <div className="flex flex-wrap items-center justify-between gap-2 pt-1.5 border-t border-[#161A11]/8">
+                        <div className="flex items-center gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() => handleTogglePin(n)}
+                            className={`glass-liquid-pill inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-semibold cursor-pointer ${
+                              n.pinned ? 'text-[#B5741A]' : 'text-[#4A5042]'
+                            }`}
+                          >
+                            <Pin className="w-3 h-3" />
+                            <span>{n.pinned ? 'Unpin' : 'Pin'}</span>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => handleEditNotice(n)}
+                            className="glass-liquid-pill inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-semibold text-[#2E3B18] cursor-pointer"
+                          >
+                            <Pencil className="w-3 h-3" />
+                            <span>Edit</span>
+                          </button>
+                        </div>
+
+                        {confirmDeleteId === n.id ? (
+                          <div className="flex items-center gap-1.5">
+                            <button
+                              type="button"
+                              onClick={() => handleDeleteNotice(n.id)}
+                              className="px-2.5 py-1 rounded-full bg-[#AE422B] text-[#FCF9F2] text-[11px] font-semibold cursor-pointer"
+                            >
+                              Confirm Delete
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setConfirmDeleteId(null)}
+                              className="glass-liquid-pill px-2 py-1 rounded-full text-[11px] text-[#4A5042] cursor-pointer"
+                            >
+                              Cancel
+                            </button>
+                          </div>
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={() => setConfirmDeleteId(n.id)}
+                            className="glass-liquid-pill inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-semibold text-[#AE422B] cursor-pointer"
+                          >
+                            <Trash2 className="w-3 h-3" />
+                            <span>Delete</span>
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        </div>
+      ) : (
+        <>
 
       {/* Summary Cards */}
       <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
@@ -694,16 +1316,19 @@ service cloud.firestore {
         </div>
       </div>
 
-      {/* Slide-over Student Detail Drawer */}
+      {/* Close Student Roster wrapper + Slide-over Student Detail Drawer */}
+        </>
+      )}
+
       <AnimatePresence>
         {selectedStudent && (
-          <div className="fixed inset-0 z-50 flex justify-end bg-[#1F2418]/40 backdrop-blur-xs">
+          <div className="fixed inset-0 z-50 flex justify-end glass-modal-scrim">
             <motion.div
               initial={{ x: '100%' }}
               animate={{ x: 0 }}
               exit={{ x: '100%' }}
               transition={{ type: 'spring', damping: 28, stiffness: 280 }}
-              className="w-full max-w-md h-full bg-[#FAF7F0] border-l border-[#E4DAC7] shadow-2xl p-6 overflow-y-auto space-y-5"
+              className="w-full max-w-md h-full glass-liquid-chrome border-l border-white/70 p-6 overflow-y-auto space-y-5"
             >
               <div className="flex items-start justify-between gap-3">
                 <div className="flex items-center gap-3">
@@ -737,22 +1362,22 @@ service cloud.firestore {
                 </button>
               </div>
 
-              <div className="p-4 rounded-2xl bg-[#F4EFE6] border border-[#E4DAC7] flex items-center justify-between">
+              <div className="glass-liquid-inset p-4 rounded-2xl flex items-center justify-between">
                 <div>
-                  <p className="text-[11px] uppercase tracking-wider text-[#5C6152] font-semibold">
+                  <p className="text-[11px] uppercase tracking-wider text-[#4A5042] font-semibold">
                     Subjects ≥ {selectedStudent.targetPct}%
                   </p>
-                  <p className="font-mono-num text-2xl font-semibold text-[#1F2418] mt-0.5">
+                  <p className="font-mono-num text-2xl font-semibold text-[#161A11] mt-0.5">
                     {selectedStudent.safeCount} / {selectedStudent.trackedCount}
                   </p>
                 </div>
-                <div className="text-right font-mono-num text-xs text-[#5C6152]">
+                <div className="text-right font-mono-num text-xs text-[#4A5042]">
                   <p>
                     Lowest:{' '}
                     <strong
                       style={{
                         color:
-                          STATUS_COLORS[selectedStudent.lowestStatus]?.hex || '#5C6152',
+                          STATUS_COLORS[selectedStudent.lowestStatus]?.hex || '#4A5042',
                       }}
                     >
                       {selectedStudent.lowestPct !== null
@@ -765,13 +1390,13 @@ service cloud.firestore {
               </div>
 
               <div className="space-y-2.5">
-                <div className="flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wider text-[#5C6152]">
+                <div className="flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wider text-[#4A5042]">
                   <BookOpen className="w-3.5 h-3.5" />
                   <span>All Subjects ({selectedStudent.subjectList.length})</span>
                 </div>
 
                 {selectedStudent.subjectList.length === 0 ? (
-                  <p className="text-xs text-[#5C6152] p-4 rounded-xl bg-[#F4EFE6]/70 border border-dashed border-[#E4DAC7]">
+                  <p className="glass-liquid-inset text-xs text-[#4A5042] p-4 rounded-xl">
                     This student has not added subjects yet.
                   </p>
                 ) : (
@@ -780,7 +1405,7 @@ service cloud.firestore {
                     return (
                       <div
                         key={subject.id}
-                        className="p-3.5 rounded-2xl bg-[#F4EFE6]/75 border border-[#E4DAC7] space-y-2"
+                        className="glass-liquid-inset p-3.5 rounded-2xl space-y-2"
                       >
                         <div className="flex items-start justify-between gap-2">
                           <div>

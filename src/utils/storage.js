@@ -46,6 +46,10 @@ export function createInitialState() {
     },
     logs: {},
     holidays: [],
+    dayOverrides: {},
+    calendarEvents: [],
+    readNoticeIds: [],
+    dismissedPinnedIds: [],
     notifications: {
       enabled: false,
       reminderTime: '18:30',
@@ -72,6 +76,15 @@ export function normalizeTrackerState(parsed) {
         : base.timeSlots,
     logs: parsed.logs && typeof parsed.logs === 'object' ? parsed.logs : {},
     holidays: Array.isArray(parsed.holidays) ? parsed.holidays : [],
+    dayOverrides:
+      parsed.dayOverrides && typeof parsed.dayOverrides === 'object' && !Array.isArray(parsed.dayOverrides)
+        ? parsed.dayOverrides
+        : {},
+    calendarEvents: Array.isArray(parsed.calendarEvents) ? parsed.calendarEvents : [],
+    readNoticeIds: Array.isArray(parsed.readNoticeIds) ? parsed.readNoticeIds : [],
+    dismissedPinnedIds: Array.isArray(parsed.dismissedPinnedIds)
+      ? parsed.dismissedPinnedIds
+      : [],
   };
 }
 

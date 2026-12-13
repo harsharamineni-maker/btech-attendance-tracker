@@ -1,5 +1,5 @@
 import { initializeApp, getApps } from 'firebase/app';
-import { getAuth, GoogleAuthProvider } from 'firebase/auth';
+import { getAuth, GoogleAuthProvider, signInWithPopup } from 'firebase/auth';
 import { getFirestore, initializeFirestore } from 'firebase/firestore';
 
 const firebaseConfig = {
@@ -33,6 +33,13 @@ if (isFirebaseConfigured) {
   } catch {
     db = getFirestore(app);
   }
+}
+
+export async function signInWithGoogle() {
+  if (!isFirebaseConfigured || !auth || !googleProvider) {
+    throw new Error('Firebase Auth is not configured.');
+  }
+  return signInWithPopup(auth, googleProvider);
 }
 
 export { app, auth, googleProvider, db };

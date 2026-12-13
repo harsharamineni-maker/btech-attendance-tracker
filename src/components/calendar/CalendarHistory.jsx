@@ -7,7 +7,6 @@ import {
   PlusCircle,
   Trash2,
   BarChart3,
-  Flame,
   CheckCircle2,
   ShieldAlert,
   Palmtree,
@@ -16,12 +15,12 @@ import {
   formatLocalDate,
   formatMonthYear,
   formatPrettyDate,
-  getDayShort,
   getHolidayForDate,
   getTodayLocal,
   isWithinSemester,
   parseLocalDate,
 } from '../../utils/dateUtils';
+import { getEffectiveDayInfo } from '../../utils/scheduleEngine';
 import {
   getDayLogSummary,
   getEntryWeight,
@@ -40,6 +39,7 @@ export default function CalendarHistory({
   onDeleteExtraLog,
   onOpenExtraModalForDate,
   onToggleHoliday,
+  onSetDayOverride = null,
 }) {
   const todayIso = getTodayLocal();
   const semStart = state.profile?.semesterStart || '';
@@ -112,16 +112,21 @@ export default function CalendarHistory({
     }
   };
 
-  const selectedDayName = getDayShort(selectedDate);
+  const selectedDayInfo = useMemo(
+    () => getEffectiveDayInfo(selectedDate, state),
+    [selectedDate, state]
+  );
+  const selectedDayName = selectedDayInfo.effectiveWeekday;
   const selectedInSemester = isWithinSemester(selectedDate, state.profile);
-  const selectedHoliday = getHolidayForDate(selectedDate, state.holidays || []);
+  const selectedHoliday = selectedDayInfo.holiday;
+  const selectedOverride = selectedDayInfo.override;
 
   const scheduledForSelected = useMemo(() => {
-    if (!selectedInSemester || selectedHoliday) return [];
-    return [...(state.timetable[selectedDayName] || [])].sort(
+    if (!selectedDayInfo.slots || selectedDayInfo.slots.length === 0) return [];
+    return [...selectedDayInfo.slots].sort(
       (a, b) => (slotMap[a.slotId]?.idx ?? 99) - (slotMap[b.slotId]?.idx ?? 99)
     );
-  }, [state.timetable, selectedDayName, slotMap, selectedInSemester, selectedHoliday]);
+  }, [selectedDayInfo.slots, slotMap]);
 
   const logsForSelected = state.logs[selectedDate] || [];
   const extraLogsForSelected = logsForSelected.filter((l) => l.isExtra);
@@ -209,6 +214,8 @@ export default function CalendarHistory({
               const inSemester = isWithinSemester(cell.iso, state.profile);
               const isBoundary = cell.iso === semStart || cell.iso === semEnd;
               const holiday = getHolidayForDate(cell.iso, state.holidays || []);
+              const dayOverride = state.dayOverrides?.[cell.iso] || null;
+              const hasSavedLogs = Boolean(summary);
 
               return (
                 <button
@@ -216,7 +223,9 @@ export default function CalendarHistory({
                   type="button"
                   onClick={() => setSelectedDate(cell.iso)}
                   title={
-                    holiday
+                    dayOverride
+                      ? `Working Day · Follows ${dayOverride.followDay} (${dayOverride.label})`
+                      : holiday
                       ? `Holiday: ${holiday.label}`
                       : cell.iso === semStart
                       ? 'Semester Start Date'
@@ -229,15 +238,26 @@ export default function CalendarHistory({
                       ? 'bg-[#4F5D2F] text-[#FAF7F0] border-[#3A4620] shadow-sm'
                       : holiday
                       ? 'bg-[#C98A2E]/12 text-[#7A5114] border-[#C98A2E]/45 hover:border-[#C98A2E]'
+                      : dayOverride && inSemester
+                      ? 'bg-[#B5741A]/10 text-[#1F2418] border-[#B5741A]/55 ring-1 ring-[#4F5D2F]/30 hover:border-[#4F5D2F]'
                       : isBoundary
                       ? 'bg-[#4F5D2F]/14 text-[#1F2418] border-[#4F5D2F] ring-1 ring-[#4F5D2F]/35'
                       : isToday
                       ? 'bg-[#4F5D2F]/12 text-[#1F2418] border-[#4F5D2F]/45'
-                      : !inSemester
+                      : !inSemester && !hasSavedLogs
                       ? 'bg-[#F4EFE6]/30 text-[#8A8D80] border-[#E4DAC7]/45 opacity-60 hover:opacity-90'
                       : 'bg-[#F4EFE6]/65 text-[#1F2418] border-[#E4DAC7]/80 hover:border-[#8E9B6E]'
                   }`}
                 >
+                  {dayOverride && inSemester && (
+                    <span
+                      className={`absolute top-0.5 right-1 text-[8px] font-mono-num font-bold leading-none ${
+                        isSelected ? 'text-[#FAF7F0]/90' : 'text-[#8E5B12]'
+                      }`}
+                    >
+                      {dayOverride.followDay}
+                    </span>
+                  )}
                   <span className="font-mono-num text-xs font-semibold">{cell.day}</span>
                   {holiday && !summary ? (
                     <span
@@ -302,7 +322,24 @@ export default function CalendarHistory({
                   {formatPrettyDate(selectedDate, true)}
                 </h3>
               </div>
-              <div className="flex items-center gap-1.5">
+              <div className="flex flex-wrap items-center gap-1.5">
+                {onSetDayOverride && selectedInSemester && !selectedHoliday && (
+                  <select
+                    value={selectedOverride?.followDay || ''}
+                    onChange={(e) =>
+                      onSetDayOverride(selectedDate, e.target.value || null)
+                    }
+                    aria-label="Day-order override"
+                    className="glass-liquid-pill px-2.5 py-1.5 rounded-full text-xs font-semibold text-[#3A4620] cursor-pointer"
+                  >
+                    <option value="">Normal Day</option>
+                    {['Mon', 'Tue', 'Wed', 'Thu', 'Fri'].map((wd) => (
+                      <option key={wd} value={wd}>
+                        Follow {wd}
+                      </option>
+                    ))}
+                  </select>
+                )}
                 {onToggleHoliday && (
                   <button
                     type="button"
@@ -327,6 +364,24 @@ export default function CalendarHistory({
                 </button>
               </div>
             </div>
+
+            {selectedOverride && (
+              <div className="px-3.5 py-2.5 rounded-xl bg-[#4F5D2F]/10 border border-[#4F5D2F]/30 text-xs text-[#2E3B18]">
+                <strong>{selectedOverride.label || `Instruction Day (${selectedOverride.followDay})`}</strong> — scheduled slots follow your{' '}
+                <strong>{selectedOverride.followDay}</strong> timetable.
+              </div>
+            )}
+
+            {selectedDayInfo.calendarEvents?.length > 0 && (
+              <div className="glass-liquid-inset px-3.5 py-2 rounded-xl text-xs text-[#434A3C] space-y-1">
+                {selectedDayInfo.calendarEvents.map((ev) => (
+                  <p key={ev.id}>
+                    <span className="font-semibold text-[#14190E]">{ev.label}</span>
+                    {ev.kind ? ` · ${ev.kind.replace('_', ' ')}` : ''}
+                  </p>
+                ))}
+              </div>
+            )}
 
             {selectedHoliday && (
               <div className="px-3.5 py-2.5 rounded-xl bg-[#C98A2E]/12 border border-[#C98A2E]/35 text-xs text-[#7A5114]">
@@ -434,14 +489,18 @@ export default function CalendarHistory({
           <div className="flex flex-wrap items-center gap-4 text-xs">
             <span className="inline-flex items-center gap-1.5 font-mono-num text-[#3A4620]">
               <CheckCircle2 className="w-4 h-4 text-[#4F5D2F]" />
-              Safe (≥{targetPct}%): <strong>{subjectSummary.safeCount}/{subjectSummary.trackedCount}</strong>
+              Safe (≥{targetPct}%):{' '}
+              <strong>
+                {subjectSummary.trackedCount === 0 && state.subjects.length > 0
+                  ? `0/${state.subjects.length} loaded`
+                  : `${subjectSummary.safeCount}/${subjectSummary.trackedCount}`}
+              </strong>
             </span>
             <span className="inline-flex items-center gap-1.5 font-mono-num text-[#8E3B27]">
               <ShieldAlert className="w-4 h-4 text-[#B8543B]" />
               Danger (&lt;{targetPct}%): <strong>{subjectSummary.dangerCount}</strong>
             </span>
             <span className="inline-flex items-center gap-1.5 font-mono-num text-[#3A4620]">
-              <Flame className="w-4 h-4 text-[#4F5D2F]" />
               Streak: <strong>{streak}d</strong>
             </span>
           </div>

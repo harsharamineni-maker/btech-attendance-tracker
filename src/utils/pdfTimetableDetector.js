@@ -976,7 +976,7 @@ export function materializeSchedule(
       const weight =
         effectiveType === 'Lab'
           ? Math.max(2, Number(entry.weight) || Number(entry.durationSlots) || 2)
-          : 1;
+          : Math.max(1, Number(entry.weight) || 1);
 
       subjectByKey.set(key, {
         id: `sub_pdf_${subjectByKey.size + 1}_${key.replace(/[^A-Z0-9]/gi, '_').toLowerCase()}`,
@@ -986,6 +986,8 @@ export function materializeSchedule(
         baseName,
         type: effectiveType,
         weight,
+        examSlot: entry.examSlot || null,
+        batches: [...(entry.batches || [])],
         initialAttended: 0,
         initialTotal: 0,
         hasLowConfidence: conf !== 'high',
@@ -994,6 +996,13 @@ export function materializeSchedule(
       });
     } else {
       const existing = subjectByKey.get(key);
+      if (!existing.examSlot && entry.examSlot) {
+        existing.examSlot = entry.examSlot;
+      }
+      if (Array.isArray(entry.batches) && entry.batches.length > 0) {
+        const merged = new Set([...(existing.batches || []), ...entry.batches]);
+        existing.batches = [...merged];
+      }
       if (conf !== 'high') {
         existing.hasLowConfidence = true;
         if (conf === 'low' || existing.confidence === 'high') {
@@ -1035,6 +1044,7 @@ export function materializeSchedule(
       subjectId: sub.id,
       durationSlots: Math.max(1, Number(entry.durationSlots) || 1),
       customWeight: sub.weight > 1 && (Number(entry.durationSlots) || 1) === 1 ? sub.weight : null,
+      batches: Array.isArray(entry.batches) ? entry.batches : [],
       room: entry.room || null,
       confidence: entry.confidence || 'high',
       reason: entry.reason || null,
@@ -1226,9 +1236,13 @@ export async function prepareTimetableUpload(file) {
 }
 
 /**
- * Encode up to 4 selected pages into <=1600px JPEG base64 payloads for /api/parse-timetable.
+ * Encode selected pages into <=maxDim JPEG base64 payloads for Vision APIs.
  */
-async function encodeSelectedPagesForVision(prepared, selectedPageNumbers) {
+export async function encodeSelectedPagesForVision(
+  prepared,
+  selectedPageNumbers,
+  { maxDim = 1600, quality = 0.82, maxPages = 4 } = {}
+) {
   if (prepared.kind === 'image') {
     const p = prepared.pages[0];
     return [
@@ -1244,7 +1258,7 @@ async function encodeSelectedPagesForVision(prepared, selectedPageNumbers) {
   const chosen = (selectedPageNumbers?.length
     ? selectedPageNumbers
     : prepared.pages.slice(0, 2).map((p) => p.pageNumber)
-  ).slice(0, 4);
+  ).slice(0, maxPages);
 
   const pdf = await pdfjsLib.getDocument({ data: prepared.pdfBytes.slice() }).promise;
   const encoded = [];
@@ -1253,7 +1267,7 @@ async function encodeSelectedPagesForVision(prepared, selectedPageNumbers) {
     const pageMeta = prepared.pages.find((p) => p.pageNumber === pageNo);
     const page = await pdf.getPage(pageNo);
     const baseVp = page.getViewport({ scale: 1 });
-    const renderScale = Math.min(2.5, 1600 / Math.max(1, baseVp.width, baseVp.height));
+    const renderScale = Math.min(3.0, maxDim / Math.max(1, baseVp.width, baseVp.height));
     const vp = page.getViewport({ scale: renderScale });
 
     const canvas = document.createElement('canvas');
@@ -1264,7 +1278,7 @@ async function encodeSelectedPagesForVision(prepared, selectedPageNumbers) {
     ctx.fillRect(0, 0, canvas.width, canvas.height);
     await page.render({ canvasContext: ctx, viewport: vp }).promise;
 
-    const compressed = compressSourceToJpeg(canvas, canvas.width, canvas.height, 1600, 0.82);
+    const compressed = compressSourceToJpeg(canvas, canvas.width, canvas.height, maxDim, quality);
     encoded.push({
       pageNumber: pageNo,
       imageBase64: compressed.imageBase64,
@@ -1309,17 +1323,105 @@ export function normalizeVisionResponse(
     const type = ['Lecture', 'Tutorial', 'Lab'].includes(s?.type) ? s.type : 'Lecture';
     const name = (s?.name || code || 'Course').trim();
     const weight = Math.max(1, Math.min(4, Number(s?.weight) || (type === 'Lab' ? 2 : 1)));
+    const examSlot = s?.examSlot ? String(s.examSlot).trim().toUpperCase() : null;
     if (!code) return;
-    const meta = { code, name, type, weight };
+    const meta = { code, name, type, weight, examSlot };
     subjectsMetaByKey.set(`${code}::${type}`, meta);
     if (!subjectsMetaByCode.has(code)) subjectsMetaByCode.set(code, meta);
+  });
+
+  const catalogByCode = new Map();
+  (Array.isArray(aiJson?.courseCatalog) ? aiJson.courseCatalog : []).forEach((c) => {
+    const code = (c?.code || '').replace(/\s+/g, '').toUpperCase();
+    if (!code) return;
+    catalogByCode.set(code, {
+      code,
+      fullName: (c?.fullName || code).trim(),
+      examSlot: c?.examSlot ? String(c.examSlot).trim().toUpperCase() : null,
+    });
   });
 
   const normalizedEntries = [];
   const dedupeSet = new Set();
   const slotByLabel = new Map();
 
+  const normalizeClientBatchTokens = (rawBatches) => {
+    const arr = Array.isArray(rawBatches)
+      ? rawBatches
+      : typeof rawBatches === 'string'
+      ? [rawBatches]
+      : [];
+    const tokens = [];
+    const seen = new Set();
+    arr.forEach((item) => {
+      if (typeof item !== 'string') return;
+      item
+        .replace(/\s*\/\s*/g, '/')
+        .split(/[/,;]+/)
+        .map((t) => t.trim().toUpperCase())
+        .filter(Boolean)
+        .forEach((tok) => {
+          if (!seen.has(tok)) {
+            seen.add(tok);
+            tokens.push(tok);
+          }
+        });
+    });
+    return tokens;
+  };
+
+  // Client-side JS slash-expansion safety net
+  const expandedInputEntries = [];
   (Array.isArray(aiJson?.entries) ? aiJson.entries : []).forEach((ent) => {
+    if (!ent) return;
+    const rawCode = String(ent.subjectCode || '')
+      .replace(/\s*\/\s*/g, '/')
+      .trim();
+    const rawName = String(ent.subjectName || rawCode)
+      .replace(/\s*\/\s*/g, '/')
+      .trim();
+    const batches = normalizeClientBatchTokens(ent.batches ?? ent.batch);
+
+    if (rawCode.includes('/')) {
+      const codes = rawCode
+        .split('/')
+        .map((c) => c.replace(/\s+/g, '').toUpperCase())
+        .filter(Boolean);
+      const names = rawName.includes('/')
+        ? rawName.split('/').map((n) => n.trim()).filter(Boolean)
+        : [];
+      if (codes.length > 1 && codes.length === batches.length) {
+        codes.forEach((c, idx) => {
+          expandedInputEntries.push({
+            ...ent,
+            subjectCode: c,
+            subjectName: names[idx] || c,
+            batches: [batches[idx]],
+          });
+        });
+        return;
+      }
+      if (codes.length > 1) {
+        codes.forEach((c, idx) => {
+          expandedInputEntries.push({
+            ...ent,
+            subjectCode: c,
+            subjectName: names[idx] || c,
+            batches,
+            confidence: 'low',
+            reason:
+              batches.length === 0
+                ? 'Multiple slash-separated codes in one cell — verify which belongs to your batch'
+                : 'Slash-separated codes count differed from batches count — verify batch assignment',
+          });
+        });
+        return;
+      }
+    }
+    expandedInputEntries.push({ ...ent, batches });
+  });
+
+  expandedInputEntries.forEach((ent) => {
     const day = DAYS_MON_SAT.find((d) => d.toLowerCase() === String(ent?.day || '').slice(0, 3).toLowerCase());
     if (!day) return;
 
@@ -1345,13 +1447,17 @@ export function normalizeVisionResponse(
 
     const matchedMeta =
       subjectsMetaByKey.get(`${code}::${type}`) || subjectsMetaByCode.get(code);
-    const name = (ent?.subjectName || matchedMeta?.name || code).trim();
+    const catalogMeta = catalogByCode.get(code);
+    const name = (catalogMeta?.fullName || ent?.subjectName || matchedMeta?.name || code).trim();
+    const examSlot = matchedMeta?.examSlot || catalogMeta?.examSlot || null;
     const weight =
       type === 'Lab'
         ? Math.max(2, Number(ent?.weight) || Math.round(durationMinutes / 60) || 2)
         : Math.max(1, Number(ent?.weight) || 1);
+    const batches = Array.isArray(ent?.batches) ? ent.batches : [];
 
-    const dedupeKey = `${day}|${start.hhmm}|${code}|${type}`;
+    // NEVER dedupe solely by (day, startTime): preserve separate batches (e.g. P1 vs P2)
+    const dedupeKey = `${day}|${start.hhmm}|${code}|${type}|${[...batches].sort().join(',')}`;
     if (dedupeSet.has(dedupeKey)) return;
     dedupeSet.add(dedupeKey);
 
@@ -1374,6 +1480,8 @@ export function normalizeVisionResponse(
       name,
       type,
       weight,
+      examSlot,
+      batches,
       durationSlots: 1,
       durationMinutes,
       room: ent?.room || null,
@@ -1457,14 +1565,19 @@ export async function analyzePreparedTimetable(
 ) {
   const chosenPages =
     selectedPageNumbers && selectedPageNumbers.length > 0
-      ? selectedPageNumbers.slice(0, 4)
+      ? selectedPageNumbers.slice(0, 2)
       : prepared.pages.slice(0, 2).map((p) => p.pageNumber);
 
-  const encodedPages = await encodeSelectedPagesForVision(prepared, chosenPages);
+  const encodedPages = await encodeSelectedPagesForVision(prepared, chosenPages, {
+    maxDim: 1280,
+    quality: 0.75,
+    maxPages: 2,
+  });
 
-  let fallbackReason = '';
+  let response;
+  let data = {};
   try {
-    const response = await fetch('/api/parse-timetable', {
+    response = await fetch('/api/parse-timetable', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
@@ -1472,56 +1585,47 @@ export async function analyzePreparedTimetable(
         studentFilter: studentFilter.trim(),
       }),
     });
-
-    const data = await response.json().catch(() => ({}));
-    if (response.ok) {
-      return normalizeVisionResponse(data, { countTutorialsWithLectures });
-    }
-
-    fallbackReason = data?.error || `Server responded with ${response.status}`;
-    // If client explicitly sent invalid page count or >4MB payload, surface error directly
-    if (response.status === 400 || response.status === 413) {
-      throw new Error(fallbackReason);
-    }
+    data = await response.json().catch(() => ({}));
   } catch (err) {
-    if (
-      err?.message?.includes('Maximum 4 pages') ||
-      err?.message?.includes('4 MB limit') ||
-      err?.message?.includes('No Mon–Sat class sessions')
-    ) {
-      throw err;
-    }
-    fallbackReason = err?.message || 'Could not reach /api/parse-timetable';
+    throw new Error(`Vision AI network error: ${err?.message || 'Could not reach /api/parse-timetable'}`);
   }
 
-  // Graceful fallback to local text-based PDF parser
-  if (prepared.kind === 'pdf' && prepared.rawPdfPages) {
-    const selectedRawPages = prepared.rawPdfPages.filter((p) =>
-      chosenPages.includes(p.pageNumber)
-    );
-    const hasText = selectedRawPages.some((p) => p.tokens && p.tokens.length > 0);
-    if (hasText) {
-      const localResult = detectTimetableFromPages(selectedRawPages, {
-        countTutorialsWithLectures,
-      });
-      return {
-        ...localResult,
-        mode: 'local_fallback',
-        fallbackNotice: 'AI Vision unavailable — fell back to local text parser.',
-        warnings: [
-          ...(localResult.warnings || []),
-          ...(fallbackReason ? [`Vision AI note: ${fallbackReason}`] : []),
-        ],
-      };
+  if (response.ok) {
+    return normalizeVisionResponse(data, { countTutorialsWithLectures });
+  }
+
+  const fallbackReason = data?.error || `Server responded with ${response.status}`;
+  // Only fall back automatically when server key is missing (503 MISSING_API_KEY)
+  if (response.status === 503 && data?.code === 'MISSING_API_KEY') {
+    if (prepared.kind === 'pdf' && prepared.rawPdfPages) {
+      const selectedRawPages = prepared.rawPdfPages.filter((p) =>
+        chosenPages.includes(p.pageNumber)
+      );
+      const hasText = selectedRawPages.some((p) => p.tokens && p.tokens.length > 0);
+      if (hasText) {
+        const localResult = detectTimetableFromPages(selectedRawPages, {
+          countTutorialsWithLectures,
+        });
+        return {
+          ...localResult,
+          mode: 'local_fallback',
+          fallbackNotice: 'Server Vision AI key not configured — fell back to local text parser.',
+          warnings: [
+            ...(localResult.warnings || []),
+            ...(fallbackReason ? [`Vision AI note: ${fallbackReason}`] : []),
+          ],
+        };
+      }
+      throw new Error(
+        `This PDF contains scanned images with no selectable text, and Vision AI is unavailable (${fallbackReason}).`
+      );
     }
     throw new Error(
-      `This PDF contains scanned images with no selectable text, and AI Vision is unavailable (${fallbackReason}). Configure GEMINI_API_KEY on the server to scan image PDFs.`
+      `Vision AI is currently unavailable (${fallbackReason}). Configure the server Vision AI key to parse screenshots.`
     );
   }
 
-  throw new Error(
-    `AI Vision is currently unavailable (${fallbackReason}). Configure GEMINI_API_KEY on the server to parse timetable screenshots.`
-  );
+  throw new Error(`Vision AI error (${response.status}): ${fallbackReason}`);
 }
 
 /**
@@ -1552,7 +1656,7 @@ export function detectTimetableFromPages(
 
   if (allTokens.length === 0) {
     throw new Error(
-      'This PDF appears to be a scanned image with no selectable text. Configure GEMINI_API_KEY on the server to parse scanned PDFs.'
+      'This PDF appears to be a scanned image with no selectable text. Configure the server Vision AI key to parse scanned PDFs.'
     );
   }
 

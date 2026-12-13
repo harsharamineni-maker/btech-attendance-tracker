@@ -5,17 +5,17 @@
   --font-sans: "Plus Jakarta Sans", -apple-system, BlinkMacSystemFont, sans-serif;
   --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, monospace;
 
-  --color-beige: #F4EFE6;
-  --color-cream: #FAF7F0;
+  --color-beige: #F2EDE4;
+  --color-cream: #FCF9F2;
   --color-sand: #E4DAC7;
-  --color-olive: #4F5D2F;
+  --color-olive: #3F4F24;
   --color-moss: #3A4620;
   --color-sage: #8E9B6E;
-  --color-ochre: #C98A2E;
-  --color-terracotta: #B8543B;
-  --color-ink: #1F2418;
-  --color-slate-olive: #5C6152;
-  --color-stone: #8A8D80;
+  --color-ochre: #B5741A;
+  --color-terracotta: #AE422B;
+  --color-ink: #14190E;
+  --color-slate-olive: #434A3C;
+  --color-stone: #7A7E6E;
 }
 
 @layer base {
@@ -25,10 +25,15 @@
 
   body {
     font-family: var(--font-sans);
-    background-color: #F4EFE6;
+    font-variant-numeric: tabular-nums;
+    background-color: #EDE6D9;
     background-image:
-      radial-gradient(ellipse 85% 55% at 50% -10%, #F9F6EE 0%, rgba(244, 239, 230, 0.4) 55%, #EAE1D0 100%);
-    color: #1F2418;
+      radial-gradient(ellipse 75% 55% at 50% 4%, #FFFBF3 0%, rgba(255, 251, 243, 0) 70%),
+      radial-gradient(ellipse 58% 48% at 88% 20%, rgba(207, 217, 188, 0.65) 0%, rgba(207, 217, 188, 0) 72%),
+      radial-gradient(ellipse 68% 58% at 14% 86%, rgba(230, 213, 184, 0.76) 0%, rgba(230, 213, 184, 0) 75%),
+      linear-gradient(165deg, #FFFBF3 0%, #EDE6D9 54%, #E3D8C5 100%);
+    background-attachment: fixed;
+    color: #14190E;
     overflow-x: clip;
   }
 
@@ -42,12 +47,12 @@
   }
 
   input, select, textarea {
-    color: #1F2418;
+    color: #161A11;
   }
 
   option {
-    background-color: #FAF7F0;
-    color: #1F2418;
+    background-color: #FCF9F2;
+    color: #161A11;
   }
 }
 
@@ -60,40 +65,272 @@
   }
 }
 
+/* Ultra-fine 1.5% tactile paper grain overlay */
 .grain-overlay {
   position: fixed;
   inset: 0;
   pointer-events: none;
   z-index: 40;
-  opacity: 0.036;
+  opacity: 0.015;
   background-image: url("data:image/svg+xml,%3Csvg viewBox='0 0 256 256' xmlns='http://www.w3.org/2000/svg'%3E%3Cfilter id='noiseFilter'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.85' numOctaves='3' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23noiseFilter)'/%3E%3C/svg%3E");
 }
 
-.editorial-card {
-  background-color: rgba(250, 247, 240, 0.84);
-  backdrop-filter: blur(12px);
-  -webkit-backdrop-filter: blur(12px);
-  border: 1px solid #E4DAC7;
+/* =========================================================
+   3-TIER PHYSICAL 3D BEVELED LIQUID GLASS SYSTEM
+   (Cross-browser specular caustics; zero nested blur)
+   ========================================================= */
+
+/* Tier 1 — Floating 3D Liquid Chrome (nav bars, floating dock, modals, drawer, Sign-In CTAs) */
+.glass-liquid-chrome {
+  position: relative;
+  background: linear-gradient(
+    165deg,
+    rgba(255, 255, 255, 0.72) 0%,
+    rgba(250, 246, 238, 0.36) 48%,
+    rgba(235, 229, 214, 0.48) 100%
+  );
+  backdrop-filter: blur(28px) saturate(210%) brightness(1.05);
+  -webkit-backdrop-filter: blur(28px) saturate(210%) brightness(1.05);
+  border: 1px solid rgba(255, 255, 255, 0.75);
   box-shadow:
-    inset 0 1px 0 0 rgba(255, 255, 255, 0.7),
-    0 12px 32px -14px rgba(58, 70, 32, 0.1),
-    0 2px 6px -1px rgba(58, 70, 32, 0.04);
-  transition: border-color 0.25s ease, box-shadow 0.25s ease;
+    inset 0 2px 1.5px rgba(255, 255, 255, 0.96),
+    inset 0 -3px 6px rgba(255, 253, 245, 0.55),
+    inset 0 -1px 2px rgba(63, 79, 36, 0.18),
+    0 0 0 1px rgba(255, 255, 255, 0.75),
+    0 0 0 1.5px rgba(42, 50, 32, 0.08),
+    0 22px 44px -14px rgba(28, 34, 20, 0.20),
+    0 6px 14px -4px rgba(28, 34, 20, 0.09);
 }
 
+.glass-liquid-chrome::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  pointer-events: none;
+  background: radial-gradient(
+    120% 62% at 50% 0%,
+    rgba(255, 255, 255, 0.54) 0%,
+    rgba(255, 255, 255, 0.14) 38%,
+    rgba(255, 255, 255, 0) 64%
+  );
+}
+
+/* Tier 2 — Sculpted 3D Content Glass Cards (Hero, Semester Brief, Subject Cards, Calendar, Simulator) */
+.glass-liquid-card,
+.editorial-card {
+  position: relative;
+  background: linear-gradient(
+    160deg,
+    rgba(255, 254, 250, 0.78) 0%,
+    rgba(248, 244, 236, 0.54) 100%
+  );
+  backdrop-filter: blur(18px) saturate(175%);
+  -webkit-backdrop-filter: blur(18px) saturate(175%);
+  border-top: 1.5px solid rgba(255, 255, 255, 0.92);
+  border-left: 1px solid rgba(255, 255, 255, 0.72);
+  border-right: 1px solid rgba(255, 255, 255, 0.50);
+  border-bottom: 2px solid rgba(63, 79, 36, 0.14);
+  box-shadow:
+    inset 0 1.5px 0 rgba(255, 255, 255, 0.95),
+    inset 0 -2px 4px rgba(255, 252, 244, 0.35),
+    0 14px 32px -12px rgba(28, 34, 20, 0.14),
+    0 2px 6px rgba(28, 34, 20, 0.05);
+  transition: border-color 0.25s ease, box-shadow 0.25s ease, transform 0.25s ease;
+}
+
+.glass-liquid-card:hover,
 .editorial-card:hover {
-  border-color: #CFC2AA;
+  border-top-color: rgba(255, 255, 255, 0.98);
+  border-left-color: rgba(255, 255, 255, 0.85);
 }
 
 .editorial-card-elevated {
-  background-color: rgba(250, 247, 240, 0.88);
-  backdrop-filter: blur(14px);
-  -webkit-backdrop-filter: blur(14px);
-  border: 1px solid #E4DAC7;
+  position: relative;
+  background: linear-gradient(
+    158deg,
+    rgba(255, 254, 250, 0.82) 0%,
+    rgba(248, 244, 236, 0.58) 100%
+  );
+  backdrop-filter: blur(20px) saturate(185%);
+  -webkit-backdrop-filter: blur(20px) saturate(185%);
+  border-top: 1.5px solid rgba(255, 255, 255, 0.95);
+  border-left: 1px solid rgba(255, 255, 255, 0.78);
+  border-right: 1px solid rgba(255, 255, 255, 0.54);
+  border-bottom: 2px solid rgba(63, 79, 36, 0.15);
   box-shadow:
-    inset 0 1px 0 0 rgba(255, 255, 255, 0.78),
-    0 22px 48px -18px rgba(58, 70, 32, 0.14),
-    0 4px 14px -2px rgba(58, 70, 32, 0.05);
+    inset 0 2px 0 rgba(255, 255, 255, 0.96),
+    inset 0 -2px 5px rgba(255, 252, 244, 0.42),
+    0 20px 42px -14px rgba(28, 34, 20, 0.16),
+    0 4px 10px rgba(28, 34, 20, 0.06);
+}
+
+@media (max-width: 767px) {
+  .glass-liquid-card,
+  .editorial-card,
+  .editorial-card-elevated {
+    backdrop-filter: blur(11px) saturate(155%);
+    -webkit-backdrop-filter: blur(11px) saturate(155%);
+  }
+}
+
+/* Tier 3 — Convex 3D Liquid Pills & Nested Controls (STRICTLY backdrop-filter: none) */
+.glass-liquid-pill {
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+  background: linear-gradient(
+    180deg,
+    rgba(255, 255, 255, 0.78) 0%,
+    rgba(248, 243, 234, 0.56) 100%
+  );
+  border: 1px solid rgba(255, 255, 255, 0.72);
+  border-bottom-color: rgba(42, 50, 32, 0.14);
+  box-shadow:
+    inset 0 1.5px 1px rgba(255, 255, 255, 0.92),
+    inset 0 -1.5px 2px rgba(42, 50, 32, 0.10),
+    0 3px 8px -2px rgba(28, 34, 20, 0.09);
+  transition: transform 0.12s ease, box-shadow 0.15s ease, border-color 0.15s ease;
+}
+
+.glass-liquid-pill:active {
+  transform: translateY(1px);
+  box-shadow:
+    inset 0 1px 1px rgba(255, 255, 255, 0.78),
+    inset 0 -1px 1px rgba(42, 50, 32, 0.12),
+    0 1px 3px -1px rgba(28, 34, 20, 0.08);
+}
+
+.glass-liquid-inset {
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+  background: linear-gradient(
+    175deg,
+    rgba(255, 255, 255, 0.62) 0%,
+    rgba(247, 242, 232, 0.46) 100%
+  );
+  border: 1px solid rgba(255, 255, 255, 0.68);
+  border-bottom-color: rgba(42, 50, 32, 0.10);
+  box-shadow:
+    inset 0 1.5px 1px rgba(255, 255, 255, 0.92),
+    inset 0 -1px 2px rgba(42, 50, 32, 0.07);
+}
+
+/* Jewel-like translucent 3D liquid-glass active drops */
+.glass-jewel-olive {
+  background: linear-gradient(170deg, rgba(95, 117, 56, 0.95) 0%, rgba(63, 79, 36, 0.96) 52%, rgba(45, 58, 24, 0.98) 100%);
+  border: 1px solid rgba(255, 255, 255, 0.36);
+  border-bottom-color: rgba(24, 32, 12, 0.55);
+  color: #FCF9F2;
+  box-shadow:
+    inset 0 2px 1.5px rgba(255, 255, 255, 0.48),
+    inset 0 -2px 4px rgba(20, 26, 12, 0.35),
+    0 8px 20px -6px rgba(63, 79, 36, 0.44);
+}
+
+.glass-jewel-danger {
+  background: linear-gradient(170deg, rgba(206, 92, 66, 0.95) 0%, rgba(174, 66, 43, 0.96) 52%, rgba(138, 46, 28, 0.98) 100%);
+  border: 1px solid rgba(255, 255, 255, 0.34);
+  border-bottom-color: rgba(92, 26, 14, 0.55);
+  color: #FCF9F2;
+  box-shadow:
+    inset 0 2px 1.5px rgba(255, 255, 255, 0.45),
+    inset 0 -2px 4px rgba(80, 22, 10, 0.35),
+    0 8px 20px -6px rgba(174, 66, 43, 0.44);
+}
+
+.glass-jewel-ochre {
+  background: linear-gradient(170deg, rgba(212, 148, 48, 0.95) 0%, rgba(181, 116, 26, 0.96) 52%, rgba(142, 88, 16, 0.98) 100%);
+  border: 1px solid rgba(255, 255, 255, 0.36);
+  border-bottom-color: rgba(94, 56, 8, 0.55);
+  color: #FCF9F2;
+  box-shadow:
+    inset 0 2px 1.5px rgba(255, 255, 255, 0.45),
+    inset 0 -2px 4px rgba(80, 48, 6, 0.32),
+    0 8px 20px -6px rgba(181, 116, 26, 0.42);
+}
+
+/* Modal backdrop without double-blurring the inner Tier 1 Liquid Glass sheet */
+.glass-modal-scrim {
+  background: rgba(23, 28, 17, 0.24);
+}
+
+/* =========================================================
+   AMBIENT LIGHT POOLS DRIFT ANIMATIONS
+   ========================================================= */
+@keyframes ambient-pool-drift-a {
+  0%, 100% {
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+  50% {
+    transform: translate3d(3%, 4%, 0) scale(1.06);
+  }
+}
+
+@keyframes ambient-pool-drift-b {
+  0%, 100% {
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+  50% {
+    transform: translate3d(-4%, -3%, 0) scale(1.05);
+  }
+}
+
+.ambient-pool-a {
+  animation: ambient-pool-drift-a 18s ease-in-out infinite;
+  will-change: transform;
+}
+
+.ambient-pool-b {
+  animation: ambient-pool-drift-b 22s ease-in-out infinite;
+  will-change: transform;
+}
+
+/* =========================================================
+   ACCESSIBILITY & REDUCED GLASS PERFORMANCE MODE
+   ========================================================= */
+html[data-reduced-glass="true"] .glass-liquid-chrome,
+html[data-reduced-glass="true"] .glass-liquid-card,
+html[data-reduced-glass="true"] .editorial-card,
+html[data-reduced-glass="true"] .editorial-card-elevated,
+html[data-reduced-glass="true"] .glass-modal-scrim {
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+}
+
+html[data-reduced-glass="true"] .glass-liquid-chrome,
+html[data-reduced-glass="true"] .editorial-card-elevated {
+  background: #FAF7F0;
+  border-color: #DCD0BC;
+}
+
+html[data-reduced-glass="true"] .glass-liquid-card,
+html[data-reduced-glass="true"] .editorial-card {
+  background: #FAF7F0;
+  border-color: #E4DAC7;
+}
+
+html[data-reduced-glass="true"] .ambient-pool-a,
+html[data-reduced-glass="true"] .ambient-pool-b {
+  animation: none !important;
+}
+
+@media (prefers-reduced-transparency: reduce) {
+  .glass-liquid-chrome,
+  .glass-liquid-card,
+  .editorial-card,
+  .editorial-card-elevated,
+  .glass-modal-scrim {
+    backdrop-filter: none !important;
+    -webkit-backdrop-filter: none !important;
+    background: #FAF7F0 !important;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ambient-pool-a,
+  .ambient-pool-b {
+    animation: none !important;
+  }
 }
 
 /* Custom warm editorial scrollbars */
@@ -102,7 +339,7 @@
   height: 8px;
 }
 ::-webkit-scrollbar-track {
-  background: #F4EFE6;
+  background: #EFE9DD;
 }
 ::-webkit-scrollbar-thumb {
   background: #D5C9B4;

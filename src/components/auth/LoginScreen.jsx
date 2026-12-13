@@ -1,22 +1,45 @@
 import { useState } from 'react';
-import { motion } from 'framer-motion';
+import { motion, AnimatePresence } from 'framer-motion';
 import {
-  GraduationCap,
-  Cloud,
-  ShieldAlert,
-  Sparkles,
   Loader2,
   AlertCircle,
+  Compass,
+  Calculator,
+  FileUp,
+  CalendarClock,
+  X,
 } from 'lucide-react';
-import { signInWithPopup } from 'firebase/auth';
-import AmbientHeroCanvas from '../three/AmbientHeroCanvas';
 import AntigravityDotsCanvas from '../three/AntigravityDotsCanvas';
 import FooterBadge from '../ui/FooterBadge';
-import { auth, googleProvider, isFirebaseConfigured } from '../../firebase';
+import { auth, googleProvider, isFirebaseConfigured, signInWithGoogle } from '../../firebase';
+
+const FEATURES = [
+  {
+    icon: Compass,
+    title: 'Horological 3D Subject Astrolabe',
+    desc: 'Interactive quartz-glass 3D gyroscope with orbiting per-subject status satellites.',
+  },
+  {
+    icon: Calculator,
+    title: 'Strict Subject-Wise 75% Math',
+    desc: 'Weighted lectures, tutorials, and 2–3h labs showing safe bunks left or recovery targets.',
+  },
+  {
+    icon: FileUp,
+    title: 'Universal Vision AI Timetable Importer',
+    desc: 'Reads grids, multi-column PDFs, slot matrices, and screenshots with local PDF fallback.',
+  },
+  {
+    icon: CalendarClock,
+    title: 'End-Sem Forecast, Holidays & Simulator',
+    desc: 'Live classes remaining till end-sem, exam breaks, extra classes, and What-If scenarios.',
+  },
+];
 
 export default function LoginScreen({ onLocalPreview }) {
   const [signingIn, setSigningIn] = useState(false);
   const [error, setError] = useState('');
+  const [showFeatures, setShowFeatures] = useState(false);
 
   const handleGoogleSignIn = async () => {
     setError('');
@@ -29,65 +52,78 @@ export default function LoginScreen({ onLocalPreview }) {
 
     setSigningIn(true);
     try {
-      await signInWithPopup(auth, googleProvider);
+      await signInWithGoogle();
     } catch (err) {
-      const msg =
-        err?.code === 'auth/popup-closed-by-user'
-          ? 'Sign-in popup was closed before completing. Please try again.'
-          : err?.message || 'Google Sign-In failed. Please try again.';
+      let msg = err?.message || 'Google Sign-In failed. Please try again.';
+      if (err?.code === 'auth/popup-closed-by-user') {
+        msg = 'Sign-in popup was closed before completing. Please try again.';
+      } else if (err?.code === 'auth/popup-blocked') {
+        msg =
+          'Sign-in popup was blocked by your browser. Please allow popups for this site and try again.';
+      }
       setError(msg);
       setSigningIn(false);
     }
   };
 
   return (
-    <div className="relative min-h-[100dvh] flex flex-col justify-between p-4 sm:p-6 overflow-x-clip">
+    <div className="relative min-h-[100dvh] flex flex-col justify-between overflow-x-clip">
       <div className="grain-overlay" />
-      <AmbientHeroCanvas className="fixed inset-0 w-full h-full z-0 opacity-75" />
-      <AntigravityDotsCanvas className="fixed inset-0 w-full h-full z-0" />
+      <AntigravityDotsCanvas />
 
-      <div className="flex-1 flex items-center justify-center py-4 sm:py-6">
+      {/* Minimal Top Bar */}
+      <header className="relative z-10 w-full max-w-6xl mx-auto px-5 sm:px-8 pt-6 pb-2 flex items-center justify-between gap-4">
+        <div className="flex items-center gap-2.5">
+          {/* Minimal geometric hairline mark */}
+          <span
+            className="w-5 h-5 rounded-full border border-[#3F4F24]/55 flex items-center justify-center shrink-0"
+            aria-hidden="true"
+          >
+            <span className="w-2 h-2 rounded-full bg-[#3F4F24]" />
+          </span>
+          <span className="font-display font-medium text-lg tracking-[-0.025em] text-[#161A11]">
+            Attendance
+          </span>
+        </div>
+
+        <span className="text-xs font-medium tracking-wide text-[#4A5042]">
+          75% Subject-Wise
+        </span>
+      </header>
+
+      {/* Minimalist Open Hero Layout */}
+      <main className="relative z-10 flex-1 flex flex-col items-center justify-center px-5 sm:px-8 py-10 text-center">
         <motion.div
-          initial={{ opacity: 0, y: 16, scale: 0.98 }}
-          animate={{ opacity: 1, y: 0, scale: 1 }}
-          transition={{ duration: 0.35, ease: 'easeOut' }}
-          className="relative z-10 w-full max-w-md editorial-card-elevated rounded-3xl p-5 sm:p-8 space-y-5 sm:space-y-6"
+          initial={{ opacity: 0, y: 14 }}
+          animate={{ opacity: 1, y: 0 }}
+          transition={{ duration: 0.4, ease: 'easeOut' }}
+          className="w-full max-w-3xl mx-auto space-y-7 sm:space-y-8"
         >
-          {/* Brand Header */}
-          <div className="text-center space-y-3">
-            <div className="mx-auto w-14 h-14 rounded-2xl bg-[#4F5D2F] text-[#FAF7F0] flex items-center justify-center shadow-sm">
-              <GraduationCap className="w-7 h-7" />
-            </div>
-            <div>
-              <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-[#F4EFE6] border border-[#E4DAC7] text-[11px] font-semibold text-[#4F5D2F] uppercase tracking-wider mb-2">
-                <Sparkles className="w-3 h-3" />
-                <span>75% Studio · Cloud Edition</span>
-              </span>
-              <h1 className="font-display text-3xl sm:text-4xl leading-[1.1] font-semibold tracking-tight text-[#1F2418] px-1">
-                B.Tech Attendance Tracker
-              </h1>
-              <p className="text-xs sm:text-sm text-[#5C6152] mt-2">
-                Sign in with Google to sync your timetable, 3D subject astrolabe, and per-subject 75% eligibility across devices.
-              </p>
-            </div>
-          </div>
+          <h1
+            className="font-display font-normal text-[#161A11] tracking-[-0.025em] leading-[1.05] mx-auto max-w-2xl"
+            style={{ fontSize: 'clamp(2.4rem, 6vw, 4.75rem)' }}
+          >
+            Track every class,
+            <br />
+            stay above 75%.
+          </h1>
 
-          {/* Google Sign-In CTA */}
-          <div className="flex flex-col items-center gap-3 w-full">
+          {/* Sleek Liquid Glass Pill CTA Group */}
+          <div className="flex flex-col sm:flex-row items-center justify-center gap-3 w-full max-w-md sm:max-w-none mx-auto">
             <motion.button
               type="button"
-              whileHover={{ scale: 1.015 }}
+              whileHover={{ scale: 1.02 }}
               whileTap={{ scale: 0.98 }}
               disabled={signingIn}
               onClick={handleGoogleSignIn}
-              className="w-full min-h-[48px] flex items-center justify-center gap-3 px-5 py-3 rounded-2xl bg-[#4F5D2F] hover:bg-[#3A4620] text-[#FAF7F0] font-semibold text-sm shadow-sm transition-colors disabled:opacity-65 cursor-pointer"
+              className="glass-jewel-olive w-full sm:w-auto min-h-[48px] inline-flex items-center justify-center gap-3 px-7 py-3 rounded-full font-semibold text-sm transition-all disabled:opacity-65 cursor-pointer"
             >
               {signingIn ? (
-                <Loader2 className="w-5 h-5 animate-spin" />
+                <Loader2 className="w-4 h-4 animate-spin" />
               ) : (
-                <svg className="w-5 h-5 shrink-0" viewBox="0 0 24 24" aria-hidden="true">
+                <svg className="w-4 h-4 shrink-0" viewBox="0 0 24 24" aria-hidden="true">
                   <path
-                    fill="#FAF7F0"
+                    fill="#FCF9F2"
                     d="M21.35 11.1H12v3.7h5.35c-.45 2.4-2.55 4.1-5.35 4.1a6 6 0 1 1 0-12c1.5 0 2.85.55 3.9 1.5l2.7-2.7A9.8 9.8 0 0 0 12 2.2a9.8 9.8 0 1 0 0 19.6c5.65 0 9.6-3.95 9.6-9.5 0-.4-.05-.8-.25-1.2Z"
                   />
                 </svg>
@@ -95,47 +131,100 @@ export default function LoginScreen({ onLocalPreview }) {
               <span>{signingIn ? 'Signing in with Google…' : 'Sign in with Google'}</span>
             </motion.button>
 
-            {!isFirebaseConfigured && onLocalPreview && (
+            <motion.button
+              type="button"
+              whileHover={{ scale: 1.02 }}
+              whileTap={{ scale: 0.98 }}
+              onClick={() => setShowFeatures(true)}
+              className="glass-liquid-chrome w-full sm:w-auto min-h-[48px] inline-flex items-center justify-center px-7 py-3 rounded-full text-sm font-semibold text-[#161A11] cursor-pointer"
+            >
+              See features
+            </motion.button>
+          </div>
+
+          {!isFirebaseConfigured && onLocalPreview && (
+            <div>
               <button
                 type="button"
                 onClick={onLocalPreview}
-                className="w-full min-h-[48px] py-2.5 px-4 rounded-xl bg-[#F4EFE6] border border-[#E4DAC7] hover:border-[#4F5D2F] text-xs font-semibold text-[#3A4620] transition-colors cursor-pointer"
+                className="text-xs font-medium text-[#3F4F24] underline underline-offset-4 hover:text-[#161A11] cursor-pointer"
               >
-                Continue in Offline Local Mode (No Firebase Config)
+                Continue in Offline Local Mode
               </button>
-            )}
-          </div>
+            </div>
+          )}
 
-          {/* Error Banner */}
           {error && (
-            <div className="p-3.5 rounded-2xl bg-[#B8543B]/10 border border-[#B8543B]/35 flex items-start gap-2.5 text-xs text-[#8E3B27]">
+            <div className="max-w-md mx-auto p-3.5 rounded-2xl bg-[#AE422B]/12 border border-[#AE422B]/35 flex items-start gap-2.5 text-xs text-[#872E1B] text-left">
               <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
               <span>{error}</span>
             </div>
           )}
 
-          {/* Cloud & Admin Visibility Disclosure */}
-          <div className="p-4 rounded-2xl bg-[#F4EFE6]/90 border border-[#E4DAC7] space-y-2">
-            <div className="flex items-center gap-2 text-xs font-semibold text-[#3A4620]">
-              <Cloud className="w-4 h-4 text-[#4F5D2F] shrink-0" />
-              <span>Cloud Sync & Admin Analytics Notice</span>
-            </div>
-            <p className="text-[11px] leading-relaxed text-[#5C6152]">
-              Your timetable, subjects, and attendance logs are saved to Cloud Firestore under your Google account so your progress persists everywhere. For academic monitoring and support, your attendance analytics are also visible to the app administrator.
-            </p>
-          </div>
-
-          {!isFirebaseConfigured && (
-            <div className="p-3 rounded-xl bg-[#C98A2E]/10 border border-[#C98A2E]/30 flex items-start gap-2 text-[11px] text-[#8A5A12]">
-              <ShieldAlert className="w-4 h-4 shrink-0 mt-0.5" />
-              <span>
-                Firebase keys not detected in <code className="font-mono-num">.env.local</code>. Add keys from{' '}
-                <code className="font-mono-num">.env.example</code> to enable Google Sign-In and Cloud Firestore.
-              </span>
-            </div>
-          )}
+          <p className="text-[11px] sm:text-xs text-[#4A5042]/90 max-w-lg mx-auto">
+            Synced to Cloud Firestore under your Google account; course analytics are accessible to your administrator.
+          </p>
         </motion.div>
-      </div>
+      </main>
+
+      {/* Clean Liquid Glass Features Modal */}
+      <AnimatePresence>
+        {showFeatures && (
+          <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 glass-modal-scrim">
+            <motion.div
+              initial={{ opacity: 0, scale: 0.94, y: 16 }}
+              animate={{ opacity: 1, scale: 1, y: 0 }}
+              exit={{ opacity: 0, scale: 0.94, y: 12 }}
+              transition={{ type: 'spring', stiffness: 340, damping: 26 }}
+              className="w-[calc(100%-1.5rem)] max-w-lg max-h-[88dvh] glass-liquid-chrome rounded-[28px] flex flex-col overflow-hidden"
+            >
+              <div className="px-5 sm:px-6 pt-5 pb-3.5 border-b border-white/60 flex items-center justify-between gap-2 shrink-0">
+                <h2 className="font-display font-medium text-lg sm:text-xl text-[#161A11]">
+                  Subject-Wise Attendance System
+                </h2>
+                <button
+                  type="button"
+                  onClick={() => setShowFeatures(false)}
+                  className="glass-liquid-pill p-1.5 rounded-full text-[#4A5042] cursor-pointer"
+                  aria-label="Close features"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+
+              <div className="p-5 sm:p-6 overflow-y-auto space-y-3 flex-1 text-left">
+                {FEATURES.map((item) => {
+                  const Icon = item.icon;
+                  return (
+                    <div
+                      key={item.title}
+                      className="glass-liquid-inset p-3.5 rounded-2xl flex items-start gap-3"
+                    >
+                      <div className="w-9 h-9 rounded-xl bg-[#3A4620] text-[#FCF9F2] flex items-center justify-center shrink-0">
+                        <Icon className="w-4 h-4" />
+                      </div>
+                      <div>
+                        <h3 className="text-sm font-semibold text-[#161A11]">{item.title}</h3>
+                        <p className="text-xs text-[#4A5042] mt-0.5 leading-relaxed">{item.desc}</p>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+
+              <div className="px-5 sm:px-6 py-3.5 border-t border-white/60 flex justify-end shrink-0">
+                <button
+                  type="button"
+                  onClick={() => setShowFeatures(false)}
+                  className="px-5 py-2 rounded-full bg-[#3A4620] text-[#FCF9F2] text-xs font-semibold cursor-pointer"
+                >
+                  Close
+                </button>
+              </div>
+            </motion.div>
+          </div>
+        )}
+      </AnimatePresence>
 
       <FooterBadge />
     </div>

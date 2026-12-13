@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import * as THREE from 'three';
+import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
 import { ChevronLeft, ChevronRight, RotateCcw } from 'lucide-react';
 import { STATUS_COLORS } from '../../utils/attendanceMath';
 
@@ -29,6 +30,7 @@ export default function AttendanceOrbCanvas({
   heightClass = 'h-[250px] sm:h-[300px] md:h-[340px]',
 }) {
   const containerRef = useRef(null);
+  const stripRef = useRef(null);
   const targetStateRef = useRef({
     percentage: percentage ?? 0,
     hasData: percentage !== null && percentage !== undefined,
@@ -72,40 +74,62 @@ export default function AttendanceOrbCanvas({
     const width = container.clientWidth || 340;
     const height = container.clientHeight || 290;
 
-    const getCameraZ = (w) => (w < 380 ? 7.05 : w < 640 ? 6.6 : 6.2);
+    const getCameraZ = (w) => (w < 380 ? 8.1 : w < 640 ? 7.5 : 7.15);
     const camera = new THREE.PerspectiveCamera(40, width / height, 0.1, 50);
     camera.position.set(0, 0, getCameraZ(width));
 
-    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, width < 768 ? 1.5 : 2));
     renderer.setSize(width, height);
     renderer.setClearColor(0x000000, 0);
+    renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    renderer.toneMappingExposure = 1.06;
     renderer.domElement.style.display = 'block';
     renderer.domElement.style.width = '100%';
     renderer.domElement.style.height = '100%';
     container.appendChild(renderer.domElement);
 
-    // Warm golden-hour studio lighting
-    const ambient = new THREE.AmbientLight(0xfaf7f0, 1.35);
+    // Studio environment reflections for blown-crystal highlights
+    const pmremGenerator = new THREE.PMREMGenerator(renderer);
+    const roomEnv = new RoomEnvironment();
+    const envRT = pmremGenerator.fromScene(roomEnv, 0.04);
+    scene.environment = envRT.texture;
+    roomEnv.dispose();
+
+    // Warm sunlit optical glass studio lighting
+    const ambient = new THREE.AmbientLight(0xfffaf0, 1.15);
     scene.add(ambient);
 
-    const keyLight = new THREE.DirectionalLight(0xfff7e6, 1.75);
-    keyLight.position.set(4.5, 5.5, 6);
+    const keyLight = new THREE.DirectionalLight(0xfffdf6, 2.25);
+    keyLight.position.set(5, 6, 7);
     scene.add(keyLight);
 
-    const rimLight = new THREE.PointLight(0x8e9b6e, 7, 16);
-    rimLight.position.set(-4, -2.5, 3);
+    const studioRim = new THREE.DirectionalLight(0xf6ecd8, 1.35);
+    studioRim.position.set(-5.5, 3, -3.5);
+    scene.add(studioRim);
+
+    const rimLight = new THREE.PointLight(0x8e9b6e, 7.5, 18);
+    rimLight.position.set(-4, -2.5, 3.5);
     scene.add(rimLight);
 
     const astrolabeGroup = new THREE.Group();
     scene.add(astrolabeGroup);
 
-    // 1. Outer Ceramic Dial Ring (Warm Sand)
-    const dialGeo = new THREE.TorusGeometry(1.88, 0.06, 20, 96);
+    // 1. Outer Sculpted Blown-Crystal Optical Glass Dial Ring
+    const dialGeo = new THREE.TorusGeometry(2.02, 0.068, 24, 96);
     const dialMat = new THREE.MeshPhysicalMaterial({
-      color: 0xdfd3be,
-      roughness: 0.5,
-      metalness: 0.05,
-      clearcoat: 0.25,
+      color: 0xfbf7ee,
+      roughness: 0.06,
+      metalness: 0.0,
+      clearcoat: 1.0,
+      clearcoatRoughness: 0.04,
+      transmission: 0.9,
+      ior: 1.5,
+      thickness: 1.2,
+      iridescence: 0.25,
+      iridescenceIOR: 1.3,
+      envMapIntensity: 1.35,
+      transparent: true,
+      opacity: 0.94,
     });
     const dialMesh = new THREE.Mesh(dialGeo, dialMat);
     astrolabeGroup.add(dialMesh);
@@ -113,32 +137,34 @@ export default function AttendanceOrbCanvas({
     // 12 Delicate Radial Tick Markers around the Outer Dial
     const tickGeo = new THREE.BoxGeometry(0.032, 0.11, 0.04);
     const tickMat = new THREE.MeshStandardMaterial({
-      color: 0x8a8d80,
-      roughness: 0.5,
-      metalness: 0.2,
+      color: 0x7e8474,
+      roughness: 0.22,
+      metalness: 0.55,
     });
     const tickMeshes = [];
     for (let i = 0; i < 12; i += 1) {
       const tick = new THREE.Mesh(tickGeo, tickMat);
       const ang = (i / 12) * Math.PI * 2;
-      tick.position.set(Math.cos(ang) * 1.88, Math.sin(ang) * 1.88, 0.055);
+      tick.position.set(Math.cos(ang) * 2.02, Math.sin(ang) * 2.02, 0.06);
       tick.rotation.z = ang + Math.PI / 2;
       astrolabeGroup.add(tick);
       tickMeshes.push(tick);
     }
 
-    // Raised 75% Threshold Pin in Metallic Warm Gold/Ochre
+    // Brushed Gold 75% Threshold Pin & Ring Accent
     const thresholdAngle =
       Math.PI / 2 - ((targetStateRef.current.targetPct || 75) / 100) * Math.PI * 2;
     const pinGroup = new THREE.Group();
     const pinStemGeo = new THREE.CylinderGeometry(0.03, 0.03, 0.22, 16);
-    const pinCapGeo = new THREE.SphereGeometry(0.075, 20, 20);
-    const pinGoldMat = new THREE.MeshStandardMaterial({
+    const pinCapGeo = new THREE.SphereGeometry(0.082, 20, 20);
+    const pinGoldMat = new THREE.MeshPhysicalMaterial({
       color: 0xc98a2e,
       emissive: 0xc98a2e,
-      emissiveIntensity: 0.22,
-      roughness: 0.24,
-      metalness: 0.72,
+      emissiveIntensity: 0.24,
+      roughness: 0.16,
+      metalness: 0.85,
+      clearcoat: 1.0,
+      clearcoatRoughness: 0.08,
     });
     const pinStem = new THREE.Mesh(pinStemGeo, pinGoldMat);
     pinStem.position.y = 0.08;
@@ -146,33 +172,42 @@ export default function AttendanceOrbCanvas({
     pinCap.position.y = 0.2;
     pinGroup.add(pinStem, pinCap);
     pinGroup.position.set(
-      Math.cos(thresholdAngle) * 1.88,
-      Math.sin(thresholdAngle) * 1.88,
-      0.04
+      Math.cos(thresholdAngle) * 2.02,
+      Math.sin(thresholdAngle) * 2.02,
+      0.045
     );
     pinGroup.rotation.z = thresholdAngle - Math.PI / 2;
     astrolabeGroup.add(pinGroup);
 
-    // 2. Inner Base Track Torus (Soft Cream/Sand)
-    const trackGeo = new THREE.TorusGeometry(1.48, 0.17, 28, 96);
+    // 2. Inner Base Blown-Crystal Track Torus (wider inner opening for center lens)
+    const trackGeo = new THREE.TorusGeometry(1.62, 0.15, 28, 96);
     const trackMat = new THREE.MeshPhysicalMaterial({
-      color: 0xe6dcc8,
-      roughness: 0.58,
-      metalness: 0.05,
-      clearcoat: 0.2,
+      color: 0xf7f2e8,
+      roughness: 0.06,
+      metalness: 0.0,
+      clearcoat: 1.0,
+      clearcoatRoughness: 0.05,
+      transmission: 0.9,
+      ior: 1.5,
+      thickness: 1.2,
+      iridescence: 0.25,
+      iridescenceIOR: 1.3,
+      envMapIntensity: 1.3,
+      transparent: true,
+      opacity: 0.88,
     });
     const trackMesh = new THREE.Mesh(trackGeo, trackMat);
     astrolabeGroup.add(trackMesh);
 
-    // 3. Dynamic 3D Progress Arc
+    // 3. Dynamic Glossy Metallic-Glass 3D Progress Filament
     const currentColor = new THREE.Color(targetStateRef.current.colorHex);
     const desiredColor = new THREE.Color(targetStateRef.current.colorHex);
     const initialPct = targetStateRef.current.hasData
       ? Math.max(2, Math.min(100, targetStateRef.current.percentage))
       : 8;
     let progressGeo = new THREE.TorusGeometry(
-      1.48,
-      0.21,
+      1.62,
+      0.165,
       32,
       96,
       (initialPct / 100) * Math.PI * 2
@@ -180,32 +215,38 @@ export default function AttendanceOrbCanvas({
     const progressMat = new THREE.MeshPhysicalMaterial({
       color: currentColor,
       emissive: currentColor,
-      emissiveIntensity: 0.18,
-      roughness: 0.34,
-      metalness: 0.2,
-      clearcoat: 0.4,
+      emissiveIntensity: 0.22,
+      roughness: 0.16,
+      metalness: 0.24,
+      clearcoat: 1.0,
+      clearcoatRoughness: 0.08,
     });
     const progressMesh = new THREE.Mesh(progressGeo, progressMat);
     progressMesh.rotation.z = Math.PI / 2;
     progressMesh.scale.y = -1;
     astrolabeGroup.add(progressMesh);
 
-    // 4. Inner Sculptural Ceramic Core
-    const coreGeo = new THREE.IcosahedronGeometry(0.68, 1);
+    // 4. Inner Faceted Optical Crystal Core
+    const coreGeo = new THREE.IcosahedronGeometry(0.62, 1);
     const coreMat = new THREE.MeshPhysicalMaterial({
       color: 0xfaf7f0,
       emissive: currentColor,
-      emissiveIntensity: 0.12,
-      roughness: 0.38,
-      metalness: 0.08,
-      clearcoat: 0.45,
-      clearcoatRoughness: 0.35,
+      emissiveIntensity: 0.14,
+      roughness: 0.12,
+      metalness: 0.04,
+      clearcoat: 1.0,
+      clearcoatRoughness: 0.08,
+      transmission: 0.52,
+      ior: 1.4,
+      thickness: 0.7,
+      transparent: true,
+      opacity: 0.9,
     });
     const coreMesh = new THREE.Mesh(coreGeo, coreMat);
     astrolabeGroup.add(coreMesh);
 
     // 5. Action Pulse Ring (expands when a class is marked)
-    const pulseRingGeo = new THREE.TorusGeometry(1.52, 0.03, 12, 72);
+    const pulseRingGeo = new THREE.TorusGeometry(1.66, 0.028, 12, 72);
     const pulseRingMat = new THREE.MeshBasicMaterial({
       color: 0x4f5d2f,
       transparent: true,
@@ -214,11 +255,34 @@ export default function AttendanceOrbCanvas({
     const pulseRingMesh = new THREE.Mesh(pulseRingGeo, pulseRingMat);
     astrolabeGroup.add(pulseRingMesh);
 
-    // 6. Orbiting Subject Satellites Group
+    // 6. Jewel-Like Orbiting Liquid Glass Spheres (translucent outer glass + tinted luminous core)
     const satellitesGroup = new THREE.Group();
     astrolabeGroup.add(satellitesGroup);
-    const satSharedGeo = new THREE.SphereGeometry(0.11, 20, 20);
+    const satShellGeo = new THREE.SphereGeometry(0.118, 20, 20);
+    const satCoreGeo = new THREE.SphereGeometry(0.066, 16, 16);
+    const satShellMat = new THREE.MeshPhysicalMaterial({
+      color: 0xffffff,
+      roughness: 0.05,
+      metalness: 0.0,
+      clearcoat: 1.0,
+      clearcoatRoughness: 0.04,
+      transmission: 0.88,
+      ior: 1.48,
+      thickness: 0.35,
+      envMapIntensity: 1.4,
+      transparent: true,
+      opacity: 0.92,
+    });
     let satelliteNodes = [];
+
+    const getSatelliteColorHex = (sat) => {
+      if (sat.status && sat.status !== 'unlogged') {
+        return STATUS_COLORS[sat.status]?.hex || '#8E9B6E';
+      }
+      if (sat.type === 'Tutorial') return '#C99542';
+      if (sat.type === 'Lab') return '#9BAE76';
+      return '#6F8245';
+    };
 
     const syncSatellites = (satList) => {
       // Dispose previous materials
@@ -226,33 +290,40 @@ export default function AttendanceOrbCanvas({
         satellitesGroup.remove(node.pivot);
         node.mat.dispose();
       });
+      const totalSats = Math.max(1, (satList || []).length);
       satelliteNodes = (satList || []).map((sat, idx) => {
         const pivot = new THREE.Group();
         pivot.rotation.set(
-          0.38 + (idx % 3) * 0.26,
-          (idx / Math.max(1, satList.length)) * Math.PI * 2,
-          0.18 * (idx % 2 === 0 ? 1 : -1)
+          0.18 + ((idx % 3) - 1) * 0.1,
+          0,
+          (idx % 2 === 0 ? 1 : -1) * 0.1
         );
-        const col = new THREE.Color(STATUS_COLORS[sat.status]?.hex || '#8E9B6E');
+        const col = new THREE.Color(getSatelliteColorHex(sat));
         const mat = new THREE.MeshPhysicalMaterial({
           color: col,
           emissive: col,
-          emissiveIntensity: sat.status === 'danger' ? 0.35 : 0.14,
-          roughness: 0.32,
-          metalness: 0.18,
-          clearcoat: 0.4,
+          emissiveIntensity: sat.status === 'danger' ? 0.48 : 0.26,
+          roughness: 0.12,
+          metalness: 0.15,
+          clearcoat: 1.0,
         });
-        const sphere = new THREE.Mesh(satSharedGeo, mat);
-        sphere.position.set(2.02 + (idx % 2) * 0.14, 0, 0);
-        pivot.add(sphere);
+        const angle = (idx / totalSats) * Math.PI * 2;
+        const radius = 2.34 + (idx % 2) * 0.1;
+        const marbleGroup = new THREE.Group();
+        marbleGroup.position.set(Math.cos(angle) * radius, 0, Math.sin(angle) * radius);
+        const coreSphere = new THREE.Mesh(satCoreGeo, mat);
+        const shellSphere = new THREE.Mesh(satShellGeo, satShellMat);
+        marbleGroup.add(coreSphere, shellSphere);
+        pivot.add(marbleGroup);
         satellitesGroup.add(pivot);
         return {
           id: sat.id,
+          type: sat.type,
           status: sat.status,
           pivot,
-          sphere,
+          sphere: marbleGroup,
           mat,
-          speed: 0.35 + (idx % 3) * 0.12,
+          speed: 0.28,
           phase: idx * 1.1,
         };
       });
@@ -333,6 +404,7 @@ export default function AttendanceOrbCanvas({
       camera.aspect = w / h;
       camera.position.z = getCameraZ(w);
       camera.updateProjectionMatrix();
+      renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, w < 768 ? 1.5 : 2));
       renderer.setSize(w, h);
     };
     const resizeObserver = new ResizeObserver(handleResize);
@@ -343,10 +415,17 @@ export default function AttendanceOrbCanvas({
     let lastPulseKey = targetStateRef.current.pulseKey;
     let pulseProgress = 1; // 1 = finished
     let rafId = 0;
+    let isDisposed = false;
+    let isInViewport = true;
+    let isTabActive = typeof document !== 'undefined' ? !document.hidden : true;
     const clock = new THREE.Clock();
     const desiredRimColor = new THREE.Color(0x8e9b6e);
 
     const animate = () => {
+      if (isDisposed || !isInViewport || !isTabActive) {
+        rafId = 0;
+        return;
+      }
       rafId = requestAnimationFrame(animate);
       const dt = Math.min(0.05, clock.getDelta());
       const elapsed = clock.elapsedTime;
@@ -354,7 +433,7 @@ export default function AttendanceOrbCanvas({
 
       // Update threshold pin if targetPercentage changed
       const tAng = Math.PI / 2 - ((stateSnap.targetPct || 75) / 100) * Math.PI * 2;
-      pinGroup.position.set(Math.cos(tAng) * 1.88, Math.sin(tAng) * 1.88, 0.04);
+      pinGroup.position.set(Math.cos(tAng) * 2.02, Math.sin(tAng) * 2.02, 0.045);
       pinGroup.rotation.z = tAng - Math.PI / 2;
 
       // Trigger action pulse wave if pulseKey incremented
@@ -372,7 +451,7 @@ export default function AttendanceOrbCanvas({
         pulseRingMat.opacity = 0;
       }
 
-      // Sync satellites count & live status colors
+      // Sync satellites count & live status/type colors
       const satList = stateSnap.satellites || [];
       if (satList.length !== satelliteNodes.length) {
         syncSatellites(satList);
@@ -381,14 +460,15 @@ export default function AttendanceOrbCanvas({
           const sat = satList[i];
           const node = satelliteNodes[i];
           node.status = sat.status;
-          const targetCol = new THREE.Color(STATUS_COLORS[sat.status]?.hex || '#8E9B6E');
+          node.type = sat.type;
+          const targetCol = new THREE.Color(getSatelliteColorHex(sat));
           node.mat.color.lerp(targetCol, 0.1);
           node.mat.emissive.lerp(targetCol, 0.1);
-          node.mat.emissiveIntensity = sat.status === 'danger' ? 0.35 : 0.14;
+          node.mat.emissiveIntensity = sat.status === 'danger' ? 0.38 : 0.18;
         }
       }
 
-      // Animate satellites orbiting + pulsing any danger (<75%) satellite
+      // Animate satellites orbiting uniformly + pulsing any danger (<75%) satellite
       for (let i = 0; i < satelliteNodes.length; i += 1) {
         const node = satelliteNodes[i];
         node.pivot.rotation.y += node.speed * dt;
@@ -408,8 +488,8 @@ export default function AttendanceOrbCanvas({
 
       if (Math.abs(animatedPct - lastBuiltPct) >= 0.4) {
         const nextGeo = new THREE.TorusGeometry(
-          1.48,
-          0.21,
+          1.62,
+          0.165,
           32,
           96,
           (animatedPct / 100) * Math.PI * 2
@@ -463,10 +543,42 @@ export default function AttendanceOrbCanvas({
       renderer.render(scene, camera);
     };
 
-    animate();
+    const syncAnimationState = () => {
+      const shouldRun = !isDisposed && isInViewport && isTabActive;
+      if (shouldRun && !rafId) {
+        clock.getDelta();
+        animate();
+      } else if (!shouldRun && rafId) {
+        cancelAnimationFrame(rafId);
+        rafId = 0;
+      }
+    };
+
+    const handleVisibilityChange = () => {
+      isTabActive = !document.hidden;
+      syncAnimationState();
+    };
+    document.addEventListener('visibilitychange', handleVisibilityChange);
+
+    let intersectionObserver = null;
+    if (typeof IntersectionObserver !== 'undefined') {
+      intersectionObserver = new IntersectionObserver(
+        (entries) => {
+          isInViewport = entries.some((e) => e.isIntersecting);
+          syncAnimationState();
+        },
+        { threshold: 0.01 }
+      );
+      intersectionObserver.observe(container);
+    }
+
+    syncAnimationState();
 
     return () => {
+      isDisposed = true;
       cancelAnimationFrame(rafId);
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
+      intersectionObserver?.disconnect();
       resizeObserver.disconnect();
       container.removeEventListener('pointerdown', onPointerDown);
       container.removeEventListener('pointermove', onPointerMove);
@@ -490,8 +602,12 @@ export default function AttendanceOrbCanvas({
       coreMat.dispose();
       pulseRingGeo.dispose();
       pulseRingMat.dispose();
-      satSharedGeo.dispose();
+      satShellGeo.dispose();
+      satCoreGeo.dispose();
+      satShellMat.dispose();
       satelliteNodes.forEach((n) => n.mat.dispose());
+      envRT.dispose();
+      pmremGenerator.dispose();
       renderer.dispose();
 
       if (renderer.domElement && renderer.domElement.parentNode === container) {
@@ -502,19 +618,24 @@ export default function AttendanceOrbCanvas({
 
   const statusMeta = STATUS_COLORS[status] || STATUS_COLORS.unlogged;
 
-  const cycleSubject = (dir) => {
-    if (!onSelectSubject || satellites.length === 0) return;
-    if (!selectedSubjectId) {
-      onSelectSubject(dir > 0 ? satellites[0].id : satellites[satellites.length - 1].id);
-      return;
+  const scrollStrip = (dir) => {
+    if (!stripRef.current) return;
+    stripRef.current.scrollBy({ left: dir * 180, behavior: 'smooth' });
+  };
+
+  const getTypeShort = (type) => {
+    if (type === 'Tutorial') return 'Tut';
+    if (type === 'Lab') return 'Lab';
+    return 'Lec';
+  };
+
+  const getPillDotColor = (sat) => {
+    if (sat.status && sat.status !== 'unlogged') {
+      return STATUS_COLORS[sat.status]?.hex || '#8E9B6E';
     }
-    const idx = satellites.findIndex((s) => s.id === selectedSubjectId);
-    const nextIdx = idx + dir;
-    if (nextIdx < 0 || nextIdx >= satellites.length) {
-      onSelectSubject(null);
-    } else {
-      onSelectSubject(satellites[nextIdx].id);
-    }
+    if (sat.type === 'Tutorial') return '#B6761B';
+    if (sat.type === 'Lab') return '#3F5023';
+    return '#4F5D2F';
   };
 
   return (
@@ -535,103 +656,136 @@ export default function AttendanceOrbCanvas({
           </div>
         )}
 
-        {/* Center HUD Readout Badge */}
-        <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center">
-          <div className="px-3.5 sm:px-4 py-2 sm:py-2.5 rounded-2xl bg-[#FAF7F0]/90 backdrop-blur-md border border-[#E4DAC7] shadow-sm text-center max-w-[210px]">
-            <p className="text-[10px] uppercase tracking-[0.16em] text-[#5C6152] font-semibold truncate">
+        {/* Center HUD Readout Badge (compact circular frosted lens above canvas z-20) */}
+        <div className="pointer-events-none absolute inset-0 z-20 flex flex-col items-center justify-center">
+          <div className="glass-liquid-pill bg-[#FCF9F2]/92 max-w-[148px] text-center px-3 py-2 rounded-full shadow-[0_12px_28px_-10px_rgba(31,36,24,0.14)]">
+            <p className="text-[9px] uppercase tracking-[0.12em] text-[#434A3B] font-semibold whitespace-normal leading-tight">
               {hudTopLabel}
             </p>
             <p
-              className="font-mono-num text-2xl sm:text-3xl font-semibold tracking-tight mt-0.5 transition-colors duration-300"
+              className="font-mono-num text-xl sm:text-2xl font-semibold tracking-tight mt-0.5 leading-tight transition-colors duration-300"
               style={{ color: statusMeta.hex }}
             >
               {hudMainValue}
             </p>
-            <div className="mt-1 flex items-center justify-center gap-1.5">
+            <div className="mt-0.5 flex items-center justify-center gap-1">
               <span
-                className="inline-block w-2 h-2 rounded-full shrink-0"
+                className="inline-block w-1.5 h-1.5 rounded-full shrink-0"
                 style={{ backgroundColor: statusMeta.hex }}
               />
-              <span className="text-[11px] font-medium text-[#1F2418] truncate max-w-[175px]">
-                {hudSubline || `${statusMeta.label} · ${targetPercentage}% min`}
+              <span className="text-[10px] font-medium text-[#171C11] whitespace-normal leading-tight">
+                {hudSubline || `${statusMeta.label} · ${targetPercentage}%`}
               </span>
             </div>
           </div>
         </div>
 
-        <span className="pointer-events-none absolute bottom-1 left-1/2 -translate-x-1/2 whitespace-nowrap text-[10px] uppercase tracking-[0.15em] text-[#5C6152]/80">
+        <span className="pointer-events-none absolute bottom-1 left-1/2 -translate-x-1/2 whitespace-nowrap text-[10px] uppercase tracking-[0.15em] text-[#434A3B]/80">
           Flick or Drag 3D Astrolabe
         </span>
       </div>
 
-      {/* Subject-Wise 3D Focus Selector (horizontally scrollable on mobile) */}
+      {/* Single-Row Horizontal Carousel Subject Focus Strip with Pinned < and > Arrows */}
       {showSelector && onSelectSubject && satellites.length > 0 && (
-        <div className="flex items-center justify-start sm:justify-center sm:flex-wrap gap-1.5 overflow-x-auto no-scrollbar snap-x px-1 pt-1">
+        <div className="flex items-center gap-2 pt-1">
           <button
             type="button"
-            onClick={() => cycleSubject(-1)}
-            className="hidden sm:inline-flex p-1.5 rounded-full bg-[#F4EFE6] border border-[#E4DAC7] text-[#3A4620] hover:border-[#4F5D2F] cursor-pointer shrink-0"
-            title="Previous subject"
+            onClick={() => scrollStrip(-1)}
+            className="shrink-0 glass-liquid-pill w-8 h-8 rounded-full flex items-center justify-center text-[#3A4620] hover:border-[#4F5D2F] cursor-pointer"
+            title="Scroll subjects left"
+            aria-label="Scroll subjects left"
           >
-            <ChevronLeft className="w-3.5 h-3.5" />
+            <ChevronLeft className="w-4 h-4" />
           </button>
 
-          <button
-            type="button"
-            onClick={() => onSelectSubject(null)}
-            className={`shrink-0 snap-start px-3 py-1.5 sm:py-1 rounded-full text-[11px] font-semibold border transition-colors cursor-pointer whitespace-nowrap ${
-              selectedSubjectId === null
-                ? 'bg-[#4F5D2F] text-[#FAF7F0] border-[#3A4620]'
-                : 'bg-[#F4EFE6] text-[#3A4620] border-[#E4DAC7] hover:border-[#4F5D2F]'
-            }`}
+          <div
+            ref={stripRef}
+            className="flex-1 min-w-0 flex items-center gap-1.5 overflow-x-auto no-scrollbar scroll-smooth py-1 px-3 [mask-image:linear-gradient(to_right,transparent,black_14px,black_calc(100%-14px),transparent)]"
           >
-            All Subjects
-          </button>
-
-          {satellites.map((sat) => {
-            const active = selectedSubjectId === sat.id;
-            const dotColor = STATUS_COLORS[sat.status]?.hex || '#8E9B6E';
-            return (
-              <button
-                key={sat.id}
-                type="button"
-                onClick={() => onSelectSubject(active ? null : sat.id)}
-                className={`shrink-0 snap-start inline-flex items-center gap-1.5 px-3 py-1.5 sm:py-1 rounded-full text-[11px] font-mono-num font-semibold border transition-colors cursor-pointer whitespace-nowrap ${
-                  active
-                    ? 'bg-[#3A4620] text-[#FAF7F0] border-[#3A4620]'
-                    : 'bg-[#FAF7F0] text-[#1F2418] border-[#E4DAC7] hover:border-[#4F5D2F]'
-                }`}
-                title={`Inspect ${sat.name} in 3D`}
-              >
-                <span
-                  className="w-1.5 h-1.5 rounded-full shrink-0"
-                  style={{ backgroundColor: dotColor }}
-                />
-                <span>{sat.code}</span>
-              </button>
-            );
-          })}
-
-          <button
-            type="button"
-            onClick={() => cycleSubject(1)}
-            className="hidden sm:inline-flex p-1.5 rounded-full bg-[#F4EFE6] border border-[#E4DAC7] text-[#3A4620] hover:border-[#4F5D2F] cursor-pointer shrink-0"
-            title="Next subject"
-          >
-            <ChevronRight className="w-3.5 h-3.5" />
-          </button>
-
-          {selectedSubjectId && (
             <button
               type="button"
               onClick={() => onSelectSubject(null)}
-              className="shrink-0 snap-start inline-flex items-center gap-1 px-2.5 py-1.5 sm:py-1 rounded-full text-[10px] font-medium text-[#5C6152] hover:text-[#1F2418] cursor-pointer whitespace-nowrap"
-              title="Reset to All Subjects"
+              className={`shrink-0 px-3 py-1.5 rounded-full text-[11px] font-semibold border transition-all cursor-pointer whitespace-nowrap ${
+                selectedSubjectId === null
+                  ? 'bg-gradient-to-br from-[#5B6B38] to-[#3A4620] text-[#FAF7F0] border-[#3A4620] shadow-[inset_0_1px_0_rgba(255,255,255,0.35),0_4px_10px_-3px_rgba(58,70,32,0.4)]'
+                  : 'glass-liquid-pill text-[#3A4620] hover:border-[#4F5D2F]/60'
+              }`}
             >
-              <RotateCcw className="w-3 h-3" />
-              <span>Reset</span>
+              All Subjects
             </button>
-          )}
+
+            {satellites.map((sat) => {
+              const active = selectedSubjectId === sat.id;
+              const dotColor = getPillDotColor(sat);
+              const shortType = getTypeShort(sat.type);
+              const isLab = sat.type === 'Lab';
+              return (
+                <button
+                  key={sat.id}
+                  type="button"
+                  onClick={() => onSelectSubject(active ? null : sat.id)}
+                  className={`shrink-0 inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-full text-[11px] font-mono-num font-semibold border transition-all cursor-pointer whitespace-nowrap ${
+                    active
+                      ? 'bg-gradient-to-br from-[#5B6B38] to-[#3A4620] text-[#FAF7F0] border-[#3A4620] shadow-[inset_0_1px_0_rgba(255,255,255,0.35),0_4px_10px_-3px_rgba(58,70,32,0.4)]'
+                      : 'glass-liquid-pill text-[#171C11] hover:border-[#4F5D2F]/60'
+                  }`}
+                  title={`Inspect ${sat.name} (${sat.type}) in 3D`}
+                >
+                  <span
+                    className="w-1.5 h-1.5 rounded-full shrink-0"
+                    style={{ backgroundColor: dotColor }}
+                  />
+                  <span>{sat.code}</span>
+                  <span
+                    className={`text-[10px] font-sans font-semibold ${
+                      active
+                        ? 'text-[#FAF7F0]/85'
+                        : isLab
+                        ? 'text-[#3F5023]'
+                        : sat.type === 'Tutorial'
+                        ? 'text-[#8E5B12]'
+                        : 'text-[#434A3B]'
+                    }`}
+                  >
+                    · {shortType}
+                  </span>
+                  {isLab && (
+                    <span
+                      className={`text-[9px] px-1.5 py-0.5 rounded-full font-mono-num ${
+                        active
+                          ? 'bg-white/20 text-[#FAF7F0]'
+                          : 'bg-[#3F5023]/12 text-[#2E3B18]'
+                      }`}
+                    >
+                      {sat.weight || 2}h
+                    </span>
+                  )}
+                </button>
+              );
+            })}
+
+            {selectedSubjectId && (
+              <button
+                type="button"
+                onClick={() => onSelectSubject(null)}
+                className="shrink-0 inline-flex items-center gap-1 px-2.5 py-1.5 rounded-full text-[10px] font-medium text-[#434A3B] hover:text-[#171C11] cursor-pointer whitespace-nowrap"
+                title="Reset to All Subjects"
+              >
+                <RotateCcw className="w-3 h-3" />
+                <span>Reset</span>
+              </button>
+            )}
+          </div>
+
+          <button
+            type="button"
+            onClick={() => scrollStrip(1)}
+            className="shrink-0 glass-liquid-pill w-8 h-8 rounded-full flex items-center justify-center text-[#3A4620] hover:border-[#4F5D2F] cursor-pointer"
+            title="Scroll subjects right"
+            aria-label="Scroll subjects right"
+          >
+            <ChevronRight className="w-4 h-4" />
+          </button>
         </div>
       )}
     </div>

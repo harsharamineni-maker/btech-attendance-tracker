@@ -5,12 +5,13 @@ import {
   Sliders,
   CalendarDays,
   Settings,
-  GraduationCap,
+  Bell,
   BellRing,
   ShieldCheck,
   LogOut,
-  Cloud,
   Loader2,
+  X,
+  Pin,
 } from 'lucide-react';
 import { onAuthStateChanged, signOut } from 'firebase/auth';
 import { doc, getDoc, serverTimestamp, setDoc } from 'firebase/firestore';
@@ -25,13 +26,21 @@ import CalendarHistory from './components/calendar/CalendarHistory';
 import SettingsPanel from './components/settings/SettingsPanel';
 import AdminDashboard from './components/admin/AdminDashboard';
 import FooterBadge from './components/ui/FooterBadge';
+import AmbientLightPools from './components/ui/AmbientLightPools';
+import NoticesDrawer from './components/notices/NoticesDrawer';
+import {
+  doesNoticeMatchBranch,
+  isNoticeExpired,
+  subscribeToNotices,
+} from './utils/noticesService';
 import {
   calculateAttendanceStreak,
+  getEntryWeight,
   getProactiveRiskAlerts,
   getSubjectWiseSummary,
   getUnmarkedPastClasses,
 } from './utils/attendanceMath';
-import { formatLocalDate, getTodayLocal } from './utils/dateUtils';
+import { formatLocalDate, getDayShort, getHolidayForDate, getTodayLocal } from './utils/dateUtils';
 import {
   createInitialState,
   loadTrackerState,
@@ -48,6 +57,7 @@ const BASE_TABS = [
 ];
 
 const ADMIN_UID = import.meta.env.VITE_ADMIN_UID || '';
+const REDUCED_GLASS_KEY = 'btech_reduced_glass_v1';
 
 export default function App() {
   const [user, setUser] = useState(null);
@@ -55,22 +65,49 @@ export default function App() {
   const [localPreviewMode, setLocalPreviewMode] = useState(false);
   const [syncStatus, setSyncStatus] = useState('idle');
   const [syncError, setSyncError] = useState('');
+  const [reducedGlass, setReducedGlass] = useState(() => {
+    try {
+      return localStorage.getItem(REDUCED_GLASS_KEY) === 'true';
+    } catch {
+      return false;
+    }
+  });
+
+  useEffect(() => {
+    document.documentElement.setAttribute('data-reduced-glass', reducedGlass ? 'true' : 'false');
+    try {
+      localStorage.setItem(REDUCED_GLASS_KEY, reducedGlass ? 'true' : 'false');
+    } catch {
+      // Ignore storage quota error
+    }
+  }, [reducedGlass]);
 
   const [state, setState] = useState(() => createInitialState());
   const [activeTab, setActiveTab] = useState('dashboard');
   const [calendarFocusDate, setCalendarFocusDate] = useState(null);
   const [extraModalDate, setExtraModalDate] = useState(null);
+  const [noticesOpen, setNoticesOpen] = useState(false);
+  const [allNotices, setAllNotices] = useState([]);
   const [toast, setToast] = useState(null);
   const [orbPulseKey, setOrbPulseKey] = useState(0);
 
   const cloudHydratedRef = useRef(false);
   const debounceTimerRef = useRef(null);
+  const toastTimerRef = useRef(null);
 
-  const showToast = (message, tone = 'info') => {
-    setToast({ id: Date.now(), message, tone });
-    setTimeout(() => {
-      setToast((curr) => (curr && Date.now() - curr.id >= 3200 ? null : curr));
-    }, 3400);
+  const showToast = (message, tone = 'info', actionLabel = null, onAction = null) => {
+    if (toastTimerRef.current) {
+      clearTimeout(toastTimerRef.current);
+      toastTimerRef.current = null;
+    }
+    const id = Date.now();
+    // Support legacy (message, tone, onUndoFn) signature seamlessly
+    const resolvedLabel = typeof actionLabel === 'function' ? '↺ Undo' : actionLabel;
+    const resolvedFn = typeof actionLabel === 'function' ? actionLabel : onAction;
+    setToast({ id, message, tone, actionLabel: resolvedLabel, onAction: resolvedFn });
+    toastTimerRef.current = setTimeout(() => {
+      setToast((curr) => (curr && curr.id === id ? null : curr));
+    }, resolvedFn ? 6000 : 3400);
   };
 
   useEffect(() => {
@@ -127,6 +164,10 @@ export default function App() {
                 timetable: resolvedData.timetable,
                 logs: resolvedData.logs,
                 holidays: resolvedData.holidays || [],
+                dayOverrides: resolvedData.dayOverrides || {},
+                calendarEvents: resolvedData.calendarEvents || [],
+                readNoticeIds: resolvedData.readNoticeIds || [],
+                dismissedPinnedIds: resolvedData.dismissedPinnedIds || [],
                 notifications: resolvedData.notifications,
                 email: firebaseUser.email || '',
                 displayName:
@@ -161,6 +202,10 @@ export default function App() {
               timetable: initialForUser.timetable,
               logs: initialForUser.logs,
               holidays: initialForUser.holidays || [],
+              dayOverrides: initialForUser.dayOverrides || {},
+              calendarEvents: initialForUser.calendarEvents || [],
+              readNoticeIds: initialForUser.readNoticeIds || [],
+              dismissedPinnedIds: initialForUser.dismissedPinnedIds || [],
               notifications: initialForUser.notifications,
               email: firebaseUser.email || '',
               displayName:
@@ -189,6 +234,18 @@ export default function App() {
     };
   }, []);
 
+  // Real-time subscription to Admin Broadcast Notices
+  useEffect(() => {
+    if (!user || !db) {
+      setAllNotices([]);
+      return undefined;
+    }
+    const unsub = subscribeToNotices((list) => {
+      setAllNotices(list);
+    });
+    return () => unsub();
+  }, [user]);
+
   useEffect(() => {
     if (user) {
       saveTrackerState(state, user.uid);
@@ -210,6 +267,10 @@ export default function App() {
               timetable: state.timetable,
               logs: state.logs,
               holidays: state.holidays || [],
+              dayOverrides: state.dayOverrides || {},
+              calendarEvents: state.calendarEvents || [],
+              readNoticeIds: state.readNoticeIds || [],
+              dismissedPinnedIds: state.dismissedPinnedIds || [],
               notifications: state.notifications,
               email: user.email || '',
               displayName: user.displayName || state.profile?.studentName || '',
@@ -278,9 +339,10 @@ export default function App() {
         {},
         state.timetable,
         state.holidays || [],
-        todayIso
+        todayIso,
+        state.dayOverrides || {}
       ),
-    [state.subjects, state.logs, state.profile, state.timetable, state.holidays, todayIso]
+    [state.subjects, state.logs, state.profile, state.timetable, state.holidays, state.dayOverrides, todayIso]
   );
 
   const streak = useMemo(
@@ -296,9 +358,10 @@ export default function App() {
         state.timetable,
         state.profile,
         todayIso,
-        state.holidays || []
+        state.holidays || [],
+        state.dayOverrides || {}
       ),
-    [state.subjects, state.logs, state.timetable, state.profile, todayIso, state.holidays]
+    [state.subjects, state.logs, state.timetable, state.profile, todayIso, state.holidays, state.dayOverrides]
   );
 
   const unmarkedClasses = useMemo(
@@ -309,9 +372,10 @@ export default function App() {
         state.timetable,
         state.profile,
         todayIso,
-        state.holidays || []
+        state.holidays || [],
+        state.dayOverrides || {}
       ),
-    [state.subjects, state.logs, state.timetable, state.profile, todayIso, state.holidays]
+    [state.subjects, state.logs, state.timetable, state.profile, todayIso, state.holidays, state.dayOverrides]
   );
 
   useEffect(() => {
@@ -335,7 +399,7 @@ export default function App() {
       ) {
         triggerNotification(
           'Daily Attendance Check-In',
-          'Take 10 seconds to log today’s lectures and labs in 75% Studio.'
+          'Take 10 seconds to log today’s lectures and labs.'
         );
         setState((prev) => ({
           ...prev,
@@ -395,6 +459,7 @@ export default function App() {
           weight,
           status: newStatus,
           isExtra: false,
+          createdAt: Date.now(),
           timestamp: Date.now(),
         };
         if (existingIdx !== -1) dayLogs[existingIdx] = entryObj;
@@ -413,24 +478,147 @@ export default function App() {
 
   const handleQuickLogSubject = (subject, status) => {
     setOrbPulseKey((k) => k + 1);
+    const semStart = state.profile?.semesterStart || '';
+    const semEnd = state.profile?.semesterEnd || '';
+    const isActiveSemDay =
+      (!semStart || todayIso >= semStart) &&
+      (!semEnd || todayIso <= semEnd) &&
+      !getHolidayForDate(todayIso, state.holidays || []);
+
+    const existingTodayLogs = state.logs[todayIso] || [];
+    let targetSlot = null;
+    if (isActiveSemDay) {
+      const slotIndexMap = Object.fromEntries(
+        (state.timeSlots || []).map((s, idx) => [s.id, idx])
+      );
+      const todayDay = getDayShort(todayIso);
+      const todayEntries = [...(state.timetable?.[todayDay] || [])]
+        .filter((e) => e.subjectId === subject.id)
+        .sort((a, b) => (slotIndexMap[a.slotId] ?? 99) - (slotIndexMap[b.slotId] ?? 99));
+
+      targetSlot = todayEntries.find(
+        (ttEntry) =>
+          !existingTodayLogs.some(
+            (l) =>
+              !l.isExtra &&
+              (l.timetableEntryId === ttEntry.id ||
+                (l.slotId === ttEntry.slotId && l.subjectId === ttEntry.subjectId))
+          )
+      );
+    }
+
+    const usedWeight = targetSlot
+      ? getEntryWeight(targetSlot, subject)
+      : Number(subject.weight) || 1;
+    const newLogId = targetSlot
+      ? `log_${todayIso}_${targetSlot.id}_${Date.now()}`
+      : `quick_${todayIso}_${subject.id}_${Date.now()}`;
+
+    const nowMs = Date.now();
+    const newEntry = targetSlot
+      ? {
+          id: newLogId,
+          timetableEntryId: targetSlot.id,
+          subjectId: subject.id,
+          slotId: targetSlot.slotId,
+          weight: usedWeight,
+          status,
+          isExtra: false,
+          createdAt: nowMs,
+          timestamp: nowMs,
+        }
+      : {
+          id: newLogId,
+          subjectId: subject.id,
+          weight: usedWeight,
+          status,
+          isExtra: true,
+          date: todayIso,
+          label: 'Quick log',
+          note: 'Quick log',
+          createdAt: nowMs,
+          timestamp: nowMs,
+        };
+
     setState((prev) => {
-      const dayLogs = [...(prev.logs[todayIso] || [])];
-      dayLogs.push({
-        id: `quick_${todayIso}_${subject.id}_${Date.now()}`,
-        subjectId: subject.id,
-        weight: subject.weight || 1,
-        status,
-        isExtra: true,
-        label: 'Quick Card Log',
-        timestamp: Date.now(),
-      });
+      const dayLogs = [...(prev.logs[todayIso] || []), newEntry];
       return {
         ...prev,
         logs: { ...prev.logs, [todayIso]: dayLogs },
       };
     });
+
+    const statusLabel = status === 'present' ? 'Present' : 'Absent';
     showToast(
-      `Logged ${subject.code} as ${status.toUpperCase()} (+${subject.weight || 1}h)`
+      `Marked ${statusLabel} · ${subject.code} (+${usedWeight}h)`,
+      'info',
+      '↺ Undo',
+      () => {
+        setOrbPulseKey((k) => k + 1);
+        setState((prev) => ({
+          ...prev,
+          logs: {
+            ...prev.logs,
+            [todayIso]: (prev.logs[todayIso] || []).filter((l) => l.id !== newLogId),
+          },
+        }));
+        setToast(null);
+      }
+    );
+  };
+
+  const handleUndoSubjectLog = (subject) => {
+    let bestDate = null;
+    let bestEntry = null;
+    let bestScore = -1;
+
+    Object.entries(state.logs || {}).forEach(([dateKey, dayEntries]) => {
+      if (!Array.isArray(dayEntries)) return;
+      dayEntries.forEach((entry, idx) => {
+        if (entry?.subjectId !== subject.id) return;
+        const ts = Number(entry.createdAt ?? entry.timestamp ?? 0);
+        // Deterministic ordering: latest createdAt/timestamp, then latest dateKey, then later index
+        if (
+          !bestEntry ||
+          ts > bestScore ||
+          (ts === bestScore && (dateKey > bestDate || (dateKey === bestDate && idx >= 0)))
+        ) {
+          bestScore = ts;
+          bestDate = dateKey;
+          bestEntry = entry;
+        }
+      });
+    });
+
+    if (!bestEntry || !bestDate) return;
+
+    setOrbPulseKey((k) => k + 1);
+    setState((prev) => ({
+      ...prev,
+      logs: {
+        ...prev.logs,
+        [bestDate]: (prev.logs[bestDate] || []).filter((l) => l.id !== bestEntry.id),
+      },
+    }));
+
+    showToast(
+      `Undid ${bestEntry.status} · ${subject.code} (${bestEntry.weight || 1}h)`,
+      'info',
+      '↺ Redo',
+      () => {
+        setOrbPulseKey((k) => k + 1);
+        setState((prev) => {
+          const dayLogs = [...(prev.logs[bestDate] || [])];
+          if (!dayLogs.some((l) => l.id === bestEntry.id)) {
+            dayLogs.push(bestEntry);
+          }
+          return {
+            ...prev,
+            logs: { ...prev.logs, [bestDate]: dayLogs },
+          };
+        });
+        setToast(null);
+      }
     );
   };
 
@@ -445,6 +633,7 @@ export default function App() {
         status,
         isExtra: true,
         label,
+        createdAt: Date.now(),
         timestamp: Date.now(),
       });
       return {
@@ -554,11 +743,12 @@ export default function App() {
 
   if (authLoading) {
     return (
-      <div className="min-h-[100dvh] flex flex-col items-center justify-center gap-3 bg-[#F4EFE6]">
+      <div className="relative min-h-[100dvh] flex flex-col items-center justify-center gap-3 overflow-hidden">
+        <AmbientLightPools />
         <div className="grain-overlay" />
-        <Loader2 className="w-8 h-8 text-[#4F5D2F] animate-spin" />
-        <p className="font-display text-lg font-semibold text-[#1F2418]">
-          Syncing your 75% Studio…
+        <Loader2 className="relative z-10 w-7 h-7 text-[#3F4F24] animate-spin" />
+        <p className="relative z-10 font-display text-lg font-medium text-[#161A11]">
+          Loading Attendance…
         </p>
       </div>
     );
@@ -571,6 +761,7 @@ export default function App() {
   if (!state.profile.onboardingCompleted) {
     return (
       <>
+        <AmbientLightPools />
         <div className="grain-overlay" />
         <OnboardingWizard
           initialState={state}
@@ -591,114 +782,233 @@ export default function App() {
     ? [...BASE_TABS, { id: 'admin', label: 'Admin', mobileLabel: 'Admin', icon: ShieldCheck }]
     : BASE_TABS;
 
+  const visibleNotices = allNotices.filter((n) =>
+    doesNoticeMatchBranch(n, state.profile.branch, isAdmin)
+  );
+  const readSet = new Set(state.readNoticeIds || []);
+  const dismissedPinnedSet = new Set(state.dismissedPinnedIds || []);
+  const activeNonExpiredNotices = visibleNotices.filter(
+    (n) => !isNoticeExpired(n, todayIso)
+  );
+  const unreadActiveNotices = activeNonExpiredNotices.filter(
+    (n) => !readSet.has(n.id)
+  );
+  const hasUrgentUnread = unreadActiveNotices.some((n) => n.priority === 'urgent');
+  const pinnedActiveNotices = activeNonExpiredNotices.filter(
+    (n) => n.pinned && !dismissedPinnedSet.has(n.id)
+  );
+
+  const handleMarkNoticeRead = (noticeId) => {
+    setState((prev) => {
+      if ((prev.readNoticeIds || []).includes(noticeId)) return prev;
+      return {
+        ...prev,
+        readNoticeIds: [...(prev.readNoticeIds || []), noticeId],
+      };
+    });
+  };
+
+  const handleMarkAllNoticesRead = (ids) => {
+    setState((prev) => {
+      const merged = Array.from(new Set([...(prev.readNoticeIds || []), ...ids]));
+      return { ...prev, readNoticeIds: merged };
+    });
+  };
+
+  const handleDismissPinnedNotice = (noticeId) => {
+    setState((prev) => ({
+      ...prev,
+      dismissedPinnedIds: Array.from(
+        new Set([...(prev.dismissedPinnedIds || []), noticeId])
+      ),
+    }));
+  };
+
+  const handleSyncHolidayFromNotice = (notice) => {
+    if (!notice?.holidaySync) return;
+    setOrbPulseKey((k) => k + 1);
+    setState((prev) => {
+      const existing = (prev.holidays || []).some(
+        (h) =>
+          h.sourceNoticeId === notice.id ||
+          (h.startDate === notice.holidaySync.startDate &&
+            h.endDate === notice.holidaySync.endDate &&
+            h.label.toLowerCase() === notice.holidaySync.label.toLowerCase())
+      );
+      if (existing) return prev;
+      return {
+        ...prev,
+        holidays: [
+          ...(prev.holidays || []),
+          {
+            id: `hol_notice_${notice.id}_${Date.now()}`,
+            sourceNoticeId: notice.id,
+            label: notice.holidaySync.label,
+            startDate: notice.holidaySync.startDate,
+            endDate: notice.holidaySync.endDate,
+          },
+        ],
+      };
+    });
+    showToast(`Added "${notice.holidaySync.label}" to your Holidays.`);
+  };
+
+  const handleRemoveSyncedHoliday = (holidayId) => {
+    setOrbPulseKey((k) => k + 1);
+    setState((prev) => ({
+      ...prev,
+      holidays: (prev.holidays || []).filter((h) => h.id !== holidayId),
+    }));
+    showToast('Removed holiday from your calendar.');
+  };
+
+  const handleSetDayOverride = (dateIso, followDay, label = null) => {
+    setOrbPulseKey((k) => k + 1);
+    setState((prev) => {
+      const next = { ...(prev.dayOverrides || {}) };
+      if (!followDay) {
+        delete next[dateIso];
+      } else {
+        next[dateIso] = {
+          followDay,
+          label: label || `Instruction Day (${followDay} Timetable)`,
+        };
+      }
+      return { ...prev, dayOverrides: next };
+    });
+    showToast(
+      followDay
+        ? `Set ${dateIso} to follow ${followDay} timetable.`
+        : `Cleared day override for ${dateIso}.`
+    );
+  };
+
+  const handleSyncDayOverrideFromNotice = (notice) => {
+    if (!notice?.dayOverrideSync) return;
+    const { date, followDay, label } = notice.dayOverrideSync;
+    handleSetDayOverride(date, followDay, label);
+  };
+
+  const handleRemoveSyncedDayOverride = (dateIso) => {
+    handleSetDayOverride(dateIso, null);
+  };
+
   const userInitial = (state.profile.studentName || user?.displayName || user?.email || 'S')
     .trim()
     .charAt(0)
     .toUpperCase();
 
+  const syncDotClass =
+    syncStatus === 'offline' && syncError
+      ? syncError.toLowerCase().includes('permission')
+        ? 'bg-[#AE422B]'
+        : 'bg-[#B5741A]'
+      : syncStatus === 'syncing'
+      ? 'bg-[#B5741A] animate-pulse'
+      : 'bg-emerald-600';
+
+  const syncTooltip =
+    syncError ||
+    (syncStatus === 'syncing'
+      ? 'Syncing to Cloud Firestore…'
+      : syncStatus === 'offline'
+      ? 'Offline cache'
+      : 'Cloud synced');
+
   return (
     <div className="relative min-h-[100dvh] flex flex-col overflow-x-clip">
+      <AmbientLightPools />
       <div className="grain-overlay" />
 
-      {/* Fullscreen Interactive Ceramic & Frosted Glass 3D Sculpture Backdrop */}
-      <div className="pointer-events-none fixed inset-0 z-0 opacity-65">
-        <AmbientHeroCanvas className="w-full h-full" intensity={0.88} />
+      {/* Fullscreen Interactive Studio-Lit 3D Sculpted Liquid Glass Backdrop */}
+      <div className="pointer-events-none fixed inset-0 z-0 opacity-85">
+        <AmbientHeroCanvas className="w-full h-full" intensity={0.92} disabled={reducedGlass} />
       </div>
 
-      {/* Top Sticky Editorial Header */}
-      <header className="sticky top-0 z-30 backdrop-blur-md bg-[#F4EFE6]/85 border-b border-[#E4DAC7]">
-        <div className="max-w-7xl mx-auto px-3.5 sm:px-6 py-2.5 sm:py-3 flex flex-col lg:flex-row lg:items-center justify-between gap-2.5 lg:gap-3">
-          <div className="flex items-center justify-between gap-2.5 min-w-0">
-            <div className="flex items-center gap-2.5 sm:gap-3 min-w-0">
-              <div className="w-9 h-9 sm:w-10 sm:h-10 rounded-xl sm:rounded-2xl bg-[#4F5D2F] text-[#FAF7F0] flex items-center justify-center shadow-xs shrink-0">
-                <GraduationCap className="w-4 h-4 sm:w-5 sm:h-5" />
-              </div>
-              <div className="min-w-0">
-                <div className="flex items-center gap-2">
-                  <h1 className="font-display text-base sm:text-xl font-semibold text-[#1F2418] leading-tight truncate">
-                    75% Studio
-                  </h1>
-                  {user && (
-                    <span
-                      title={syncError || 'Cloud Firestore Sync Status'}
-                      className={`hidden sm:inline-flex items-center gap-1 px-2 py-0.5 rounded-full border text-[10px] font-mono-num ${
-                        syncStatus === 'offline' && syncError
-                          ? 'bg-[#B8543B]/12 border-[#B8543B]/35 text-[#8E3B27]'
-                          : 'bg-[#FAF7F0] border-[#E4DAC7] text-[#4F5D2F]'
-                      }`}
-                    >
-                      <Cloud className="w-3 h-3" />
-                      {syncStatus === 'syncing'
-                        ? 'Syncing…'
-                        : syncStatus === 'offline'
-                        ? syncError?.toLowerCase().includes('permission')
-                          ? 'Sync Blocked'
-                          : 'Cached'
-                        : 'Synced'}
-                    </span>
-                  )}
-                </div>
-                <p className="text-[11px] sm:text-xs text-[#5C6152] truncate">
-                  {state.profile.studentName || user?.displayName
-                    ? `${state.profile.studentName || user?.displayName} · ${
-                        state.profile.branch || 'B.Tech'
-                      }`
-                    : state.profile.branch || 'B.Tech Subject-Wise Tracker'}
-                </p>
-              </div>
-            </div>
+      {/* Subtle top scroll backdrop gradient behind floating header */}
+      <div
+        aria-hidden="true"
+        className="pointer-events-none fixed top-0 inset-x-0 h-24 z-20 bg-gradient-to-b from-[#F2EDE4]/95 via-[#F2EDE4]/70 to-transparent"
+      />
 
-            {/* Mobile-only compact Avatar + Sync + Sign-Out controls */}
-            <div className="flex md:hidden items-center gap-1.5 shrink-0">
-              {user && (
-                <span
-                  title={syncError || 'Cloud Sync'}
-                  className={`inline-flex items-center justify-center w-8 h-8 rounded-full border ${
-                    syncStatus === 'offline' && syncError
-                      ? 'bg-[#B8543B]/12 border-[#B8543B]/35 text-[#8E3B27]'
-                      : 'bg-[#FAF7F0] border-[#E4DAC7] text-[#4F5D2F]'
-                  }`}
-                >
-                  <Cloud className="w-3.5 h-3.5" />
-                </span>
-              )}
-              {user?.photoURL ? (
-                <img
-                  src={user.photoURL}
-                  alt={user.displayName || 'Student'}
-                  className="w-8 h-8 rounded-full border border-[#E4DAC7] object-cover"
-                />
-              ) : (
-                <span className="w-8 h-8 rounded-full bg-[#4F5D2F]/14 border border-[#4F5D2F]/25 text-xs font-semibold text-[#3A4620] flex items-center justify-center">
-                  {userInitial}
-                </span>
-              )}
+      {/* Slim Detached Floating Apple-Style Liquid Glass Header */}
+      <header className="sticky top-2.5 sm:top-3.5 z-30 w-full max-w-7xl mx-auto px-3 sm:px-6">
+        <div className="glass-liquid-chrome rounded-[22px] md:rounded-full md:h-14 px-3.5 sm:px-5 py-2 md:py-0 flex items-center justify-between gap-2.5">
+          {/* Minimal Wordmark + Student/Branch + Quiet 6px Sync Dot */}
+          <div className="flex items-center gap-2.5 min-w-0">
+            <span
+              className="w-5 h-5 rounded-full border border-[#3F4F24]/55 flex items-center justify-center shrink-0"
+              aria-hidden="true"
+            >
+              <span className="w-2 h-2 rounded-full bg-[#3F4F24]" />
+            </span>
+            <div className="min-w-0">
+              <div className="flex items-center gap-2">
+                <h1 className="font-display font-medium text-base sm:text-lg tracking-[-0.025em] text-[#161A11] leading-none truncate">
+                  Attendance
+                </h1>
+                {user && (
+                  <span
+                    title={syncTooltip}
+                    aria-label={syncTooltip}
+                    className={`w-1.5 h-1.5 rounded-full shrink-0 ${syncDotClass}`}
+                  />
+                )}
+              </div>
+              <p className="text-[11px] text-[#4A5042] truncate leading-tight mt-0.5">
+                {state.profile.studentName || user?.displayName
+                  ? `${state.profile.studentName || user?.displayName} · ${
+                      state.profile.branch || 'B.Tech'
+                    }`
+                  : state.profile.branch || 'B.Tech Subject-Wise'}
+              </p>
+            </div>
+          </div>
+
+          {/* Mobile Right Controls: Bell + Avatar + Sign Out */}
+          <div className="flex md:hidden items-center gap-1.5 shrink-0">
+            {user && (
               <button
                 type="button"
-                onClick={handleSignOut}
-                className="inline-flex items-center justify-center w-8 h-8 rounded-full bg-[#FAF7F0] border border-[#E4DAC7] text-[#8E3B27] hover:border-[#B8543B] cursor-pointer"
-                title={user ? `Sign out (${user.email})` : 'Exit Local Mode'}
-                aria-label="Sign Out"
+                onClick={() => setNoticesOpen(true)}
+                className="relative glass-liquid-pill inline-flex items-center justify-center w-8 h-8 rounded-full text-[#161A11] cursor-pointer"
+                aria-label="Open notifications"
               >
-                <LogOut className="w-3.5 h-3.5" />
+                <Bell className="w-3.5 h-3.5" />
+                {unreadActiveNotices.length > 0 && (
+                  <span
+                    className={`absolute top-1.5 right-1.5 w-1.5 h-1.5 rounded-full ${
+                      hasUrgentUnread ? 'bg-[#AE422B]' : 'bg-[#3F4F24]'
+                    }`}
+                  />
+                )}
               </button>
-            </div>
-
-            {/* Tablet-only Sign Out pill (hidden on mobile & lg) */}
+            )}
+            {user?.photoURL ? (
+              <img
+                src={user.photoURL}
+                alt={user.displayName || 'Student'}
+                className="w-8 h-8 rounded-full border border-white/80 object-cover"
+              />
+            ) : (
+              <span className="glass-liquid-pill w-8 h-8 rounded-full text-xs font-semibold text-[#3A4620] flex items-center justify-center">
+                {userInitial}
+              </span>
+            )}
             <button
               type="button"
               onClick={handleSignOut}
-              className="hidden md:inline-flex lg:hidden items-center gap-1.5 px-3 py-1.5 rounded-full bg-[#FAF7F0] border border-[#E4DAC7] text-xs font-semibold text-[#8E3B27] hover:border-[#B8543B] cursor-pointer"
-              title="Sign Out"
+              className="glass-liquid-pill inline-flex items-center justify-center w-8 h-8 rounded-full text-[#AE422B] cursor-pointer"
+              title={user ? `Sign out (${user.email})` : 'Exit Local Mode'}
+              aria-label="Sign Out"
             >
               <LogOut className="w-3.5 h-3.5" />
-              <span>Sign Out</span>
             </button>
           </div>
 
-          {/* Desktop / Tablet Top Navigation Bar */}
-          <div className="hidden md:flex items-center justify-between lg:justify-end gap-2">
-            <nav className="no-scrollbar flex items-center gap-1.5 overflow-x-auto pb-0.5 lg:pb-0">
+          {/* Desktop / Tablet Top Navigation Bar with Springing Liquid Droplet Pill */}
+          <div className="hidden md:flex items-center gap-2">
+            <nav className="no-scrollbar flex items-center gap-1 overflow-x-auto p-1 rounded-full glass-liquid-inset">
               {visibleTabs.map((tab) => {
                 const Icon = tab.icon;
                 const isActive = activeTab === tab.id;
@@ -707,34 +1017,112 @@ export default function App() {
                     key={tab.id}
                     type="button"
                     onClick={() => setActiveTab(tab.id)}
-                    className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full text-xs font-semibold whitespace-nowrap transition-all cursor-pointer ${
+                    className={`relative inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-semibold whitespace-nowrap transition-colors cursor-pointer ${
                       isActive
-                        ? 'bg-[#4F5D2F] text-[#FAF7F0] shadow-xs'
-                        : 'bg-[#FAF7F0]/85 text-[#3A4620] border border-[#E4DAC7] hover:border-[#4F5D2F]/50'
+                        ? 'text-[#FCF9F2]'
+                        : 'text-[#3A4620] hover:text-[#161A11]'
                     }`}
                   >
-                    <Icon className="w-3.5 h-3.5" />
-                    <span>{tab.label}</span>
+                    {isActive && (
+                      <motion.span
+                        layoutId="desktop-nav-droplet"
+                        transition={{ type: 'spring', stiffness: 380, damping: 26, mass: 0.9 }}
+                        className="glass-jewel-olive absolute inset-0 rounded-full"
+                      />
+                    )}
+                    <Icon className="relative z-10 w-3.5 h-3.5" />
+                    <span className="relative z-10">{tab.label}</span>
                   </button>
                 );
               })}
             </nav>
 
+            {user && (
+              <button
+                type="button"
+                onClick={() => setNoticesOpen(true)}
+                className="relative glass-liquid-pill inline-flex items-center justify-center w-8 h-8 rounded-full text-[#161A11] hover:border-[#3F4F24]/50 cursor-pointer shrink-0"
+                title="Notices & Announcements"
+                aria-label="Open notifications"
+              >
+                <Bell className="w-3.5 h-3.5" />
+                {unreadActiveNotices.length > 0 && (
+                  <span
+                    className={`absolute top-1.5 right-1.5 w-1.5 h-1.5 rounded-full ${
+                      hasUrgentUnread ? 'bg-[#AE422B]' : 'bg-[#3F4F24]'
+                    }`}
+                  />
+                )}
+              </button>
+            )}
+
             <button
               type="button"
               onClick={handleSignOut}
-              className="hidden lg:inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full bg-[#FAF7F0]/85 border border-[#E4DAC7] text-xs font-semibold text-[#8E3B27] hover:bg-[#B8543B]/10 hover:border-[#B8543B]/40 transition-colors cursor-pointer shrink-0"
+              className="glass-liquid-pill inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-semibold text-[#AE422B] hover:border-[#AE422B]/50 transition-colors cursor-pointer shrink-0"
               title={user ? `Sign out (${user.email})` : 'Exit Local Mode'}
             >
               <LogOut className="w-3.5 h-3.5" />
-              <span>Sign Out</span>
+              <span className="hidden lg:inline">Sign Out</span>
             </button>
           </div>
         </div>
       </header>
 
+      {/* Pinned Notice Hairline Strip (only active, undismissed pinned notices) */}
+      {pinnedActiveNotices.length > 0 && (
+        <div className="relative z-20 w-full max-w-7xl mx-auto px-3.5 sm:px-6 pt-3 space-y-2">
+          {pinnedActiveNotices.map((pn) => {
+            const stripeColor =
+              pn.priority === 'urgent'
+                ? '#AE422B'
+                : pn.priority === 'important'
+                ? '#B5741A'
+                : '#3F4F24';
+            return (
+              <div
+                key={pn.id}
+                style={{ borderLeft: `3px solid ${stripeColor}` }}
+                className="glass-liquid-card rounded-2xl px-4 py-2.5 flex items-center justify-between gap-3"
+              >
+                <div className="flex items-center gap-2.5 min-w-0">
+                  <Pin
+                    className="w-3.5 h-3.5 shrink-0"
+                    style={{ color: stripeColor }}
+                  />
+                  <p className="text-xs font-medium text-[#161A11] truncate">
+                    <span className="font-semibold">{pn.title}</span>
+                    {pn.body ? ` — ${pn.body}` : ''}
+                  </p>
+                </div>
+                <div className="flex items-center gap-1.5 shrink-0">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      handleMarkNoticeRead(pn.id);
+                      setNoticesOpen(true);
+                    }}
+                    className="glass-liquid-pill px-2.5 py-1 rounded-full text-[11px] font-semibold text-[#3F4F24] cursor-pointer"
+                  >
+                    Read
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => handleDismissPinnedNotice(pn.id)}
+                    className="p-1 text-[#4A5042] hover:text-[#161A11] cursor-pointer"
+                    aria-label="Dismiss pinned notice"
+                  >
+                    <X className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      )}
+
       {/* Main Content Container */}
-      <main className="relative z-10 flex-1 w-full max-w-7xl mx-auto px-3.5 sm:px-6 pt-4 sm:pt-6 pb-2">
+      <main className="relative z-10 flex-1 w-full max-w-7xl mx-auto px-3.5 sm:px-6 pt-5 sm:pt-6 pb-2">
         <AnimatePresence mode="wait">
           {activeTab === 'dashboard' && (
             <motion.div
@@ -753,6 +1141,7 @@ export default function App() {
                 orbPulseKey={orbPulseKey}
                 onLogScheduledClass={handleLogScheduledClass}
                 onQuickLogSubject={handleQuickLogSubject}
+                onUndoSubjectLog={handleUndoSubjectLog}
                 onDeleteExtraLog={handleDeleteExtraLog}
                 onResolveUnmarked={handleResolveUnmarked}
                 onResolveAllUnmarkedPresent={handleResolveAllUnmarkedPresent}
@@ -791,6 +1180,7 @@ export default function App() {
                 onDeleteExtraLog={handleDeleteExtraLog}
                 onOpenExtraModalForDate={(d) => setExtraModalDate(d)}
                 onToggleHoliday={handleToggleHoliday}
+                onSetDayOverride={handleSetDayOverride}
               />
             </motion.div>
           )}
@@ -807,6 +1197,8 @@ export default function App() {
                 state={state}
                 user={user}
                 syncStatus={syncStatus}
+                reducedGlass={reducedGlass}
+                onToggleReducedGlass={() => setReducedGlass((v) => !v)}
                 onUpdateState={setState}
                 onLoadDemo={handleLoadDemo}
                 onResetOnboarding={handleResetOnboarding}
@@ -814,7 +1206,7 @@ export default function App() {
                 onShowToast={showToast}
                 onTestReminder={() =>
                   triggerNotification(
-                    '75% Studio Reminder',
+                    'Attendance Reminder',
                     riskAlerts.length > 0
                       ? riskAlerts[0].message
                       : 'Time for your daily B.Tech attendance check-in!'
@@ -832,21 +1224,42 @@ export default function App() {
               exit={{ opacity: 0, y: -6 }}
               transition={{ duration: 0.2 }}
             >
-              <AdminDashboard adminUid={user?.uid} />
+              <AdminDashboard
+                adminUid={user?.uid}
+                adminName={user?.displayName || state.profile?.studentName || 'Administrator'}
+                notices={allNotices}
+                onShowToast={showToast}
+              />
             </motion.div>
           )}
         </AnimatePresence>
       </main>
 
-      <FooterBadge className="pb-24 md:pb-6" />
+      {/* Student Notification Center Drawer / Mobile Sheet */}
+      <NoticesDrawer
+        isOpen={noticesOpen}
+        notices={visibleNotices}
+        readNoticeIds={state.readNoticeIds || []}
+        holidays={state.holidays || []}
+        dayOverrides={state.dayOverrides || {}}
+        onClose={() => setNoticesOpen(false)}
+        onMarkRead={handleMarkNoticeRead}
+        onMarkAllRead={handleMarkAllNoticesRead}
+        onSyncHoliday={handleSyncHolidayFromNotice}
+        onRemoveSyncedHoliday={handleRemoveSyncedHoliday}
+        onSyncDayOverride={handleSyncDayOverrideFromNotice}
+        onRemoveSyncedDayOverride={handleRemoveSyncedDayOverride}
+      />
 
-      {/* Mobile Fixed Frosted-Cream Bottom Navigation Bar */}
+      <FooterBadge className="pb-28 md:pb-10" />
+
+      {/* Detached Floating iOS-Style Liquid Glass Bottom Dock */}
       <nav
         aria-label="Mobile Navigation"
-        className="fixed bottom-0 inset-x-0 z-40 md:hidden backdrop-blur-md bg-[#FAF7F0]/92 border-t border-[#E4DAC7] pb-[env(safe-area-inset-bottom)] shadow-[0_-8px_24px_-12px_rgba(58,70,32,0.12)]"
+        className="fixed bottom-3 inset-x-3 z-40 md:hidden rounded-[28px] glass-liquid-chrome pb-[env(safe-area-inset-bottom)]"
       >
         <div
-          className="grid items-center px-1.5 py-1.5"
+          className="relative grid items-center p-1.5 gap-1"
           style={{
             gridTemplateColumns: `repeat(${visibleTabs.length}, minmax(0, 1fr))`,
           }}
@@ -855,21 +1268,29 @@ export default function App() {
             const Icon = tab.icon;
             const isActive = activeTab === tab.id;
             return (
-              <button
+              <motion.button
                 key={tab.id}
                 type="button"
+                whileTap={{ scale: 0.94 }}
                 onClick={() => setActiveTab(tab.id)}
-                className={`flex flex-col items-center justify-center gap-0.5 py-1.5 px-1 rounded-xl transition-colors cursor-pointer ${
+                className={`relative flex flex-col items-center justify-center gap-0.5 py-2 px-1 rounded-[22px] transition-colors cursor-pointer ${
                   isActive
-                    ? 'text-[#3A4620] bg-[#4F5D2F]/12 font-semibold'
-                    : 'text-[#5C6152] hover:text-[#1F2418]'
+                    ? 'text-[#FAF7F0] font-semibold'
+                    : 'text-[#434A3B] hover:text-[#171C11]'
                 }`}
               >
-                <Icon className={`w-4 h-4 ${isActive ? 'text-[#4F5D2F]' : ''}`} />
-                <span className="text-[10px] leading-tight truncate max-w-full">
+                {isActive && (
+                  <motion.span
+                    layoutId="mobile-nav-droplet"
+                    transition={{ type: 'spring', stiffness: 380, damping: 26, mass: 0.9 }}
+                    className="glass-jewel-olive absolute inset-0 rounded-[22px]"
+                  />
+                )}
+                <Icon className="relative z-10 w-4 h-4" />
+                <span className="relative z-10 text-[10px] leading-tight truncate max-w-full">
                   {tab.mobileLabel || tab.label}
                 </span>
-              </button>
+              </motion.button>
             );
           })}
         </div>
@@ -888,21 +1309,47 @@ export default function App() {
         )}
       </AnimatePresence>
 
-      {/* Toast Feedback Banner */}
+      {/* 6-Second Floating Liquid Glass Undo / Redo Toast */}
       <AnimatePresence>
         {toast && (
           <motion.div
-            initial={{ opacity: 0, y: 20, scale: 0.96 }}
+            key={toast.id}
+            initial={{ opacity: 0, y: 20, scale: 0.94 }}
             animate={{ opacity: 1, y: 0, scale: 1 }}
-            exit={{ opacity: 0, y: 12 }}
-            className={`fixed bottom-20 md:bottom-5 right-4 left-4 sm:left-auto z-50 sm:max-w-sm px-4 py-3 rounded-2xl shadow-lg border flex items-center gap-2.5 text-xs font-semibold ${
-              toast.tone === 'error'
-                ? 'bg-[#B8543B] text-[#FAF7F0] border-[#8E3B27]'
-                : 'bg-[#3A4620] text-[#FAF7F0] border-[#4F5D2F]'
+            exit={{ opacity: 0, y: 12, scale: 0.95 }}
+            transition={{ type: 'spring', stiffness: 360, damping: 26 }}
+            className={`fixed bottom-24 md:bottom-6 left-1/2 -translate-x-1/2 z-50 w-[calc(100%-2rem)] sm:w-auto sm:min-w-[300px] sm:max-w-md px-4 py-3 rounded-2xl glass-liquid-chrome flex items-center justify-between gap-3 text-xs font-semibold ${
+              toast.tone === 'error' ? 'text-[#872E1B]' : 'text-[#14190E]'
             }`}
           >
-            <BellRing className="w-4 h-4 shrink-0" />
-            <span>{toast.message}</span>
+            <div className="flex items-center gap-2.5 min-w-0">
+              <BellRing
+                className={`w-4 h-4 shrink-0 ${
+                  toast.tone === 'error' ? 'text-[#AE422B]' : 'text-[#3F4F24]'
+                }`}
+              />
+              <span className="truncate">{toast.message}</span>
+            </div>
+            <div className="flex items-center gap-1.5 shrink-0">
+              {toast.onAction && (
+                <motion.button
+                  type="button"
+                  whileTap={{ scale: 0.93 }}
+                  onClick={toast.onAction}
+                  className="glass-jewel-olive px-3 py-1 rounded-full text-[11px] font-semibold cursor-pointer"
+                >
+                  {toast.actionLabel || '↺ Undo'}
+                </motion.button>
+              )}
+              <button
+                type="button"
+                onClick={() => setToast(null)}
+                aria-label="Dismiss notification"
+                className="glass-liquid-pill p-1 rounded-full text-[#434A3C] hover:text-[#14190E] cursor-pointer"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            </div>
           </motion.div>
         )}
       </AnimatePresence>

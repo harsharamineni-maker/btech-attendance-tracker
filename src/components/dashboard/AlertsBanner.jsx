@@ -28,7 +28,7 @@ export default function AlertsBanner({
             initial={{ opacity: 0, y: -8 }}
             animate={{ opacity: 1, y: 0 }}
             exit={{ opacity: 0, height: 0 }}
-            className="rounded-2xl border border-[#B8543B]/35 bg-[#F8ECE7]/92 backdrop-blur-md p-4 flex items-start justify-between gap-3 shadow-xs"
+            className="glass-liquid-card rounded-2xl border border-[#B4452C]/35 p-4 flex items-start justify-between gap-3"
           >
             <div className="flex items-start gap-3">
               <div className="p-2 rounded-xl bg-[#B8543B]/15 text-[#8E3B27] shrink-0">
@@ -62,7 +62,7 @@ export default function AlertsBanner({
             initial={{ opacity: 0, y: -8 }}
             animate={{ opacity: 1, y: 0 }}
             exit={{ opacity: 0, height: 0 }}
-            className="rounded-2xl border border-[#C98A2E]/35 bg-[#F9F2E4]/92 backdrop-blur-md p-4 space-y-3 shadow-xs"
+            className="glass-liquid-card rounded-2xl border border-[#B6761B]/35 p-4 space-y-3"
           >
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
               <div className="flex items-start gap-3">
@@ -117,7 +117,7 @@ export default function AlertsBanner({
                 {unmarkedClasses.map((item) => (
                   <div
                     key={item.key}
-                    className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 p-2.5 rounded-xl bg-[#FAF7F0]/90 border border-[#E4DAC7]"
+                    className="glass-liquid-inset flex flex-col sm:flex-row sm:items-center justify-between gap-2 p-2.5 rounded-xl"
                   >
                     <div>
                       <p className="text-xs font-semibold text-[#1F2418]">
