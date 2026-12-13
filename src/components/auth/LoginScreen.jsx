@@ -27,8 +27,8 @@ const FEATURES = [
   },
   {
     icon: FileUp,
-    title: 'Universal Vision AI Timetable Importer',
-    desc: 'Reads grids, multi-column PDFs, slot matrices, and screenshots with local PDF fallback.',
+    title: 'Fast Text & Digital-PDF Timetable Importer',
+    desc: 'Reads .txt, .csv, .md, pasted text, and digital PDF timetables + Academic Calendars in one pass.',
   },
   {
     icon: CalendarClock,

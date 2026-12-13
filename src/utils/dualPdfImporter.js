@@ -1,9 +1,14 @@
 import {
   detectTimetableFromPages,
-  encodeSelectedPagesForVision,
   normalizeVisionResponse,
   prepareTimetableUpload,
 } from './pdfTimetableDetector';
+import {
+  readTextSource,
+  SCANNED_PDF_NOTICE,
+  isSupportedTextOrPdfFile,
+  createSampleTimetableTextFile,
+} from './textDocumentReader';
 import {
   alignEntriesToCanonicalHourlySlots,
   formatClockMinutes,
@@ -14,64 +19,29 @@ import {
 
 export {
   prepareTimetableUpload,
+  readTextSource,
+  SCANNED_PDF_NOTICE,
+  isSupportedTextOrPdfFile,
+  createSampleTimetableTextFile,
   alignEntriesToCanonicalHourlySlots,
   getMergedTimeRange,
   getSlotSpanCount,
 };
 
-const VISION_MAX_DIM = 1350;
-const VISION_JPEG_QUALITY = 0.76;
-const EXTRACT_CONCURRENCY = 3;
-const PAGE_STAGGER_MS = 120;
-const CLIENT_RETRY_DELAY_MS = 1200;
-const AUDIT_CHUNK_SIZE = 3;
+const CLIENT_RETRY_DELAY_MS = 1000;
 
 function sleepClient(ms) {
   return ms > 0 ? new Promise((resolve) => setTimeout(resolve, ms)) : Promise.resolve();
 }
 
 export class VisionApiError extends Error {
-  constructor(message, { status = 500, code = 'VISION_API_ERROR', canFallbackLocal = false } = {}) {
+  constructor(message, { status = 500, code = 'TEXT_AI_ERROR', canFallbackLocal = false } = {}) {
     super(message);
     this.name = 'VisionApiError';
     this.status = status;
     this.code = code;
     this.canFallbackLocal = canFallbackLocal;
   }
-}
-
-/**
- * Heuristic check to prevent noisy CamScanner/OCR text layers from corrupting Gemini Vision's reading.
- */
-export function detectIsLikelyScanned(pageMeta) {
-  const text = String(pageMeta?.extractedText || '').trim();
-  if (!text || text.length < 80) return true;
-  if (/camscanner/i.test(text)) return true;
-  const lines = text.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
-  if (lines.length >= 12) {
-    const singleWordLines = lines.filter((l) => l.split(/\s+/).length <= 1).length;
-    if (singleWordLines / lines.length > 0.65) return true;
-  }
-  return false;
-}
-
-/**
- * Clean typed course-catalog / exam-slot / batch-index pages (Pages 6–8) can be parsed
- * cleanly from PDF text in 1–2s without uploading a large Vision JPEG.
- */
-export function isTextFastReferencePage(pageMeta) {
-  if (!pageMeta || detectIsLikelyScanned(pageMeta)) return false;
-  const txt = String(pageMeta.extractedText || '').trim();
-  if (txt.length <= 300) return false;
-  const hasRefKeywords =
-    /\b(?:exam\s*slots?|list\s*of\s*practicals?|practicals?\s*\/\s*tutorials?|theory\s*course\s*title|lab\s*\/\s*tutorial\s*courses?|batch\s*allocation|course\s*details?)\b/i.test(
-      txt
-    );
-  if (!hasRefKeywords) return false;
-  // Never skip image if page contains hourly Mon–Sat class grid ranges (e.g. 8:00-8:55)
-  const looksLikeTimeGrid =
-    /\b(?:0?[89]|1[0-7])[:.]00\s*[-–]\s*(?:0?[89]|1[0-7])[:.]55\b/.test(txt);
-  return !looksLikeTimeGrid;
 }
 
 export function normalizeBatchTokens(rawBatches) {
@@ -347,9 +317,6 @@ export function reconcileAndDedupeEntries(entries = [], lunchWindow = null) {
   return finalResults;
 }
 
-/**
- * Filter section entries deterministically by Practical Batch (Labs) and Tutorial Batch (Tutorials).
- */
 export function filterEntriesByBatch(
   entries = [],
   { practicalBatch = '', tutorialBatch = '' } = {}
@@ -407,9 +374,6 @@ export function makeEntryConflictKey(day, startTime, code, type) {
   return `${day}|${startTime || ''}|${(code || '').toUpperCase()}|${type || 'Lecture'}`;
 }
 
-/**
- * Detect exact same-slot AND overlapping-interval collisions across filtered entries.
- */
 export function findSlotCollisions(rawEntries = []) {
   const { collisions } = analyzeSlotConflicts(rawEntries);
   return collisions;
@@ -466,10 +430,6 @@ export function analyzeSlotConflicts(rawEntries = []) {
   return { collisions, conflictKeys: [...conflictKeys] };
 }
 
-/**
- * Verify extracted entries against expectedManifest[] (from index/batch pages).
- * Returns missing items for audit recovery + human-readable auditWarnings for the UI.
- */
 export function computeManifestAudit(
   expectedManifest = [],
   entries = [],
@@ -490,7 +450,6 @@ export function computeManifestAudit(
   const pActive = pTarget && pTarget !== 'ALL';
   const tActive = tTarget && tTarget !== 'ALL';
 
-  // Determine which batches exist in the extracted entries when no explicit filter is selected
   const seenBatches = new Set();
   entries.forEach((e) => {
     normalizeBatchTokens(e?.batches ?? e?.batch).forEach((b) => seenBatches.add(b));
@@ -518,7 +477,6 @@ export function computeManifestAudit(
     }
 
     if (relevantBatches.length === 0 && mBatches.length > 0) {
-      // Filtered out by user's selected batch (not applicable)
       return;
     }
 
@@ -531,7 +489,9 @@ export function computeManifestAudit(
         matchedCount += 1;
       } else {
         missingItems.push({ code: mCode, name: m.name || mCode, type: mType, batch: null });
-        auditWarnings.push(`Index lists ${mCode} (${mType}) — not detected in Mon–Fri. Click + Add Missing Class below to add it.`);
+        auditWarnings.push(
+          `Index lists ${mCode} (${mType}) — not detected in Mon–Sat. Click + Add Missing Class below to add it.`
+        );
       }
       return;
     }
@@ -552,7 +512,7 @@ export function computeManifestAudit(
       } else {
         missingItems.push({ code: mCode, name: m.name || mCode, type: mType, batch: batchTok });
         auditWarnings.push(
-          `Index lists ${mCode} (${mType} · ${batchTok}) — not detected in Mon–Fri. Click + Add Missing Class below to add it.`
+          `Index lists ${mCode} (${mType} · ${batchTok}) — not detected in Mon–Sat. Click + Add Missing Class below to add it.`
         );
       }
     });
@@ -564,297 +524,6 @@ export function computeManifestAudit(
     missingItems,
     auditWarnings,
     manifestVerified: totalExpected > 0 && missingItems.length === 0,
-  };
-}
-
-/**
- * Rebuild materialized schedule + audit status instantaneously from cached rawImportData.
- */
-export function rebuildImportedSchedule(
-  rawImportData,
-  {
-    practicalBatch = '',
-    tutorialBatch = '',
-    countTutorialsWithLectures = false,
-  } = {}
-) {
-  if (!rawImportData) return null;
-
-  const cleanedAllEntries = reconcileAndDedupeEntries(
-    rawImportData.allEntries || [],
-    rawImportData.lunchWindow || null
-  );
-
-  const filteredEntries = filterEntriesByBatch(cleanedAllEntries, {
-    practicalBatch,
-    tutorialBatch,
-  });
-
-  const audit = computeManifestAudit(rawImportData.expectedManifest || [], filteredEntries, {
-    practicalBatch,
-    tutorialBatch,
-  });
-
-  if (filteredEntries.length === 0) {
-    return {
-      mode: rawImportData.mode || 'vision_ai',
-      strategy: rawImportData.strategy || 'Vision AI',
-      detectedFormat: rawImportData.detectedFormat || 'grid',
-      confidence: 'medium',
-      warnings: [
-        ...(rawImportData.warnings || []),
-        `No sessions matched Practical=${practicalBatch || 'All'} / Tutorial=${tutorialBatch || 'All'}. Try switching batch to "All".`,
-      ],
-      detectedBatchesOrSections: rawImportData.detectedBatchesOrSections || [],
-      semesterDates: rawImportData.semesterDates || null,
-      rawEntries: [],
-      subjects: [],
-      timeSlots: [],
-      timetable: { Mon: [], Tue: [], Wed: [], Thu: [], Fri: [], Sat: [] },
-      collisions: [],
-      conflictKeys: [],
-      auditWarnings: audit.auditWarnings,
-      manifestVerified: false,
-      manifestStats: { matched: audit.matchedCount, total: audit.totalExpected },
-      calendar: rawImportData.calendar || null,
-      rawImportData,
-    };
-  }
-
-  const timetableResult = normalizeVisionResponse(
-    {
-      detectedFormat: rawImportData.detectedFormat,
-      semesterStart: rawImportData.semesterDates?.semesterStart || null,
-      semesterEnd: rawImportData.semesterDates?.semesterEnd || null,
-      detectedBatchesOrSections: rawImportData.detectedBatchesOrSections || [],
-      subjects: rawImportData.subjects || [],
-      courseCatalog: rawImportData.courseCatalog || [],
-      entries: filteredEntries,
-      warnings: rawImportData.warnings || [],
-    },
-    { countTutorialsWithLectures }
-  );
-
-  if (rawImportData.calendar?.examSlots?.length) {
-    const slotInfoByLetter = new Map();
-    rawImportData.calendar.examSlots.forEach((es) => {
-      const letter = String(es?.slot || '').trim().toUpperCase();
-      if (letter) slotInfoByLetter.set(letter, es);
-    });
-    timetableResult.subjects = timetableResult.subjects.map((sub) => {
-      const es = sub.examSlot ? slotInfoByLetter.get(sub.examSlot) : null;
-      return es
-        ? {
-            ...sub,
-            midSemDate: es.midSemDate || null,
-            endSemDate: es.endSemDate || null,
-          }
-        : sub;
-    });
-  }
-
-  const { collisions, conflictKeys } = analyzeSlotConflicts(timetableResult.rawEntries || []);
-
-  return {
-    ...timetableResult,
-    semesterDates: rawImportData.semesterDates || timetableResult.semesterDates || null,
-    collisions,
-    conflictKeys,
-    auditWarnings: audit.auditWarnings,
-    manifestVerified: audit.manifestVerified,
-    manifestStats: { matched: audit.matchedCount, total: audit.totalExpected },
-    failedPages: Array.isArray(rawImportData.failedPages) ? rawImportData.failedPages : [],
-    modelsUsed: Array.isArray(rawImportData.modelsUsed) ? rawImportData.modelsUsed : [],
-    calendar: rawImportData.calendar || null,
-    rawImportData,
-  };
-}
-
-function formatVisionErrorMessage(scope, status, rawMsg, code) {
-  const clean = (rawMsg || '').trim();
-  if (status === 429 || /rate limit|quota|resource exhausted/i.test(clean)) {
-    return `Vision AI ${scope} error (429): Rate limit exceeded — wait a moment and retry.`;
-  }
-  return `Vision AI ${scope} error (${status || code || '500'}): ${clean || 'Request failed.'}`;
-}
-
-function buildFallbackCalendarFromText(prepared) {
-  const fullText = (prepared?.pages || []).map((p) => p.extractedText || '').join('\n');
-  const warnings = [
-    'Server Vision AI key not configured — extracted basic dates from local text. Verify holidays & Working Saturdays.',
-  ];
-  const isoMatches = fullText.match(/\b20\d{2}-\d{2}-\d{2}\b/g) || [];
-  return {
-    mode: 'local_fallback',
-    academicTerm: null,
-    semesterStart: isoMatches[0] || null,
-    lastTeachingDate: isoMatches[1] || null,
-    attendanceDisplayDate: null,
-    holidays: [],
-    dayOverrides: [],
-    examSlots: [],
-    events: [],
-    warnings,
-  };
-}
-
-/**
- * Analyze an Academic Calendar PDF / image (up to 3 pages) via /api/parse-calendar.
- */
-export async function analyzeAcademicCalendar(preparedCalendar, onProgress = null) {
-  if (!preparedCalendar || !preparedCalendar.pages?.length) return null;
-  onProgress?.('Reading Academic Calendar…');
-
-  const pageNums = preparedCalendar.pages.slice(0, 3).map((p) => p.pageNumber);
-  const encodedPages = await encodeSelectedPagesForVision(preparedCalendar, pageNums, {
-    maxDim: VISION_MAX_DIM,
-    quality: VISION_JPEG_QUALITY,
-    maxPages: 3,
-  });
-
-  let res;
-  let data = {};
-  for (let attempt = 0; attempt < 2; attempt += 1) {
-    try {
-      res = await fetch('/api/parse-calendar', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ pages: encodedPages }),
-      });
-      data = await res.json().catch(() => ({}));
-      if (res.ok || (res.status === 503 && data?.code === 'MISSING_API_KEY')) break;
-      if (attempt === 0 && (res.status === 503 || res.status === 504)) {
-        onProgress?.('Academic Calendar service busy — retrying with fast backup model…');
-        await sleepClient(CLIENT_RETRY_DELAY_MS);
-        continue;
-      }
-      break;
-    } catch (networkErr) {
-      if (attempt === 0) {
-        onProgress?.('Calendar request timed out — retrying…');
-        await sleepClient(CLIENT_RETRY_DELAY_MS);
-        continue;
-      }
-      throw new VisionApiError(
-        `Vision AI Calendar network error: ${networkErr?.message || 'Request failed or timed out.'}`,
-        { status: 0, code: 'NETWORK_ERROR', canFallbackLocal: preparedCalendar.kind === 'pdf' }
-      );
-    }
-  }
-
-  if (res.ok) {
-    return {
-      mode: 'vision_ai',
-      academicTerm: data.academicTerm || null,
-      semesterStart: /^\d{4}-\d{2}-\d{2}$/.test(data.semesterStart || '')
-        ? data.semesterStart
-        : null,
-      lastTeachingDate: /^\d{4}-\d{2}-\d{2}$/.test(data.lastTeachingDate || '')
-        ? data.lastTeachingDate
-        : null,
-      attendanceDisplayDate: /^\d{4}-\d{2}-\d{2}$/.test(data.attendanceDisplayDate || '')
-        ? data.attendanceDisplayDate
-        : null,
-      holidays: Array.isArray(data.holidays)
-        ? data.holidays
-            .filter((h) => h?.startDate)
-            .map((h, i) => ({
-              id: `cal_hol_${i + 1}_${Date.now()}`,
-              label: (h.label || 'Holiday').trim(),
-              startDate: h.startDate,
-              endDate: h.endDate && h.endDate >= h.startDate ? h.endDate : h.startDate,
-              kind: h.kind === 'exam_break' ? 'exam_break' : 'public_holiday',
-            }))
-        : [],
-      dayOverrides: Array.isArray(data.dayOverrides)
-        ? data.dayOverrides
-            .filter(
-              (o) =>
-                /^\d{4}-\d{2}-\d{2}$/.test(o?.date || '') &&
-                ['Mon', 'Tue', 'Wed', 'Thu', 'Fri'].includes(o?.followDay)
-            )
-            .map((o, i) => ({
-              id: `cal_ovr_${i + 1}_${o.date}`,
-              date: o.date,
-              followDay: o.followDay,
-              label: (o.label || `Instruction Day (${o.followDay} Timetable)`).trim(),
-              confidence: ['high', 'medium', 'low'].includes(o.confidence)
-                ? o.confidence
-                : 'high',
-              reason: o.reason || null,
-            }))
-        : [],
-      examSlots: Array.isArray(data.examSlots) ? data.examSlots : [],
-      events: Array.isArray(data.events)
-        ? data.events
-            .filter((e) => e?.startDate)
-            .map((e, i) => ({
-              id: `cal_ev_${i + 1}_${Date.now()}`,
-              label: (e.label || 'Academic Event').trim(),
-              startDate: e.startDate,
-              endDate: e.endDate && e.endDate >= e.startDate ? e.endDate : e.startDate,
-              kind: e.kind || 'activity',
-            }))
-        : [],
-      warnings: Array.isArray(data.warnings) ? data.warnings.filter(Boolean) : [],
-    };
-  }
-
-  if (res.status === 503 && data?.code === 'MISSING_API_KEY') {
-    return buildFallbackCalendarFromText(preparedCalendar);
-  }
-
-  throw new VisionApiError(
-    formatVisionErrorMessage('Calendar', res.status, data?.error, data?.code),
-    {
-      status: res.status,
-      code: data?.code || 'GEMINI_API_ERROR',
-      canFallbackLocal: preparedCalendar.kind === 'pdf',
-    }
-  );
-}
-
-/**
- * Explicit local text fallback runner.
- */
-export function runLocalDualFallback({
-  preparedCalendar = null,
-  preparedTimetable,
-  selectedTimetablePages = null,
-  countTutorialsWithLectures = false,
-  note = 'Used local text PDF parser.',
-}) {
-  if (!preparedTimetable || preparedTimetable.kind !== 'pdf' || !preparedTimetable.rawPdfPages) {
-    throw new Error('Local text fallback only supports PDFs with selectable text.');
-  }
-
-  const allPageNums =
-    selectedTimetablePages && selectedTimetablePages.length > 0
-      ? [...selectedTimetablePages].sort((a, b) => a - b)
-      : preparedTimetable.pages.map((p) => p.pageNumber);
-
-  const selectedRawPages = preparedTimetable.rawPdfPages.filter((p) =>
-    allPageNums.includes(p.pageNumber)
-  );
-  if (!selectedRawPages.some((p) => p.tokens && p.tokens.length > 0)) {
-    throw new Error(
-      'This PDF contains scanned images with no selectable text — Vision AI is required.'
-    );
-  }
-
-  const localResult = detectTimetableFromPages(selectedRawPages, {
-    countTutorialsWithLectures,
-  });
-  const calendarResult = preparedCalendar ? buildFallbackCalendarFromText(preparedCalendar) : null;
-
-  return {
-    ...localResult,
-    mode: 'local_fallback',
-    fallbackNotice: note,
-    collisions: findSlotCollisions(localResult.rawEntries || []),
-    auditWarnings: [],
-    manifestVerified: false,
-    calendar: calendarResult,
   };
 }
 
@@ -930,341 +599,546 @@ function enrichCatalogAndManifestNames(subjects = [], entries = [], catalog = []
   return { enrichedSubjects, enrichedEntries };
 }
 
-async function fetchTimetablePageWithRetry({
-  payloadPage,
-  section,
-  practicalBatch,
-  tutorialBatch,
-  hasSelectablePdfText,
-  onProgress,
+/**
+ * Rebuild materialized schedule + audit status instantaneously from cached rawImportData.
+ */
+export function rebuildImportedSchedule(
+  rawImportData,
+  {
+    practicalBatch = '',
+    tutorialBatch = '',
+    countTutorialsWithLectures = false,
+  } = {}
+) {
+  if (!rawImportData) return null;
+
+  const cleanedAllEntries = reconcileAndDedupeEntries(
+    rawImportData.allEntries || [],
+    rawImportData.lunchWindow || null
+  );
+
+  const filteredEntries = filterEntriesByBatch(cleanedAllEntries, {
+    practicalBatch,
+    tutorialBatch,
+  });
+
+  const audit = computeManifestAudit(rawImportData.expectedManifest || [], filteredEntries, {
+    practicalBatch,
+    tutorialBatch,
+  });
+
+  if (filteredEntries.length === 0) {
+    return {
+      mode: rawImportData.mode || 'text_ai',
+      strategy: rawImportData.strategy || 'Text AI (Single-Pass)',
+      detectedFormat: rawImportData.detectedFormat || 'text',
+      confidence: 'medium',
+      warnings: [
+        ...(rawImportData.warnings || []),
+        `No sessions matched Practical=${practicalBatch || 'All'} / Tutorial=${tutorialBatch || 'All'}. Try switching batch to "All".`,
+      ],
+      detectedBatchesOrSections: rawImportData.detectedBatchesOrSections || [],
+      semesterDates: rawImportData.semesterDates || null,
+      rawEntries: [],
+      subjects: [],
+      timeSlots: [],
+      timetable: { Mon: [], Tue: [], Wed: [], Thu: [], Fri: [], Sat: [] },
+      collisions: [],
+      conflictKeys: [],
+      auditWarnings: audit.auditWarnings,
+      manifestVerified: false,
+      manifestStats: { matched: audit.matchedCount, total: audit.totalExpected },
+      modelsUsed: Array.isArray(rawImportData.modelsUsed) ? rawImportData.modelsUsed : [],
+      extractedText: rawImportData.extractedText || '',
+      calendarExtractedText: rawImportData.calendarExtractedText || '',
+      calendar: rawImportData.calendar || null,
+      rawImportData,
+    };
+  }
+
+  const timetableResult = normalizeVisionResponse(
+    {
+      detectedFormat: rawImportData.detectedFormat,
+      semesterStart: rawImportData.semesterDates?.semesterStart || null,
+      semesterEnd: rawImportData.semesterDates?.semesterEnd || null,
+      detectedBatchesOrSections: rawImportData.detectedBatchesOrSections || [],
+      subjects: rawImportData.subjects || [],
+      courseCatalog: rawImportData.courseCatalog || [],
+      entries: filteredEntries,
+      warnings: rawImportData.warnings || [],
+    },
+    { countTutorialsWithLectures }
+  );
+
+  if (rawImportData.calendar?.examSlots?.length) {
+    const slotInfoByLetter = new Map();
+    rawImportData.calendar.examSlots.forEach((es) => {
+      const letter = String(es?.slot || '').trim().toUpperCase();
+      if (letter) slotInfoByLetter.set(letter, es);
+    });
+    timetableResult.subjects = timetableResult.subjects.map((sub) => {
+      const es = sub.examSlot ? slotInfoByLetter.get(sub.examSlot) : null;
+      return es
+        ? {
+            ...sub,
+            midSemDate: es.midSemDate || null,
+            endSemDate: es.endSemDate || null,
+          }
+        : sub;
+    });
+  }
+
+  const { collisions, conflictKeys } = analyzeSlotConflicts(timetableResult.rawEntries || []);
+
+  return {
+    ...timetableResult,
+    mode: rawImportData.mode || 'text_ai',
+    strategy: rawImportData.strategy || timetableResult.strategy,
+    semesterDates: rawImportData.semesterDates || timetableResult.semesterDates || null,
+    collisions,
+    conflictKeys,
+    auditWarnings: audit.auditWarnings,
+    manifestVerified: audit.manifestVerified,
+    manifestStats: { matched: audit.matchedCount, total: audit.totalExpected },
+    failedPages: [],
+    modelsUsed: Array.isArray(rawImportData.modelsUsed) ? rawImportData.modelsUsed : [],
+    extractedText: rawImportData.extractedText || '',
+    calendarExtractedText: rawImportData.calendarExtractedText || '',
+    calendar: rawImportData.calendar || null,
+    rawImportData,
+  };
+}
+
+function formatTextAiErrorMessage(scope, status, rawMsg, code) {
+  const clean = (rawMsg || '').trim();
+  if (status === 429 || /rate limit|quota|resource exhausted/i.test(clean)) {
+    return `Text AI ${scope} error (429): Rate limit exceeded — wait a moment and retry.`;
+  }
+  return `Text AI ${scope} error (${status || code || '500'}): ${clean || 'Request failed.'}`;
+}
+
+function buildFallbackCalendarFromText(preparedCalendar) {
+  const fullText =
+    typeof preparedCalendar === 'string'
+      ? preparedCalendar
+      : preparedCalendar?.text ||
+        (preparedCalendar?.pages || []).map((p) => p.text || p.extractedText || '').join('\n');
+  const isoMatches = fullText.match(/\b20\d{2}-\d{2}-\d{2}\b/g) || [];
+  return {
+    mode: 'local_fallback',
+    academicTerm: null,
+    semesterStart: isoMatches[0] || null,
+    lastTeachingDate: isoMatches[1] || null,
+    attendanceDisplayDate: null,
+    holidays: [],
+    dayOverrides: [],
+    examSlots: [],
+    events: [],
+    warnings: [
+      'Server Text AI key not configured — extracted basic dates from local text. Verify holidays & Working Saturdays.',
+    ],
+  };
+}
+
+/**
+ * Normalize an Academic Calendar input (file or pasted text) cleanly.
+ */
+async function resolveTextDocument(input, label) {
+  if (!input) return null;
+  if (typeof input === 'string') {
+    return readTextSource(input, { label });
+  }
+  if (typeof input.text === 'string' && typeof input.isScannedPdf === 'boolean') {
+    return input;
+  }
+  if (input instanceof File || typeof input.text === 'function') {
+    return readTextSource(input, { label });
+  }
+  if (Array.isArray(input.pages)) {
+    const joined = input.pages
+      .map((p) => `--- PAGE ${p.pageNumber || 1} ---\n${p.text || p.extractedText || ''}`)
+      .join('\n\n')
+      .trim();
+    return {
+      kind: input.kind || 'text',
+      fileName: input.fileName || label,
+      text: joined,
+      totalPages: input.pages.length || 1,
+      pages: input.pages,
+      isScannedPdf: Boolean(input.isScannedPdf),
+      scannedMessage: input.isScannedPdf ? SCANNED_PDF_NOTICE : null,
+      charCount: joined.length,
+    };
+  }
+  return null;
+}
+
+/**
+ * Single-call Text Academic Calendar Analyzer via /api/parse-calendar.
+ */
+export async function analyzeAcademicCalendar(
+  calendarInput,
+  onProgress = null,
+  { retryDelayMs = CLIENT_RETRY_DELAY_MS } = {}
+) {
+  const prepared = await resolveTextDocument(calendarInput, 'Academic Calendar');
+  if (!prepared || !prepared.text) return null;
+  if (prepared.isScannedPdf) {
+    throw new VisionApiError(prepared.scannedMessage || SCANNED_PDF_NOTICE, {
+      status: 422,
+      code: 'SCANNED_PDF',
+      canFallbackLocal: false,
+    });
+  }
+
+  onProgress?.('Extracting Academic Calendar dates, holidays & Working Saturdays…');
+
+  let res;
+  let data = {};
+  for (let attempt = 0; attempt < 2; attempt += 1) {
+    try {
+      res = await fetch('/api/parse-calendar', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          text: prepared.text,
+          fileName: prepared.fileName,
+        }),
+      });
+      data = await res.json().catch(() => ({}));
+      if (res.ok || (res.status === 503 && data?.code === 'MISSING_API_KEY')) break;
+      if (attempt === 0 && (res.status === 429 || res.status === 503 || res.status === 504)) {
+        onProgress?.('Calendar parser busy — retrying with backup model…');
+        await sleepClient(retryDelayMs);
+        continue;
+      }
+      break;
+    } catch (networkErr) {
+      if (attempt === 0) {
+        onProgress?.('Calendar request timed out — retrying…');
+        await sleepClient(retryDelayMs);
+        continue;
+      }
+      throw new VisionApiError(
+        `Text AI Calendar network error: ${networkErr?.message || 'Request failed or timed out.'}`,
+        { status: 0, code: 'NETWORK_ERROR', canFallbackLocal: false }
+      );
+    }
+  }
+
+  if (res.ok) {
+    return {
+      mode: 'text_ai',
+      modelUsed: data.modelUsed || null,
+      academicTerm: data.academicTerm || null,
+      semesterStart: /^\d{4}-\d{2}-\d{2}$/.test(data.semesterStart || '')
+        ? data.semesterStart
+        : null,
+      lastTeachingDate: /^\d{4}-\d{2}-\d{2}$/.test(data.lastTeachingDate || '')
+        ? data.lastTeachingDate
+        : null,
+      attendanceDisplayDate: /^\d{4}-\d{2}-\d{2}$/.test(data.attendanceDisplayDate || '')
+        ? data.attendanceDisplayDate
+        : null,
+      holidays: Array.isArray(data.holidays)
+        ? data.holidays
+            .filter((h) => h?.startDate)
+            .map((h, i) => ({
+              id: `cal_hol_${i + 1}_${Date.now()}`,
+              label: (h.label || 'Holiday').trim(),
+              startDate: h.startDate,
+              endDate: h.endDate && h.endDate >= h.startDate ? h.endDate : h.startDate,
+              kind: h.kind === 'exam_break' ? 'exam_break' : 'public_holiday',
+            }))
+        : [],
+      dayOverrides: Array.isArray(data.dayOverrides)
+        ? data.dayOverrides
+            .filter(
+              (o) =>
+                /^\d{4}-\d{2}-\d{2}$/.test(o?.date || '') &&
+                ['Mon', 'Tue', 'Wed', 'Thu', 'Fri'].includes(o?.followDay)
+            )
+            .map((o, i) => ({
+              id: `cal_ovr_${i + 1}_${o.date}`,
+              date: o.date,
+              followDay: o.followDay,
+              label: (o.label || `Instruction Day (${o.followDay} Timetable)`).trim(),
+              confidence: ['high', 'medium', 'low'].includes(o.confidence)
+                ? o.confidence
+                : 'high',
+              reason: o.reason || null,
+            }))
+        : [],
+      examSlots: Array.isArray(data.examSlots) ? data.examSlots : [],
+      events: Array.isArray(data.events)
+        ? data.events
+            .filter((e) => e?.startDate)
+            .map((e, i) => ({
+              id: `cal_ev_${i + 1}_${Date.now()}`,
+              label: (e.label || 'Academic Event').trim(),
+              startDate: e.startDate,
+              endDate: e.endDate && e.endDate >= e.startDate ? e.endDate : e.startDate,
+              kind: e.kind || 'activity',
+            }))
+        : [],
+      warnings: Array.isArray(data.warnings) ? data.warnings.filter(Boolean) : [],
+    };
+  }
+
+  if (res.status === 503 && data?.code === 'MISSING_API_KEY') {
+    return buildFallbackCalendarFromText(prepared);
+  }
+
+  throw new VisionApiError(
+    formatTextAiErrorMessage('Calendar', res.status, data?.error, data?.code),
+    {
+      status: res.status,
+      code: data?.code || 'GEMINI_API_ERROR',
+      canFallbackLocal: false,
+    }
+  );
+}
+
+/**
+ * Single-call Text Timetable request via /api/parse-timetable.
+ */
+async function analyzeTimetableTextSinglePass({
+  preparedTimetable,
+  section = '',
+  practicalBatch = '',
+  tutorialBatch = '',
+  onProgress = null,
   retryDelayMs = CLIENT_RETRY_DELAY_MS,
 }) {
-  const pNum = payloadPage?.pageNumber || 1;
-  let lastError = null;
+  let res;
+  let data = {};
 
   for (let attempt = 0; attempt < 2; attempt += 1) {
-    let res;
-    let data = {};
     try {
       res = await fetch('/api/parse-timetable', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          mode: 'extract',
-          page: payloadPage,
+          text: preparedTimetable.text,
+          fileName: preparedTimetable.fileName,
           section: section.trim(),
           practicalBatch: practicalBatch.trim(),
           tutorialBatch: tutorialBatch.trim(),
         }),
       });
       data = await res.json().catch(() => ({}));
-    } catch (networkErr) {
-      lastError = {
-        status: 0,
-        code: 'NETWORK_ERROR',
-        error: `Vision AI network error on Page ${pNum}: ${
-          networkErr?.message || 'Request failed or timed out.'
-        }`,
-      };
-      if (attempt === 0) {
-        onProgress?.(`Page ${pNum} busy — retrying with fast backup model…`);
+      if (res.ok || (res.status === 503 && data?.code === 'MISSING_API_KEY')) break;
+      if (attempt === 0 && (res.status === 429 || res.status === 503 || res.status === 504)) {
+        onProgress?.('Timetable parser busy — retrying with backup model…');
         await sleepClient(retryDelayMs);
         continue;
       }
-      return { ok: false, ...lastError, canFallbackLocal: hasSelectablePdfText };
-    }
-
-    if (res.ok) {
-      return { ok: true, data };
-    }
-
-    if (res.status === 503 && data?.code === 'MISSING_API_KEY') {
-      return { ok: false, missingKey: true, status: 503, data };
-    }
-
-    lastError = {
-      status: res.status,
-      code: data?.code || 'GEMINI_API_ERROR',
-      error: formatVisionErrorMessage(`Page ${pNum}`, res.status, data?.error, data?.code),
-    };
-
-    if (attempt === 0 && (res.status === 429 || res.status === 503 || res.status === 504)) {
-      onProgress?.(
-        res.status === 429
-          ? `Page ${pNum} rate-limited — pausing briefly to retry…`
-          : `Page ${pNum} busy — retrying with fast backup model…`
+      break;
+    } catch (networkErr) {
+      if (attempt === 0) {
+        onProgress?.('Timetable request timed out — retrying…');
+        await sleepClient(retryDelayMs);
+        continue;
+      }
+      throw new VisionApiError(
+        `Text AI Timetable network error: ${networkErr?.message || 'Request failed or timed out.'}`,
+        { status: 0, code: 'NETWORK_ERROR', canFallbackLocal: Boolean(preparedTimetable.text) }
       );
-      await sleepClient(retryDelayMs);
-      continue;
     }
-
-    return { ok: false, ...lastError, canFallbackLocal: hasSelectablePdfText };
   }
 
-  return { ok: false, ...(lastError || { status: 503, code: 'GEMINI_API_ERROR', error: `Page ${pNum} failed.` }), canFallbackLocal: hasSelectablePdfText };
+  if (res.status === 503 && data?.code === 'MISSING_API_KEY') {
+    return { missingKey: true };
+  }
+
+  if (!res.ok) {
+    throw new VisionApiError(
+      formatTextAiErrorMessage('Timetable', res.status, data?.error, data?.code),
+      {
+        status: res.status,
+        code: data?.code || 'GEMINI_API_ERROR',
+        canFallbackLocal: Boolean(preparedTimetable.text),
+      }
+    );
+  }
+
+  return { missingKey: false, data };
 }
 
-async function prepareSinglePagePayload(preparedTimetable, pNum, pageMeta) {
-  if (preparedTimetable.kind === 'pdf' && isTextFastReferencePage(pageMeta)) {
+/**
+ * Minimal local plain-text line fallback when GEMINI_API_KEY is not configured.
+ */
+export function runLocalDualFallback({
+  preparedCalendar = null,
+  preparedTimetable,
+  countTutorialsWithLectures = false,
+  note = 'Used local plain-text fallback parser (configure the server Gemini key for full AI extraction).',
+}) {
+  if (preparedTimetable?.rawPdfPages?.some((p) => p.tokens?.length > 0)) {
+    const localResult = detectTimetableFromPages(preparedTimetable.rawPdfPages, {
+      countTutorialsWithLectures,
+    });
+    const calendarResult = preparedCalendar ? buildFallbackCalendarFromText(preparedCalendar) : null;
     return {
-      pageNumber: pNum,
-      imageBase64: null,
-      mimeType: null,
-      extractedText: pageMeta.extractedText || '',
-      isLikelyScanned: false,
-      textFast: true,
+      ...localResult,
+      mode: 'local_fallback',
+      fallbackNotice: note,
+      collisions: findSlotCollisions(localResult.rawEntries || []),
+      auditWarnings: [],
+      manifestVerified: false,
+      extractedText: preparedTimetable.text || '',
+      calendar: calendarResult,
     };
   }
-  const [encoded] = await encodeSelectedPagesForVision(preparedTimetable, [pNum], {
-    maxDim: VISION_MAX_DIM,
-    quality: VISION_JPEG_QUALITY,
-    maxPages: 1,
-  });
+
+  const text = String(preparedTimetable?.text || '');
+  const lines = text.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
+  const parsedEntries = [];
+  const dayRegex = /\b(Mon|Tue|Wed|Thu|Fri|Sat|Monday|Tuesday|Wednesday|Thursday|Friday|Saturday)\b/i;
+  const timeRegex = /(\d{1,2}[:.]\d{2})\s*(?:AM|PM)?\s*[-–—]\s*(\d{1,2}[:.]\d{2})\s*(?:AM|PM)?/i;
+  const codeRegex = /\b([A-Z]{2,5}\s*\d{2,4}[A-Z]?)\b/g;
+
+  for (const line of lines) {
+    const dm = line.match(dayRegex);
+    const tm = line.match(timeRegex);
+    if (!dm || !tm) continue;
+    const day = dm[1].slice(0, 3);
+    const normalizedDay = day.charAt(0).toUpperCase() + day.slice(1).toLowerCase();
+    const codes = [...line.matchAll(codeRegex)].map((m) => m[1].replace(/\s+/g, '').toUpperCase());
+    if (codes.length === 0) continue;
+    const isLab = /\b(lab|practical|P\d)\b/i.test(line);
+    const isTut = !isLab && /\b(tut|tutorial|T\d)\b/i.test(line);
+    const batches = [...line.matchAll(/\b([PT][1-8])\b/gi)].map((m) => m[1].toUpperCase());
+    parsedEntries.push({
+      day: normalizedDay,
+      startTime: tm[1].replace('.', ':').padStart(5, '0'),
+      endTime: tm[2].replace('.', ':').padStart(5, '0'),
+      subjectCode: codes.join(' / '),
+      subjectName: codes.join(' / '),
+      type: isLab ? 'Lab' : isTut ? 'Tutorial' : 'Lecture',
+      weight: isLab ? 2 : 1,
+      batches,
+      confidence: 'medium',
+    });
+  }
+
+  if (parsedEntries.length === 0) {
+    throw new Error(
+      'Local text fallback could not parse lines without a server API key configured. Format lines as "Mon | 09:00-09:55 | CSLA102 Lecture" or configure the server key.'
+    );
+  }
+
+  const normalized = normalizeVisionResponse(
+    {
+      detectedFormat: 'text',
+      entries: expandCompoundBatchEntries(parsedEntries),
+      warnings: [note],
+    },
+    { countTutorialsWithLectures }
+  );
+
   return {
-    ...encoded,
-    isLikelyScanned:
-      preparedTimetable.kind === 'image' ? true : detectIsLikelyScanned(pageMeta),
+    ...normalized,
+    mode: 'local_fallback',
+    fallbackNotice: note,
+    collisions: findSlotCollisions(normalized.rawEntries || []),
+    auditWarnings: [],
+    manifestVerified: false,
+    extractedText: text,
+    calendar: preparedCalendar ? buildFallbackCalendarFromText(preparedCalendar) : null,
   };
 }
 
 /**
- * 4-Stage High-Speed Verified Slot-by-Slot Timetable Engine:
- * 1. Sends clean catalog/manifest pages (Pages 6–8) as fast TEXT-ONLY without image encoding.
- * 2. Renders grid pages cleanly at 1350px (JPEG 0.76) with clean extractedText booster.
- * 3. Runs Academic Calendar + Timetable worker pool (concurrency = 3) in parallel with 429/503 retry & partial recovery.
- * 4. Skips mode:"audit" whenever Pass 1 already satisfies expectedManifest[] for the user's batch.
+ * Single-Pass Text-First Dual Importer:
+ * Runs 1 call for Timetable text + (optional) 1 concurrent call for Academic Calendar text.
  */
 export async function analyzeDualImport({
   preparedCalendar = null,
   preparedTimetable,
-  selectedTimetablePages = null,
   section = '',
   practicalBatch = '',
   tutorialBatch = '',
   countTutorialsWithLectures = false,
   onProgress = null,
-  concurrency = EXTRACT_CONCURRENCY,
-  staggerMs = PAGE_STAGGER_MS,
   retryDelayMs = CLIENT_RETRY_DELAY_MS,
 }) {
-  if (!preparedTimetable || !preparedTimetable.pages?.length) {
-    throw new Error('Please upload a Weekly Timetable PDF or screenshot.');
+  const resolvedTimetable = await resolveTextDocument(preparedTimetable, 'Weekly Timetable');
+  if (!resolvedTimetable || !resolvedTimetable.text) {
+    throw new Error('Please upload a file (.txt, .md, .csv, .pdf) or paste your Weekly Timetable text.');
+  }
+  if (resolvedTimetable.isScannedPdf) {
+    throw new VisionApiError(resolvedTimetable.scannedMessage || SCANNED_PDF_NOTICE, {
+      status: 422,
+      code: 'SCANNED_PDF',
+      canFallbackLocal: false,
+    });
   }
 
-  const allPageNums =
-    selectedTimetablePages && selectedTimetablePages.length > 0
-      ? [...selectedTimetablePages].sort((a, b) => a - b)
-      : preparedTimetable.pages.map((p) => p.pageNumber);
-
-  const hasSelectablePdfText =
-    preparedTimetable.kind === 'pdf' &&
-    preparedTimetable.rawPdfPages?.some(
-      (p) => allPageNums.includes(p.pageNumber) && p.tokens && p.tokens.length > 0
-    );
+  const resolvedCalendar = preparedCalendar
+    ? await resolveTextDocument(preparedCalendar, 'Academic Calendar')
+    : null;
+  if (resolvedCalendar?.isScannedPdf) {
+    throw new VisionApiError(resolvedCalendar.scannedMessage || SCANNED_PDF_NOTICE, {
+      status: 422,
+      code: 'SCANNED_PDF',
+      canFallbackLocal: false,
+    });
+  }
 
   onProgress?.(
-    preparedCalendar
-      ? `Preparing Calendar + ${allPageNums.length} timetable pages…`
-      : `Preparing ${allPageNums.length} timetable pages…`
+    resolvedCalendar
+      ? 'Extracting Academic Calendar & Timetable schedule…'
+      : 'Extracting schedule & verifying batches…'
   );
 
-  // Start Academic Calendar in parallel with Timetable encoding/scanning
-  let calendarError = null;
-  const calendarPromise = preparedCalendar
-    ? analyzeAcademicCalendar(preparedCalendar, null).catch((err) => {
-        calendarError = err;
-        return null;
-      })
-    : Promise.resolve(null);
-
-  // Prepare payloads: text-fast for clean index pages, 1350px JPEG (0.76) for schedule grids
-  const encodedPageMap = new Map();
-  for (let i = 0; i < allPageNums.length; i += 1) {
-    const pNum = allPageNums[i];
-    const pageMeta = preparedTimetable.pages.find((p) => p.pageNumber === pNum);
-    encodedPageMap.set(pNum, await prepareSinglePagePayload(preparedTimetable, pNum, pageMeta));
-  }
-
-  const pageResults = [];
-  const failedPages = [];
-  let completedCount = 0;
-  let cursor = 0;
-  let abortedMissingKey = false;
-
-  onProgress?.(`Analyzed 0 of ${allPageNums.length} pages…`);
-
-  // Parallel worker pool (concurrency = 3)
-  const workerCount = Math.max(1, Math.min(concurrency, allPageNums.length));
-  const runWorker = async (workerIdx) => {
-    if (workerIdx > 0 && staggerMs > 0) {
-      await sleepClient(workerIdx * staggerMs);
-    }
-    while (cursor < allPageNums.length && !abortedMissingKey) {
-      const idx = cursor;
-      cursor += 1;
-      const pNum = allPageNums[idx];
-      const payloadPage = encodedPageMap.get(pNum);
-
-      const outcome = await fetchTimetablePageWithRetry({
-        payloadPage,
-        section,
-        practicalBatch,
-        tutorialBatch,
-        hasSelectablePdfText,
-        onProgress,
-        retryDelayMs,
-      });
-
-      if (outcome.missingKey) {
-        abortedMissingKey = true;
-        return;
-      }
-
-      if (outcome.ok) {
-        pageResults.push({ pageNumber: pNum, data: outcome.data });
-        completedCount += 1;
-        onProgress?.(`Analyzed ${completedCount} of ${allPageNums.length} pages…`);
-      } else {
-        failedPages.push({
-          pageNumber: pNum,
-          error: outcome.error,
-          status: outcome.status,
-          code: outcome.code,
-        });
-      }
-    }
-  };
-
-  const [calendarResult] = await Promise.all([
-    calendarPromise,
-    ...Array.from({ length: workerCount }, (_, wIdx) => runWorker(wIdx)),
-  ]);
-
-  if (calendarError && !abortedMissingKey) {
-    throw calendarError;
-  }
-
-  if (abortedMissingKey) {
-    return runLocalDualFallback({
-      preparedCalendar,
-      preparedTimetable,
-      selectedTimetablePages: allPageNums,
-      countTutorialsWithLectures,
-      note: 'Server Vision AI key not configured — fell back to local text parser.',
-    });
-  }
-
-  if (completedCount === 0 && failedPages.length > 0) {
-    const first = failedPages[0];
-    throw new VisionApiError(first.error, {
-      status: first.status,
-      code: first.code,
-      canFallbackLocal: hasSelectablePdfText,
-    });
-  }
-
-  const mergedSubjects = [];
-  const mergedCatalog = [];
-  const mergedEntries = [];
-  const mergedManifest = [];
-  const mergedWarnings = [];
-  const mergedBatches = new Set();
-  const modelsUsed = new Set();
-  const dayPageNumbers = [];
-  let detectedFormat = 'grid';
-  let semStart = calendarResult?.semesterStart || null;
-  let semEnd = calendarResult?.lastTeachingDate || null;
-  let detectedLunchWindow = null;
-
-  pageResults.forEach((item) => {
-    if (!item?.data) return;
-    const { pageNumber, data } = item;
-    if (data.modelUsed) modelsUsed.add(data.modelUsed);
-    if (data.detectedFormat) detectedFormat = data.detectedFormat;
-    if (!semStart && data.semesterStart) semStart = data.semesterStart;
-    if (!semEnd && data.semesterEnd) semEnd = data.semesterEnd;
-    if (!detectedLunchWindow && data.lunchWindow?.startTime && data.lunchWindow?.endTime) {
-      detectedLunchWindow = data.lunchWindow;
-    }
-    if (Array.isArray(data.subjects)) mergedSubjects.push(...data.subjects);
-    if (Array.isArray(data.courseCatalog)) mergedCatalog.push(...data.courseCatalog);
-    if (Array.isArray(data.expectedManifest)) mergedManifest.push(...data.expectedManifest);
-    if (Array.isArray(data.entries)) mergedEntries.push(...data.entries);
-    if (Array.isArray(data.warnings)) mergedWarnings.push(...data.warnings);
-    if (Array.isArray(data.detectedBatchesOrSections)) {
-      data.detectedBatchesOrSections.forEach((b) => b && mergedBatches.add(b));
-    }
-    if (
-      data.pageType === 'day_grid' ||
-      data.pageType === 'weekly_grid' ||
-      (Array.isArray(data.entries) && data.entries.length > 0)
-    ) {
-      dayPageNumbers.push(pageNumber);
-    }
-  });
-
-  const dedupedManifest = deduplicateManifestItems(mergedManifest);
-  let allExpandedEntries = reconcileAndDedupeEntries(mergedEntries, detectedLunchWindow);
-
-  // Automatic Missing-Class Audit Pass against expectedManifest[]
-  if (dedupedManifest.length > 0 && dayPageNumbers.length > 0) {
-    const preAudit = computeManifestAudit(dedupedManifest, allExpandedEntries, {
+  const [calendarResult, timetableOutcome] = await Promise.all([
+    resolvedCalendar
+      ? analyzeAcademicCalendar(resolvedCalendar, null, { retryDelayMs })
+      : Promise.resolve(null),
+    analyzeTimetableTextSinglePass({
+      preparedTimetable: resolvedTimetable,
+      section,
       practicalBatch,
       tutorialBatch,
+      onProgress,
+      retryDelayMs,
+    }),
+  ]);
+
+  if (timetableOutcome.missingKey) {
+    return runLocalDualFallback({
+      preparedCalendar: resolvedCalendar,
+      preparedTimetable: resolvedTimetable,
+      countTutorialsWithLectures,
     });
-    if (preAudit.missingItems.length > 0) {
-      onProgress?.(
-        `Verifying & recovering ${preAudit.missingItems.length} missing tutorial/lab slot(s)…`
-      );
-      for (let i = 0; i < dayPageNumbers.length; i += AUDIT_CHUNK_SIZE) {
-        const chunkNums = dayPageNumbers.slice(i, i + AUDIT_CHUNK_SIZE);
-        const auditPages = chunkNums.map((n) => encodedPageMap.get(n)).filter(Boolean);
-        try {
-          const auditRes = await fetch('/api/parse-timetable', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({
-              mode: 'audit',
-              pages: auditPages,
-              section: section.trim(),
-              missingItems: preAudit.missingItems,
-              existingEntries: allExpandedEntries,
-            }),
-          });
-          if (auditRes.ok) {
-            const auditData = await auditRes.json().catch(() => ({}));
-            if (auditData?.modelUsed) modelsUsed.add(auditData.modelUsed);
-            if (Array.isArray(auditData?.recoveredEntries) && auditData.recoveredEntries.length > 0) {
-              allExpandedEntries = reconcileAndDedupeEntries(
-                [...allExpandedEntries, ...auditData.recoveredEntries],
-                detectedLunchWindow
-              );
-            }
-          }
-        } catch {
-          // Audit failure is non-fatal; auditWarnings will still flag missing manifest items cleanly
-        }
-      }
-    }
   }
 
-  if (allExpandedEntries.length === 0 && failedPages.length === 0) {
+  const data = timetableOutcome.data || {};
+  const lunchWindow = data.lunchWindow?.startTime && data.lunchWindow?.endTime ? data.lunchWindow : null;
+  const dedupedManifest = deduplicateManifestItems(data.expectedManifest || []);
+  const allExpandedEntries = reconcileAndDedupeEntries(data.entries || [], lunchWindow);
+
+  if (allExpandedEntries.length === 0) {
     throw new VisionApiError(
-      'Vision AI scanned all selected pages but found 0 Mon–Sat timetable sessions matching your section. Check your Section name or page selection and retry.',
+      'Text AI scanned your document but found 0 Mon–Sat timetable sessions matching your section. Check your Section filter or extracted text and retry.',
       {
         status: 200,
         code: 'NO_ENTRIES_MATCHED',
-        canFallbackLocal: hasSelectablePdfText,
+        canFallbackLocal: Boolean(resolvedTimetable.text),
       }
     );
   }
 
   const { enrichedSubjects, enrichedEntries } = enrichCatalogAndManifestNames(
-    mergedSubjects,
+    data.subjects || [],
     allExpandedEntries,
-    mergedCatalog,
+    data.courseCatalog || [],
     dedupedManifest
   );
+
+  const semStart = calendarResult?.semesterStart || data.semesterStart || null;
+  const semEnd = calendarResult?.lastTeachingDate || data.semesterEnd || null;
 
   const examEvents = [];
   if (calendarResult?.examSlots?.length) {
@@ -1294,28 +1168,28 @@ export async function analyzeDualImport({
     });
   }
 
+  const modelsUsed = Array.from(
+    new Set([data.modelUsed, calendarResult?.modelUsed].filter(Boolean))
+  );
+
   const rawImportData = {
-    mode: 'vision_ai',
-    strategy: `Vision AI (Slot-Verified) · ${
-      {
-        grid: 'Grid Matrix',
-        list: 'Row List',
-        multi_column: 'Multi-Column List',
-        slot_matrix: 'Slot-Code Matrix',
-        screenshot: 'Screenshot',
-      }[detectedFormat] || 'Universal Layout'
-    }`,
-    detectedFormat,
-    detectedBatchesOrSections: [...mergedBatches],
+    mode: 'text_ai',
+    strategy: 'Text AI (Single-Pass)',
+    detectedFormat: data.detectedFormat || 'text',
+    detectedBatchesOrSections: Array.isArray(data.detectedBatchesOrSections)
+      ? data.detectedBatchesOrSections
+      : [],
     semesterDates: semStart || semEnd ? { semesterStart: semStart, semesterEnd: semEnd } : null,
-    lunchWindow: detectedLunchWindow,
+    lunchWindow,
     subjects: enrichedSubjects,
-    courseCatalog: mergedCatalog,
+    courseCatalog: Array.isArray(data.courseCatalog) ? data.courseCatalog : [],
     expectedManifest: dedupedManifest,
     allEntries: enrichedEntries,
-    warnings: Array.from(new Set(mergedWarnings.filter(Boolean))),
-    failedPages,
-    modelsUsed: [...modelsUsed],
+    warnings: Array.from(new Set((data.warnings || []).filter(Boolean))),
+    failedPages: [],
+    modelsUsed,
+    extractedText: resolvedTimetable.text,
+    calendarExtractedText: resolvedCalendar?.text || '',
     calendar: calendarResult
       ? {
           ...calendarResult,
@@ -1325,131 +1199,6 @@ export async function analyzeDualImport({
   };
 
   return rebuildImportedSchedule(rawImportData, {
-    practicalBatch,
-    tutorialBatch,
-    countTutorialsWithLectures,
-  });
-}
-
-/**
- * Re-scan a single previously failed timetable page and merge its extracted data
- * cleanly into existing rawImportData without re-scanning already-succeeded pages.
- */
-export async function retrySingleTimetablePage({
-  preparedTimetable,
-  pageNumber,
-  rawImportData,
-  section = '',
-  practicalBatch = '',
-  tutorialBatch = '',
-  countTutorialsWithLectures = false,
-  onProgress = null,
-  retryDelayMs = CLIENT_RETRY_DELAY_MS,
-}) {
-  if (!preparedTimetable || !rawImportData) {
-    throw new Error('Missing prepared timetable or cached import state.');
-  }
-  const pageMeta = preparedTimetable.pages?.find((p) => p.pageNumber === pageNumber);
-  onProgress?.(`Retrying Page ${pageNumber}…`);
-  const payloadPage = await prepareSinglePagePayload(preparedTimetable, pageNumber, pageMeta);
-
-  const outcome = await fetchTimetablePageWithRetry({
-    payloadPage,
-    section,
-    practicalBatch,
-    tutorialBatch,
-    hasSelectablePdfText: preparedTimetable.kind === 'pdf',
-    onProgress,
-    retryDelayMs,
-  });
-
-  if (!outcome.ok) {
-    throw new VisionApiError(
-      outcome.error || `Failed to scan Page ${pageNumber}.`,
-      { status: outcome.status, code: outcome.code }
-    );
-  }
-
-  const data = outcome.data || {};
-  const nextLunchWindow =
-    rawImportData.lunchWindow ||
-    (data.lunchWindow?.startTime && data.lunchWindow?.endTime ? data.lunchWindow : null);
-  const nextCatalog = [
-    ...(rawImportData.courseCatalog || []),
-    ...(Array.isArray(data.courseCatalog) ? data.courseCatalog : []),
-  ];
-  const nextManifest = deduplicateManifestItems([
-    ...(rawImportData.expectedManifest || []),
-    ...(Array.isArray(data.expectedManifest) ? data.expectedManifest : []),
-  ]);
-  const nextSubjects = [
-    ...(rawImportData.subjects || []),
-    ...(Array.isArray(data.subjects) ? data.subjects : []),
-  ];
-  const mergedEntries = reconcileAndDedupeEntries(
-    [
-      ...(rawImportData.allEntries || []),
-      ...(Array.isArray(data.entries) ? data.entries : []),
-    ],
-    nextLunchWindow
-  );
-
-  const { enrichedSubjects, enrichedEntries } = enrichCatalogAndManifestNames(
-    nextSubjects,
-    mergedEntries,
-    nextCatalog,
-    nextManifest
-  );
-
-  const nextBatches = Array.from(
-    new Set([
-      ...(rawImportData.detectedBatchesOrSections || []),
-      ...(Array.isArray(data.detectedBatchesOrSections)
-        ? data.detectedBatchesOrSections
-        : []),
-    ])
-  ).filter(Boolean);
-
-  const nextModels = Array.from(
-    new Set([
-      ...(rawImportData.modelsUsed || []),
-      ...(data.modelUsed ? [data.modelUsed] : []),
-    ])
-  );
-
-  const nextWarnings = Array.from(
-    new Set([
-      ...(rawImportData.warnings || []),
-      ...(Array.isArray(data.warnings) ? data.warnings : []),
-    ])
-  ).filter(Boolean);
-
-  const nextSemDates =
-    rawImportData.semesterDates ||
-    (data.semesterStart || data.semesterEnd
-      ? {
-          semesterStart: data.semesterStart || null,
-          semesterEnd: data.semesterEnd || null,
-        }
-      : null);
-
-  const nextRawImportData = {
-    ...rawImportData,
-    semesterDates: nextSemDates,
-    lunchWindow: nextLunchWindow,
-    subjects: enrichedSubjects,
-    courseCatalog: nextCatalog,
-    expectedManifest: nextManifest,
-    allEntries: enrichedEntries,
-    detectedBatchesOrSections: nextBatches,
-    warnings: nextWarnings,
-    modelsUsed: nextModels,
-    failedPages: (rawImportData.failedPages || []).filter(
-      (fp) => fp.pageNumber !== pageNumber
-    ),
-  };
-
-  return rebuildImportedSchedule(nextRawImportData, {
     practicalBatch,
     tutorialBatch,
     countTutorialsWithLectures,

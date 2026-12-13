@@ -1,10 +1,76 @@
-import { callGeminiWithFailover } from './_geminiClient.js';
+import { callGeminiWithFailover, safeParseGeminiJson } from './_geminiClient.js';
 
-const MAX_CALENDAR_PAGES = 3;
-const MAX_PAYLOAD_BYTES = 4 * 1024 * 1024;
+const MAX_PAYLOAD_BYTES = 260 * 1024; // ~250 KB text payload limit
 
-const ACADEMIC_CALENDAR_SYSTEM_PROMPT = `You are a precision B.Tech / university Academic Calendar extraction engine with visual grid and table reasoning.
-Read the attached Academic Calendar pages (up to 3 pages) and return ONLY a valid JSON object matching the exact schema below.
+export const CALENDAR_RESPONSE_SCHEMA = {
+  type: 'OBJECT',
+  properties: {
+    academicTerm: { type: 'STRING', nullable: true },
+    semesterStart: { type: 'STRING', nullable: true },
+    lastTeachingDate: { type: 'STRING', nullable: true },
+    attendanceDisplayDate: { type: 'STRING', nullable: true },
+    holidays: {
+      type: 'ARRAY',
+      items: {
+        type: 'OBJECT',
+        properties: {
+          label: { type: 'STRING' },
+          startDate: { type: 'STRING' },
+          endDate: { type: 'STRING' },
+          kind: { type: 'STRING', enum: ['public_holiday', 'exam_break'] },
+        },
+        required: ['label', 'startDate', 'endDate', 'kind'],
+      },
+    },
+    dayOverrides: {
+      type: 'ARRAY',
+      items: {
+        type: 'OBJECT',
+        properties: {
+          date: { type: 'STRING' },
+          followDay: { type: 'STRING', enum: ['Mon', 'Tue', 'Wed', 'Thu', 'Fri'] },
+          label: { type: 'STRING' },
+          confidence: { type: 'STRING', enum: ['high', 'medium', 'low'] },
+          reason: { type: 'STRING', nullable: true },
+        },
+        required: ['date', 'followDay', 'label', 'confidence'],
+      },
+    },
+    examSlots: {
+      type: 'ARRAY',
+      items: {
+        type: 'OBJECT',
+        properties: {
+          slot: { type: 'STRING' },
+          midSemDate: { type: 'STRING', nullable: true },
+          endSemDate: { type: 'STRING', nullable: true },
+        },
+        required: ['slot'],
+      },
+    },
+    events: {
+      type: 'ARRAY',
+      items: {
+        type: 'OBJECT',
+        properties: {
+          label: { type: 'STRING' },
+          startDate: { type: 'STRING' },
+          endDate: { type: 'STRING' },
+          kind: { type: 'STRING', enum: ['exam_slot', 'activity', 'squeezed', 'milestone'] },
+        },
+        required: ['label', 'startDate', 'endDate', 'kind'],
+      },
+    },
+    warnings: {
+      type: 'ARRAY',
+      items: { type: 'STRING' },
+    },
+  },
+  required: ['holidays', 'dayOverrides', 'examSlots', 'events', 'warnings'],
+};
+
+const ACADEMIC_CALENDAR_SYSTEM_PROMPT = `You are a precision B.Tech / university Academic Calendar extraction engine reading text or coordinate-aligned PDF table rows.
+Return ONLY valid RFC 8259 JSON matching the schema.
 
 CRITICAL RULES:
 1. Semester Window:
@@ -13,57 +79,14 @@ CRITICAL RULES:
    - attendanceDisplayDate: Date of Attendance Display / Detention List if printed, else null.
 2. Holidays & Exam Breaks (holidays[]):
    - Extract EVERY Public Holiday, Institute Holiday, Festival Break, and Mid-Sem / Sessional Examination block.
-   - Set kind = "public_holiday" for declared non-working holidays and kind = "exam_break" for Mid-Sem / Sessional exam weeks (when regular classes are suspended).
+   - Use kind = "public_holiday" for declared non-working holidays and kind = "exam_break" for Mid-Sem / Sessional exam weeks (when regular classes are suspended).
 3. Working Saturdays & Day-Order Overrides (dayOverrides[]):
-   - Step 1 — Inspect Shaded SAT Columns FIRST: Check the legend color for "Classes" (or Working Days), scan the SAT column of EVERY month grid between semesterStart and lastTeachingDate (Jan, Feb, Mar, Apr, etc.), and record EVERY working Saturday with its exact YYYY-MM-DD from that month's calendar grid.
-   - Step 2 — Match Footnotes to Those Saturdays: Read the bottom "Instruction day" note ONLY to assign which weekday ("Mon" | "Tue" | "Wed" | "Thu" | "Fri") each shaded Saturday follows. CRITICAL WARNING: footnotes frequently omit earlier month names (e.g., "9th (Tuesday), 16th (Thursday), 20th, 27th March 2027 (Friday)" when 9th and 16th are actually shaded Saturdays in JANUARY, not March!). Always trust the actual shaded SAT cell in each month grid over a missing month name in footnotes.
-   - Only emit overrides for Mon–Fri timetables ("Mon" | "Tue" | "Wed" | "Thu" | "Fri").
-   - If punctuation, year/month rollover, or cell color is slightly ambiguous, set confidence = "medium" (or "low") and explain briefly in reason.
+   - Extract Saturdays that follow a weekday timetable ("Mon" | "Tue" | "Wed" | "Thu" | "Fri").
+   - Watch carefully for omitted month names in footnote lists (e.g., "9th (Tuesday), 16th (Thursday), 20th, 27th March 2027 (Friday)" where 9th & 16th actually fall on Saturdays in January!). Set confidence = "medium" or "low" if month rollover is ambiguous.
 4. Informational Events (events[]):
-   - Put squeezed-timetable days, technical/cultural fests, orientation, sports days, or special events where classes are NOT fully cancelled into events[] (kind: "squeezed" | "activity" | "exam_slot" | "milestone") — NEVER put them in holidays[].
+   - Put squeezed-timetable days, technical/cultural fests, orientation, sports days, or special events where classes are NOT cancelled into events[] (kind: "squeezed" | "activity" | "exam_slot" | "milestone") — NEVER into holidays[].
 5. Exam Slots (examSlots[]):
-   - Extract Exam Slot codes ("A" through "H") and their Mid-Sem / End-Sem exam dates ("YYYY-MM-DD") if an exam schedule table is printed.
-
-REQUIRED JSON OUTPUT STRUCTURE (return ONLY valid RFC 8259 JSON — no markdown, no comments, and every string inside warnings[] MUST be double-quoted):
-{
-  "academicTerm": "string" | null,
-  "semesterStart": "YYYY-MM-DD" | null,
-  "lastTeachingDate": "YYYY-MM-DD" | null,
-  "attendanceDisplayDate": "YYYY-MM-DD" | null,
-  "holidays": [
-    {
-      "label": "string",
-      "startDate": "YYYY-MM-DD",
-      "endDate": "YYYY-MM-DD",
-      "kind": "public_holiday" | "exam_break"
-    }
-  ],
-  "dayOverrides": [
-    {
-      "date": "YYYY-MM-DD",
-      "followDay": "Mon" | "Tue" | "Wed" | "Thu" | "Fri",
-      "label": "string",
-      "confidence": "high" | "medium" | "low",
-      "reason": "string" | null
-    }
-  ],
-  "examSlots": [
-    {
-      "slot": "string",
-      "midSemDate": "YYYY-MM-DD" | null,
-      "endSemDate": "YYYY-MM-DD" | null
-    }
-  ],
-  "events": [
-    {
-      "label": "string",
-      "startDate": "YYYY-MM-DD",
-      "endDate": "YYYY-MM-DD",
-      "kind": "exam_slot" | "activity" | "squeezed" | "milestone"
-    }
-  ],
-  "warnings": ["string"]
-}`;
+   - Extract Exam Slot codes ("A" through "H") and their Mid-Sem / End-Sem exam dates ("YYYY-MM-DD") when listed.`;
 
 function sendJson(res, statusCode, payload) {
   if (typeof res.status === 'function' && typeof res.json === 'function') {
@@ -73,20 +96,6 @@ function sendJson(res, statusCode, payload) {
   res.setHeader('Content-Type', 'application/json; charset=utf-8');
   res.end(JSON.stringify(payload));
   return undefined;
-}
-
-function safeParseGeminiJson(text) {
-  let clean = String(text || '').trim();
-  if (clean.startsWith('```')) {
-    clean = clean.replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/i, '').trim();
-  }
-  const firstBrace = clean.indexOf('{');
-  const lastBrace = clean.lastIndexOf('}');
-  if (firstBrace !== -1 && lastBrace > firstBrace) {
-    clean = clean.slice(firstBrace, lastBrace + 1);
-  }
-  clean = clean.replace(/,\s*([}\]])/g, '$1');
-  return JSON.parse(clean);
 }
 
 function isIso(val) {
@@ -145,9 +154,6 @@ function isDateOnHoliday(dateIso, holidays = []) {
 
 /**
  * Deterministic JS Saturday validator & auto-corrector.
- * If an extracted dayOverride lands on a non-Saturday (e.g. footnote omitted "January"
- * so AI wrote 2027-03-09 Tue instead of Sat 2027-01-09), searches [semesterStart, lastTeachingDate]
- * for a unique non-holiday Saturday with the same day-of-month and auto-corrects it.
  */
 export function reconcileDayOverrides(
   dayOverrides = [],
@@ -227,7 +233,7 @@ export function reconcileDayOverrides(
   return [...byDate.values()].sort((a, b) => a.date.localeCompare(b.date));
 }
 
-function normalizeCalendarPayload(raw) {
+export function normalizeCalendarPayload(raw) {
   const obj = raw && typeof raw === 'object' ? raw : {};
   const validFollow = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri'];
   const validConf = ['high', 'medium', 'low'];
@@ -241,9 +247,10 @@ function normalizeCalendarPayload(raw) {
         .map((h) => ({
           label: String(h.label || 'Holiday').trim(),
           startDate: h.startDate.trim(),
-          endDate: isIso(h.endDate) && h.endDate.trim() >= h.startDate.trim()
-            ? h.endDate.trim()
-            : h.startDate.trim(),
+          endDate:
+            isIso(h.endDate) && h.endDate.trim() >= h.startDate.trim()
+              ? h.endDate.trim()
+              : h.startDate.trim(),
           kind: h.kind === 'exam_break' ? 'exam_break' : 'public_holiday',
         }))
     : [];
@@ -284,9 +291,10 @@ function normalizeCalendarPayload(raw) {
           .map((e) => ({
             label: String(e.label || 'Academic Event').trim(),
             startDate: e.startDate.trim(),
-            endDate: isIso(e.endDate) && e.endDate.trim() >= e.startDate.trim()
-              ? e.endDate.trim()
-              : e.startDate.trim(),
+            endDate:
+              isIso(e.endDate) && e.endDate.trim() >= e.startDate.trim()
+                ? e.endDate.trim()
+                : e.startDate.trim(),
             kind: validEvKinds.includes(e.kind) ? e.kind : 'activity',
           }))
       : [],
@@ -299,7 +307,7 @@ function normalizeCalendarPayload(raw) {
 async function readRequestBody(req) {
   if (req.body && typeof req.body === 'object') {
     if (Buffer.byteLength(JSON.stringify(req.body), 'utf8') > MAX_PAYLOAD_BYTES) {
-      const err = new Error('Calendar payload exceeds 4 MB limit.');
+      const err = new Error('Calendar text payload exceeds 250 KB limit.');
       err.statusCode = 413;
       throw err;
     }
@@ -307,7 +315,7 @@ async function readRequestBody(req) {
   }
   if (typeof req.body === 'string') {
     if (Buffer.byteLength(req.body, 'utf8') > MAX_PAYLOAD_BYTES) {
-      const err = new Error('Calendar payload exceeds 4 MB limit.');
+      const err = new Error('Calendar text payload exceeds 250 KB limit.');
       err.statusCode = 413;
       throw err;
     }
@@ -319,7 +327,7 @@ async function readRequestBody(req) {
     const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
     totalBytes += buf.length;
     if (totalBytes > MAX_PAYLOAD_BYTES) {
-      const err = new Error('Calendar payload exceeds 4 MB limit.');
+      const err = new Error('Calendar text payload exceeds 250 KB limit.');
       err.statusCode = 413;
       throw err;
     }
@@ -353,57 +361,30 @@ export default async function handler(req, res) {
     });
   }
 
-  const pages = Array.isArray(body?.pages) ? body.pages : [];
-  if (pages.length === 0) {
-    return sendJson(res, 400, { error: 'At least 1 Academic Calendar page is required.' });
-  }
-  if (pages.length > MAX_CALENDAR_PAGES) {
+  const text = typeof body?.text === 'string' ? body.text.trim() : '';
+  if (!text) {
     return sendJson(res, 400, {
-      error: `Maximum ${MAX_CALENDAR_PAGES} Academic Calendar pages per request.`,
+      error: 'Academic Calendar text is required.',
+      code: 'EMPTY_TEXT',
     });
   }
 
-  const userParts = [
-    {
-      text: `Extract semester dates, holidays, mid-sem exam breaks, Working Saturday day-order overrides, exam slot dates, and academic events from these ${pages.length} Academic Calendar page(s).`,
-    },
-  ];
-
-  for (const page of pages) {
-    const pageNo = Number(page?.pageNumber) || 1;
-    const base64Data = typeof page?.imageBase64 === 'string'
-      ? page.imageBase64.replace(/^data:[^;]+;base64,/, '').trim()
-      : '';
-    const mimeType =
-      typeof page?.mimeType === 'string' && page.mimeType.startsWith('image/')
-        ? page.mimeType
-        : 'image/jpeg';
-    const extractedText =
-      typeof page?.extractedText === 'string' ? page.extractedText.trim().slice(0, 10000) : '';
-
-    if (!base64Data) {
-      return sendJson(res, 400, { error: `Calendar page ${pageNo} is missing imageBase64.` });
-    }
-
-    userParts.push({
-      text: `--- CALENDAR PAGE ${pageNo} ---${
-        extractedText ? `\nExtracted text hint:\n${extractedText}` : ''
-      }`,
-    });
-    userParts.push({
-      inline_data: {
-        mime_type: mimeType,
-        data: base64Data,
-      },
-    });
-  }
+  const fileName = typeof body?.fileName === 'string' ? body.fileName.trim().slice(0, 120) : '';
+  const userPrompt = [
+    fileName ? `Source File: ${fileName}` : 'Source: Pasted Academic Calendar Text',
+    'Extract semester dates, holidays, mid-sem exam breaks, Working Saturday day-order overrides, exam slot dates, and informational events from the calendar text below.',
+    '',
+    '--- ACADEMIC CALENDAR TEXT ---',
+    text,
+  ].join('\n');
 
   try {
     const result = await callGeminiWithFailover({
       apiKey,
       systemInstruction: ACADEMIC_CALENDAR_SYSTEM_PROMPT,
-      contents: [{ role: 'user', parts: userParts }],
-      maxOutputTokens: 4096,
+      contents: [{ role: 'user', parts: [{ text: userPrompt }] }],
+      maxOutputTokens: 16384,
+      responseSchema: CALENDAR_RESPONSE_SCHEMA,
       logTag: 'parse-calendar',
     });
 
@@ -421,8 +402,7 @@ export default async function handler(req, res) {
       } else {
         console.error(`[parse-calendar] Upstream ${result.status}: ${geminiErrorMessage}`);
       }
-      const statusOut =
-        result.status >= 400 && result.status < 600 ? result.status : 502;
+      const statusOut = result.status >= 400 && result.status < 600 ? result.status : 502;
       return sendJson(res, statusOut, {
         error: geminiErrorMessage,
         code: 'GEMINI_API_ERROR',
@@ -430,11 +410,10 @@ export default async function handler(req, res) {
       });
     }
 
-    const data = result.data;
-    const rawText = data?.candidates?.[0]?.content?.parts?.[0]?.text || '';
+    const rawText = result.data?.candidates?.[0]?.content?.parts?.[0]?.text || '';
     if (!rawText) {
       return sendJson(res, 502, {
-        error: 'Gemini Vision returned an empty calendar response.',
+        error: 'Gemini returned an empty calendar response.',
         code: 'GEMINI_API_ERROR',
         status: 502,
       });
@@ -447,7 +426,7 @@ export default async function handler(req, res) {
   } catch (err) {
     console.error('[parse-calendar] Exception:', err?.message || err);
     return sendJson(res, 502, {
-      error: err?.message || 'Unexpected error calling Gemini Vision Calendar API.',
+      error: err?.message || 'Unexpected error calling Gemini Calendar API.',
       code: 'GEMINI_API_ERROR',
       status: 502,
     });

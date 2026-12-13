@@ -285,7 +285,7 @@ export default function OnboardingWizard({
                       Want to explore immediately?
                     </p>
                     <p className="text-xs text-[#4A5042] mt-1">
-                      Pre-load realistic B.Tech CSE courses or auto-detect your schedule from a PDF or screenshot.
+                      Pre-load realistic B.Tech CSE courses or auto-extract your schedule from text, CSV, or a digital PDF.
                     </p>
                   </div>
                   <div className="flex flex-wrap items-center gap-2 shrink-0">
@@ -434,7 +434,7 @@ export default function OnboardingWizard({
               >
                 <div className="flex flex-wrap items-center justify-between gap-2 p-3.5 rounded-2xl bg-[#4F5D2F]/8 border border-[#4F5D2F]/20">
                   <p className="text-xs text-[#3A4620]">
-                    Have your college timetable PDF or screenshot? Auto-extract courses and weekly slots with Vision AI instead of typing manually.
+                    Have your timetable as text, CSV, or digital PDF? Auto-extract courses and weekly slots in one fast AI pass.
                   </p>
                   <button
                     type="button"
@@ -442,7 +442,7 @@ export default function OnboardingWizard({
                     className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full bg-[#4F5D2F] text-[#FAF7F0] text-xs font-semibold hover:bg-[#3A4620] cursor-pointer shrink-0"
                   >
                     <FileUp className="w-3.5 h-3.5" />
-                    <span>AI Import PDF / Image</span>
+                    <span>AI Import Text / PDF</span>
                   </button>
                 </div>
 

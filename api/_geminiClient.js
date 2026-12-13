@@ -4,9 +4,9 @@ const DEFAULT_FAILOVER_CHAIN = [
   'gemini-4-hydrogen',
 ];
 
-const ATTEMPT_TIMEOUT_MS = 11000;
-const FAILOVER_DELAY_MS = 400;
-const FINAL_RETRY_DELAY_MS = 1000;
+const ATTEMPT_TIMEOUT_MS = 15000;
+const FAILOVER_DELAY_MS = 350;
+const FINAL_RETRY_DELAY_MS = 900;
 
 function sleep(ms) {
   return new Promise((resolve) => setTimeout(resolve, ms));
@@ -26,19 +26,37 @@ export function getModelPriorityChain(preferredModel = process.env.GEMINI_MODEL)
   return deduped;
 }
 
-export function buildGenerationConfig(modelName, maxOutputTokens = 4096) {
+export function buildGenerationConfig(
+  modelName,
+  maxOutputTokens = 16384,
+  responseSchema = null
+) {
   const isV4OrV3 = /^gemini-(?:4|3\.)/i.test(String(modelName || ''));
-  if (isV4OrV3) {
-    return {
-      responseMimeType: 'application/json',
-      maxOutputTokens,
-      thinkingConfig: { thinkingLevel: 'low' },
-    };
-  }
-  return {
+  const cfg = {
     responseMimeType: 'application/json',
     maxOutputTokens,
   };
+  if (responseSchema && typeof responseSchema === 'object') {
+    cfg.responseSchema = responseSchema;
+  }
+  if (isV4OrV3) {
+    cfg.thinkingConfig = { thinkingLevel: 'low' };
+  }
+  return cfg;
+}
+
+export function safeParseGeminiJson(text) {
+  let clean = String(text || '').trim();
+  if (clean.startsWith('```')) {
+    clean = clean.replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/i, '').trim();
+  }
+  const firstBrace = clean.indexOf('{');
+  const lastBrace = clean.lastIndexOf('}');
+  if (firstBrace !== -1 && lastBrace > firstBrace) {
+    clean = clean.slice(firstBrace, lastBrace + 1);
+  }
+  clean = clean.replace(/,\s*([}\]])/g, '$1');
+  return JSON.parse(clean);
 }
 
 function extractGeminiError(errText, status) {
@@ -58,6 +76,7 @@ async function attemptSingleModel({
   contents,
   systemInstruction,
   maxOutputTokens,
+  responseSchema,
   timeoutMs,
 }) {
   const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(
@@ -80,7 +99,7 @@ async function attemptSingleModel({
           parts: [{ text: systemInstruction }],
         },
         contents,
-        generationConfig: buildGenerationConfig(modelName, maxOutputTokens),
+        generationConfig: buildGenerationConfig(modelName, maxOutputTokens, responseSchema),
       }),
     });
 
@@ -109,15 +128,16 @@ async function attemptSingleModel({
 }
 
 /**
- * Call Gemini Vision API with fast low-latency thinking, per-attempt timeout,
- * immediate abort on 401/403 key errors, and automatic failover across:
- *   GEMINI_MODEL / gemini-4-hydrogen -> gemini-3.8-flash -> gemini-3.5-flash-lite
+ * Call Gemini REST API with low-latency thinking, optional responseSchema (auto-falling back
+ * once to JSON-only mode if schema triggers HTTP 400), per-attempt 15s timeout, immediate
+ * abort on 401/403 key errors, and automatic failover across the model priority chain.
  */
 export async function callGeminiWithFailover({
   apiKey,
   contents,
   systemInstruction,
-  maxOutputTokens = 4096,
+  maxOutputTokens = 16384,
+  responseSchema = null,
   logTag = 'gemini',
   timeoutMs = ATTEMPT_TIMEOUT_MS,
   failoverDelayMs = FAILOVER_DELAY_MS,
@@ -127,17 +147,33 @@ export async function callGeminiWithFailover({
   let lastResult = null;
   let sawRetryableOutage = false;
 
-  // Pass 1: try each model in chain
   for (let i = 0; i < chain.length; i += 1) {
     const modelName = chain[i];
-    const result = await attemptSingleModel({
+    let result = await attemptSingleModel({
       apiKey,
       modelName,
       contents,
       systemInstruction,
       maxOutputTokens,
+      responseSchema,
       timeoutMs,
     });
+
+    // Schema-fallback guard: if structured responseSchema returned 400, retry once JSON-only
+    if (!result.ok && result.status === 400 && responseSchema) {
+      console.warn(
+        `[${logTag}] ${modelName} returned 400 with responseSchema; retrying JSON-only…`
+      );
+      result = await attemptSingleModel({
+        apiKey,
+        modelName,
+        contents,
+        systemInstruction,
+        maxOutputTokens,
+        responseSchema: null,
+        timeoutMs,
+      });
+    }
 
     if (result.ok) {
       return result;
@@ -145,13 +181,7 @@ export async function callGeminiWithFailover({
 
     lastResult = result;
 
-    // Invalid API key / permissions -> fail immediately without wasting retries
-    if (result.status === 401 || result.status === 403) {
-      return result;
-    }
-
-    // 400 INVALID_ARGUMENT (non-transient schema/key issue) -> fail unless retryable
-    if (result.status === 400) {
+    if (result.status === 401 || result.status === 403 || result.status === 400) {
       return result;
     }
 
@@ -170,13 +200,12 @@ export async function callGeminiWithFailover({
         `[${logTag}] ${modelName} returned ${result.status}; failing over to ${chain[i + 1]}…`
       );
       if (failoverDelayMs > 0) {
-        const jitter = Math.floor(Math.random() * 150);
+        const jitter = Math.floor(Math.random() * 120);
         await sleep(failoverDelayMs + jitter);
       }
     }
   }
 
-  // Pass 2: if all models hit 503/429/5xx/timeout, wait 1000ms and give fastest fallback 1 final retry
   if (sawRetryableOutage) {
     const fastestFallback =
       chain.find((m) => m === 'gemini-3.5-flash-lite') ||
@@ -194,6 +223,7 @@ export async function callGeminiWithFailover({
       contents,
       systemInstruction,
       maxOutputTokens,
+      responseSchema,
       timeoutMs,
     });
     if (retryRes.ok) return retryRes;
@@ -204,7 +234,7 @@ export async function callGeminiWithFailover({
     lastResult || {
       ok: false,
       status: 503,
-      message: 'All Gemini Vision models are temporarily unavailable.',
+      message: 'All Gemini models are temporarily unavailable.',
       modelUsed: chain[0],
     }
   );

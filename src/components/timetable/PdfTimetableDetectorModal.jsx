@@ -3,6 +3,7 @@ import { motion } from 'framer-motion';
 import ModalPortal from '../ui/ModalPortal';
 import {
   FileUp,
+  FileText,
   ScanLine,
   X,
   CheckCircle2,
@@ -16,21 +17,22 @@ import {
   Calendar,
   CalendarDays,
   Filter,
-  Image as ImageIcon,
   RefreshCw,
   Plus,
+  ChevronDown,
 } from 'lucide-react';
 import {
   analyzeDualImport,
+  createSampleTimetableTextFile,
+  isSupportedTextOrPdfFile,
   makeEntryConflictKey,
-  prepareTimetableUpload,
+  readTextSource,
   rebuildImportedSchedule,
-  retrySingleTimetablePage,
   runLocalDualFallback,
+  SCANNED_PDF_NOTICE,
   VisionApiError,
 } from '../../utils/dualPdfImporter';
 import { materializeSchedule } from '../../utils/pdfTimetableDetector';
-import { createSampleTimetablePdfFile } from '../../utils/sampleTimetablePdf';
 import { DAYS_MON_SAT, getDayShort, getTodayLocal } from '../../utils/dateUtils';
 import { getMergedTimeRange, getSlotSpanCount } from '../../utils/scheduleEngine';
 
@@ -56,10 +58,14 @@ export default function PdfTimetableDetectorModal({
   const [error, setError] = useState('');
   const [errorMeta, setErrorMeta] = useState(null); // { canRetry, canFallbackLocal }
 
-  // Prepared files
+  // Input mode ('file' | 'paste') & prepared documents
+  const [calInputMode, setCalInputMode] = useState('file');
+  const [ttInputMode, setTtInputMode] = useState('file');
+  const [calPastedText, setCalPastedText] = useState('');
+  const [ttPastedText, setTtPastedText] = useState('');
   const [preparedCalendar, setPreparedCalendar] = useState(null);
   const [preparedTimetable, setPreparedTimetable] = useState(null);
-  const [selectedTtPages, setSelectedTtPages] = useState([]);
+  const [showExtractedText, setShowExtractedText] = useState(false);
 
   // 3-field inline filter
   const [section, setSection] = useState('');
@@ -81,8 +87,6 @@ export default function PdfTimetableDetectorModal({
   const [calHolidays, setCalHolidays] = useState([]);
   const [calDayOverrides, setCalDayOverrides] = useState([]);
   const [calEvents, setCalEvents] = useState([]);
-  const [retryingPageNo, setRetryingPageNo] = useState(null);
-  const [pageRetryError, setPageRetryError] = useState('');
   const [elapsedSeconds, setElapsedSeconds] = useState(0);
 
   useEffect(() => {
@@ -176,26 +180,23 @@ export default function PdfTimetableDetectorModal({
     setShowAddMissing(false);
   };
 
-  const isValidUpload = (file) => {
-    const lower = (file?.name || '').toLowerCase();
-    return (
-      file &&
-      (file.type === 'application/pdf' ||
-        file.type.startsWith('image/') ||
-        /\.(pdf|png|jpe?g|webp)$/i.test(lower))
-    );
-  };
-
   const handlePrepareCalendar = async (file) => {
-    if (!isValidUpload(file)) {
-      setError('Academic Calendar must be a .pdf, .png, .jpg, or .webp file.');
+    if (!isSupportedTextOrPdfFile(file)) {
+      setError('Academic Calendar must be a .txt, .md, .csv, .tsv, or digital .pdf file.');
       return;
     }
     setError('');
+    setErrorMeta(null);
     setPreparing(true);
-    setStageText('Rendering Academic Calendar preview…');
+    setStageText('Reading Academic Calendar text…');
     try {
-      const prep = await prepareTimetableUpload(file);
+      const prep = await readTextSource(file, { label: 'Academic Calendar' });
+      if (prep.isScannedPdf) {
+        setPreparedCalendar(null);
+        setError(prep.scannedMessage || SCANNED_PDF_NOTICE);
+        setErrorMeta({ canRetry: false, canFallbackLocal: false });
+        return;
+      }
       setPreparedCalendar(prep);
     } catch (err) {
       setError(err?.message || 'Could not read Academic Calendar file.');
@@ -206,25 +207,32 @@ export default function PdfTimetableDetectorModal({
   };
 
   const handlePrepareTimetable = async (file, { autoAnalyze = false } = {}) => {
-    if (!isValidUpload(file)) {
-      setError('Weekly Timetable must be a .pdf, .png, .jpg, or .webp file.');
+    if (!isSupportedTextOrPdfFile(file)) {
+      setError('Weekly Timetable must be a .txt, .md, .csv, .tsv, or digital .pdf file (or paste text directly).');
       return;
     }
     setError('');
+    setErrorMeta(null);
     setDetected(null);
     setPreparing(true);
-    setStageText('Rendering timetable page previews…');
+    setStageText('Extracting layout-preserving text…');
 
     try {
-      const prep = await prepareTimetableUpload(file);
-      const defaultSelected = prep.pages.map((p) => p.pageNumber);
+      const prep = await readTextSource(file, { label: 'Weekly Timetable' });
+      if (prep.isScannedPdf) {
+        setPreparedTimetable(null);
+        setError(prep.scannedMessage || SCANNED_PDF_NOTICE);
+        setErrorMeta({ canRetry: false, canFallbackLocal: false });
+        setPreparing(false);
+        setStageText('');
+        return;
+      }
       setPreparedTimetable(prep);
-      setSelectedTtPages(defaultSelected);
       setPreparing(false);
       setStageText('');
 
       if (autoAnalyze) {
-        await runDualAnalysis(prep, defaultSelected);
+        await runDualAnalysis(prep);
       }
     } catch (err) {
       setError(err?.message || 'Could not read Weekly Timetable file.');
@@ -233,16 +241,41 @@ export default function PdfTimetableDetectorModal({
     }
   };
 
-  const runDualAnalysis = async (
-    ttPrep = preparedTimetable,
-    ttPages = selectedTtPages
-  ) => {
-    if (!ttPrep) {
-      setError('Please upload a Weekly Timetable PDF or screenshot first.');
+  const resolveActiveTimetableSource = async (explicitTt = null) => {
+    if (explicitTt) return explicitTt;
+    if (ttInputMode === 'paste') {
+      return ttPastedText.trim()
+        ? readTextSource(ttPastedText, { label: 'Pasted Timetable' })
+        : null;
+    }
+    return preparedTimetable;
+  };
+
+  const resolveActiveCalendarSource = async () => {
+    if (calInputMode === 'paste') {
+      return calPastedText.trim()
+        ? readTextSource(calPastedText, { label: 'Pasted Academic Calendar' })
+        : null;
+    }
+    return preparedCalendar;
+  };
+
+  const runDualAnalysis = async (explicitTt = null) => {
+    const ttSource = await resolveActiveTimetableSource(explicitTt);
+    if (!ttSource || !ttSource.text) {
+      setError('Please upload a file (.txt, .md, .csv, .pdf) or paste your Weekly Timetable text first.');
       return;
     }
-    if (ttPages.length === 0) {
-      setError('Select at least 1 timetable page to analyze.');
+    if (ttSource.isScannedPdf) {
+      setError(ttSource.scannedMessage || SCANNED_PDF_NOTICE);
+      setErrorMeta({ canRetry: false, canFallbackLocal: false });
+      return;
+    }
+
+    const calSource = await resolveActiveCalendarSource();
+    if (calSource?.isScannedPdf) {
+      setError(calSource.scannedMessage || SCANNED_PDF_NOTICE);
+      setErrorMeta({ canRetry: false, canFallbackLocal: false });
       return;
     }
 
@@ -250,16 +283,15 @@ export default function PdfTimetableDetectorModal({
     setErrorMeta(null);
     setAnalyzing(true);
     setStageText(
-      preparedCalendar
-        ? 'Reading Academic Calendar…'
-        : 'Preparing Vision AI scan…'
+      calSource
+        ? 'Reading text & analyzing Calendar + Timetable…'
+        : 'Reading text & extracting schedule…'
     );
 
     try {
       const result = await analyzeDualImport({
-        preparedCalendar,
-        preparedTimetable: ttPrep,
-        selectedTimetablePages: ttPages,
+        preparedCalendar: calSource,
+        preparedTimetable: ttSource,
         section,
         practicalBatch,
         tutorialBatch,
@@ -269,13 +301,13 @@ export default function PdfTimetableDetectorModal({
 
       applyResultToReviewState(result);
     } catch (err) {
-      setError(err?.message || 'Could not extract schedule from uploaded files.');
+      setError(err?.message || 'Could not extract schedule from input.');
       setErrorMeta({
-        canRetry: true,
+        canRetry: err?.code !== 'SCANNED_PDF',
         canFallbackLocal:
           err instanceof VisionApiError
             ? err.canFallbackLocal
-            : ttPrep?.kind === 'pdf',
+            : Boolean(ttSource?.text && !ttSource?.isScannedPdf),
       });
     } finally {
       setAnalyzing(false);
@@ -289,6 +321,7 @@ export default function PdfTimetableDetectorModal({
     setReviewPracticalBatch(practicalBatch.trim().toUpperCase() || 'All');
     setReviewTutorialBatch(tutorialBatch.trim().toUpperCase() || 'All');
     setTypeFilter('All');
+    setShowExtractedText(false);
     const cal = result.calendar;
     setCalSemStart(result.semesterDates?.semesterStart || '');
     setCalSemEnd(result.semesterDates?.semesterEnd || '');
@@ -318,15 +351,16 @@ export default function PdfTimetableDetectorModal({
     }
   };
 
-  const handleLocalFallback = () => {
-    if (!preparedTimetable) return;
+  const handleLocalFallback = async () => {
+    const ttSource = await resolveActiveTimetableSource();
+    if (!ttSource) return;
+    const calSource = await resolveActiveCalendarSource();
     setError('');
     setErrorMeta(null);
     try {
       const result = runLocalDualFallback({
-        preparedCalendar,
-        preparedTimetable,
-        selectedTimetablePages: selectedTtPages,
+        preparedCalendar: calSource,
+        preparedTimetable: ttSource,
         countTutorialsWithLectures,
       });
       applyResultToReviewState(result);
@@ -334,46 +368,6 @@ export default function PdfTimetableDetectorModal({
       setError(err?.message || 'Local text fallback failed.');
       setErrorMeta({ canRetry: true, canFallbackLocal: false });
     }
-  };
-
-  const handleRetryFailedPage = async (pageNumber) => {
-    if (!preparedTimetable || !rawImportData || retryingPageNo !== null) return;
-    setRetryingPageNo(pageNumber);
-    setPageRetryError('');
-    try {
-      const updated = await retrySingleTimetablePage({
-        preparedTimetable,
-        pageNumber,
-        rawImportData,
-        section,
-        practicalBatch: reviewPracticalBatch === 'All' ? '' : reviewPracticalBatch,
-        tutorialBatch: reviewTutorialBatch === 'All' ? '' : reviewTutorialBatch,
-        countTutorialsWithLectures,
-        onProgress: (msg) => setStageText(msg),
-      });
-      setRawImportData(updated.rawImportData);
-      setDetected(updated);
-      if (updated.semesterDates?.semesterStart && !calSemStart) {
-        setCalSemStart(updated.semesterDates.semesterStart);
-      }
-      if (updated.semesterDates?.semesterEnd && !calSemEnd) {
-        setCalSemEnd(updated.semesterDates.semesterEnd);
-      }
-    } catch (err) {
-      setPageRetryError(err?.message || `Could not retry Page ${pageNumber}.`);
-    } finally {
-      setRetryingPageNo(null);
-      setStageText('');
-    }
-  };
-
-  const togglePageSelection = (pageNumber) => {
-    setError('');
-    setSelectedTtPages((prev) =>
-      prev.includes(pageNumber)
-        ? prev.filter((p) => p !== pageNumber)
-        : [...prev, pageNumber].sort((a, b) => a - b)
-    );
   };
 
   const handleToggleMergeTutorials = () => {
@@ -396,13 +390,14 @@ export default function PdfTimetableDetectorModal({
     }
   };
 
-  const handleTrySamplePdf = () => {
-    const sampleFile = createSampleTimetablePdfFile();
+  const handleTrySampleText = () => {
+    const sampleFile = createSampleTimetableTextFile();
+    setTtInputMode('file');
     handlePrepareTimetable(sampleFile, { autoAnalyze: true });
   };
 
-  const handleDownloadSamplePdf = () => {
-    const sampleFile = createSampleTimetablePdfFile();
+  const handleDownloadSampleText = () => {
+    const sampleFile = createSampleTimetableTextFile();
     const url = URL.createObjectURL(sampleFile);
     const a = document.createElement('a');
     a.href = url;
@@ -566,10 +561,10 @@ export default function PdfTimetableDetectorModal({
             </div>
             <div className="min-w-0">
               <h3 className="font-display text-lg sm:text-2xl font-medium text-[#14190E]">
-                Dual-PDF Vision AI Importer
+                AI Timetable & Calendar Importer
               </h3>
               <p className="text-xs text-[#434A3C] mt-0.5">
-                Scans Academic Calendars (holidays & Working Saturdays) + 1–12+ page Timetables (.pdf, .png, .jpg, .webp).
+                Reads <span className="font-mono-num">.txt, .md, .csv, .tsv</span>, pasted text, and digital <span className="font-mono-num">.pdf</span> schedules in one fast call.
               </p>
             </div>
           </div>
@@ -587,9 +582,9 @@ export default function PdfTimetableDetectorModal({
         <div className="p-5 sm:p-6 pb-6 overflow-y-auto flex-1 space-y-4">
           {!detected ? (
             <div className="space-y-4">
-              {/* Dual Dropzones Grid */}
+              {/* Dual Dropzones / Paste Grid */}
               <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                {/* Dropzone 1: Academic Calendar */}
+                {/* Card 1: Academic Calendar (File OR Paste) */}
                 <div
                   onDragOver={(e) => {
                     e.preventDefault();
@@ -599,40 +594,83 @@ export default function PdfTimetableDetectorModal({
                   onDrop={(e) => {
                     e.preventDefault();
                     setCalDragActive(false);
+                    setCalInputMode('file');
                     const f = e.dataTransfer?.files?.[0];
                     if (f) handlePrepareCalendar(f);
                   }}
-                  className={`rounded-2xl border-2 border-dashed p-5 transition-all flex flex-col justify-between gap-3 ${
+                  className={`rounded-2xl border-2 border-dashed p-4 sm:p-5 transition-all flex flex-col justify-between gap-3 ${
                     calDragActive
                       ? 'border-[#3F4F24] bg-[#3F4F24]/10'
-                      : preparedCalendar
+                      : preparedCalendar || (calInputMode === 'paste' && calPastedText.trim())
                       ? 'border-[#3F4F24]/60 bg-white/55'
                       : 'border-[#D5C9B4] bg-white/35'
                   }`}
                 >
-                  <div className="space-y-1.5">
+                  <div className="space-y-2">
                     <div className="flex items-center justify-between gap-2">
                       <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#3F4F24]">
                         <CalendarDays className="w-4 h-4" />
                         <span>1. Academic Calendar</span>
                       </span>
-                      <span className="text-[10px] font-medium text-[#7A7E6E]">
-                        Optional · Recommended
-                      </span>
+                      <div className="glass-liquid-inset p-0.5 rounded-full inline-flex items-center gap-0.5 text-[10px] font-semibold">
+                        <button
+                          type="button"
+                          onClick={() => setCalInputMode('file')}
+                          className={`px-2 py-0.5 rounded-full cursor-pointer transition-all ${
+                            calInputMode === 'file' ? 'glass-jewel-olive' : 'text-[#434A3C]'
+                          }`}
+                        >
+                          Upload
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setCalInputMode('paste')}
+                          className={`px-2 py-0.5 rounded-full cursor-pointer transition-all ${
+                            calInputMode === 'paste' ? 'glass-jewel-olive' : 'text-[#434A3C]'
+                          }`}
+                        >
+                          Paste Text
+                        </button>
+                      </div>
                     </div>
                     <p className="text-xs text-[#434A3C]">
-                      Extracts semester start, last teaching date, holidays, mid-sem breaks, and Working Saturday overrides.
+                      Optional · Extracts semester start, last teaching date, holidays, exam breaks, and Working Saturdays.
                     </p>
                   </div>
 
-                  {preparedCalendar ? (
+                  {calInputMode === 'paste' ? (
+                    <div className="space-y-1.5">
+                      <textarea
+                        rows={4}
+                        value={calPastedText}
+                        onChange={(e) => setCalPastedText(e.target.value)}
+                        placeholder="Paste Academic Calendar dates, holidays, or Working Saturday notices here…"
+                        className="w-full rounded-xl bg-white/80 border border-[#D5C9B4] px-3 py-2 text-base sm:text-xs font-mono-num focus:outline-none focus:border-[#3F4F24]"
+                      />
+                      <div className="flex items-center justify-between text-[10px] text-[#7A7E6E]">
+                        <span>{calPastedText.length.toLocaleString()} chars</span>
+                        {calPastedText && (
+                          <button
+                            type="button"
+                            onClick={() => setCalPastedText('')}
+                            className="text-[#AE422B] hover:underline cursor-pointer"
+                          >
+                            Clear
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  ) : preparedCalendar ? (
                     <div className="glass-liquid-inset p-3 rounded-xl flex items-center justify-between gap-2">
                       <div className="min-w-0">
                         <p className="text-xs font-semibold text-[#14190E] truncate">
                           {preparedCalendar.fileName}
                         </p>
                         <p className="text-[11px] font-mono-num text-[#3F4F24]">
-                          {preparedCalendar.totalPages} page(s) ready
+                          {preparedCalendar.totalPages > 1
+                            ? `${preparedCalendar.totalPages} pages · `
+                            : ''}
+                          {preparedCalendar.charCount.toLocaleString()} chars ready
                         </p>
                       </div>
                       <button
@@ -648,17 +686,17 @@ export default function PdfTimetableDetectorModal({
                       type="button"
                       disabled={isWorking}
                       onClick={() => calendarInputRef.current?.click()}
-                      className="glass-liquid-pill w-full py-2.5 px-3 rounded-xl text-xs font-semibold text-[#2E3B18] inline-flex items-center justify-center gap-1.5 cursor-pointer"
+                      className="glass-liquid-pill w-full py-2.5 min-h-[42px] px-3 rounded-xl text-xs font-semibold text-[#2E3B18] inline-flex items-center justify-center gap-1.5 cursor-pointer"
                     >
                       <FileUp className="w-3.5 h-3.5" />
-                      <span>Upload Calendar PDF / Image</span>
+                      <span>Upload Calendar (.txt, .csv, .md, .pdf)</span>
                     </button>
                   )}
 
                   <input
                     ref={calendarInputRef}
                     type="file"
-                    accept="application/pdf,.pdf,image/png,image/jpeg,image/webp,.png,.jpg,.jpeg,.webp"
+                    accept=".txt,.md,.csv,.tsv,.pdf,text/plain,text/csv,text/markdown,application/pdf"
                     onChange={(e) => {
                       const f = e.target.files?.[0];
                       if (f) handlePrepareCalendar(f);
@@ -668,7 +706,7 @@ export default function PdfTimetableDetectorModal({
                   />
                 </div>
 
-                {/* Dropzone 2: Weekly Timetable */}
+                {/* Card 2: Weekly Timetable (File OR Paste) */}
                 <div
                   onDragOver={(e) => {
                     e.preventDefault();
@@ -678,48 +716,97 @@ export default function PdfTimetableDetectorModal({
                   onDrop={(e) => {
                     e.preventDefault();
                     setTtDragActive(false);
+                    setTtInputMode('file');
                     const f = e.dataTransfer?.files?.[0];
                     if (f) handlePrepareTimetable(f);
                   }}
-                  className={`rounded-2xl border-2 border-dashed p-5 transition-all flex flex-col justify-between gap-3 ${
+                  className={`rounded-2xl border-2 border-dashed p-4 sm:p-5 transition-all flex flex-col justify-between gap-3 ${
                     ttDragActive
                       ? 'border-[#3F4F24] bg-[#3F4F24]/10'
-                      : preparedTimetable
+                      : preparedTimetable || (ttInputMode === 'paste' && ttPastedText.trim())
                       ? 'border-[#3F4F24]/60 bg-white/55'
                       : 'border-[#D5C9B4] bg-white/35'
                   }`}
                 >
-                  <div className="space-y-1.5">
+                  <div className="space-y-2">
                     <div className="flex items-center justify-between gap-2">
                       <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#14190E]">
                         <Layers className="w-4 h-4 text-[#3F4F24]" />
                         <span>2. Weekly Timetable *</span>
                       </span>
-                      <span className="text-[10px] font-medium text-[#3F4F24]">
-                        1–12+ pages chunked
-                      </span>
+                      <div className="glass-liquid-inset p-0.5 rounded-full inline-flex items-center gap-0.5 text-[10px] font-semibold">
+                        <button
+                          type="button"
+                          onClick={() => setTtInputMode('file')}
+                          className={`px-2 py-0.5 rounded-full cursor-pointer transition-all ${
+                            ttInputMode === 'file' ? 'glass-jewel-olive' : 'text-[#434A3C]'
+                          }`}
+                        >
+                          Upload
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setTtInputMode('paste')}
+                          className={`px-2 py-0.5 rounded-full cursor-pointer transition-all ${
+                            ttInputMode === 'paste' ? 'glass-jewel-olive' : 'text-[#434A3C]'
+                          }`}
+                        >
+                          Paste Text
+                        </button>
+                      </div>
                     </div>
                     <p className="text-xs text-[#434A3C]">
-                      Reads multi-page grid PDFs, slot matrices, multi-column lists, and screenshots.
+                      Reads .txt, .md, .csv, .tsv, digital PDFs, or pasted lists in one single AI pass.
                     </p>
                   </div>
 
-                  {preparedTimetable ? (
+                  {ttInputMode === 'paste' ? (
+                    <div className="space-y-1.5">
+                      <textarea
+                        rows={4}
+                        value={ttPastedText}
+                        onChange={(e) => setTtPastedText(e.target.value)}
+                        placeholder={`Paste timetable rows from WhatsApp, Notepad, CSV, or college portal…\ne.g. Mon | 08:00-08:55 | CSLA102 Lecture`}
+                        className="w-full rounded-xl bg-white/80 border border-[#D5C9B4] px-3 py-2 text-base sm:text-xs font-mono-num focus:outline-none focus:border-[#3F4F24]"
+                      />
+                      <div className="flex items-center justify-between text-[10px] text-[#7A7E6E]">
+                        <span>{ttPastedText.length.toLocaleString()} chars</span>
+                        <div className="flex items-center gap-2.5">
+                          <button
+                            type="button"
+                            onClick={handleTrySampleText}
+                            className="text-[#3F4F24] font-semibold hover:underline cursor-pointer"
+                          >
+                            Try Sample .txt
+                          </button>
+                          {ttPastedText && (
+                            <button
+                              type="button"
+                              onClick={() => setTtPastedText('')}
+                              className="text-[#AE422B] hover:underline cursor-pointer"
+                            >
+                              Clear
+                            </button>
+                          )}
+                        </div>
+                      </div>
+                    </div>
+                  ) : preparedTimetable ? (
                     <div className="glass-liquid-inset p-3 rounded-xl flex items-center justify-between gap-2">
                       <div className="min-w-0">
                         <p className="text-xs font-semibold text-[#14190E] truncate">
                           {preparedTimetable.fileName}
                         </p>
                         <p className="text-[11px] font-mono-num text-[#3F4F24]">
-                          {preparedTimetable.totalPages} page(s) · {selectedTtPages.length} selected
+                          {preparedTimetable.totalPages > 1
+                            ? `${preparedTimetable.totalPages} pages · `
+                            : ''}
+                          {preparedTimetable.charCount.toLocaleString()} chars extracted
                         </p>
                       </div>
                       <button
                         type="button"
-                        onClick={() => {
-                          setPreparedTimetable(null);
-                          setSelectedTtPages([]);
-                        }}
+                        onClick={() => setPreparedTimetable(null)}
                         className="text-xs text-[#AE422B] hover:underline shrink-0 cursor-pointer"
                       >
                         Change
@@ -731,26 +818,26 @@ export default function PdfTimetableDetectorModal({
                         type="button"
                         disabled={isWorking}
                         onClick={() => timetableInputRef.current?.click()}
-                        className="glass-jewel-olive w-full py-2.5 px-3 rounded-xl text-xs font-semibold inline-flex items-center justify-center gap-1.5 cursor-pointer"
+                        className="glass-jewel-olive w-full py-2.5 min-h-[42px] px-3 rounded-xl text-xs font-semibold inline-flex items-center justify-center gap-1.5 cursor-pointer"
                       >
                         <FileUp className="w-3.5 h-3.5" />
-                        <span>Upload Timetable PDF / Screenshot</span>
+                        <span>Upload Timetable (.txt, .csv, .md, .pdf)</span>
                       </button>
                       <div className="flex items-center justify-center gap-3 text-[11px]">
                         <button
                           type="button"
-                          onClick={handleTrySamplePdf}
+                          onClick={handleTrySampleText}
                           className="text-[#3F4F24] font-semibold underline underline-offset-2 cursor-pointer"
                         >
-                          Try Sample PDF
+                          Try Sample .txt
                         </button>
                         <button
                           type="button"
-                          onClick={handleDownloadSamplePdf}
+                          onClick={handleDownloadSampleText}
                           className="text-[#434A3C] inline-flex items-center gap-1 hover:text-[#14190E] cursor-pointer"
                         >
                           <Download className="w-3 h-3" />
-                          <span>Download Sample</span>
+                          <span>Download .txt Template</span>
                         </button>
                       </div>
                     </div>
@@ -759,7 +846,7 @@ export default function PdfTimetableDetectorModal({
                   <input
                     ref={timetableInputRef}
                     type="file"
-                    accept="application/pdf,.pdf,image/png,image/jpeg,image/webp,.png,.jpg,.jpeg,.webp"
+                    accept=".txt,.md,.csv,.tsv,.pdf,text/plain,text/csv,text/markdown,application/pdf"
                     onChange={(e) => {
                       const f = e.target.files?.[0];
                       if (f) handlePrepareTimetable(f);
@@ -774,12 +861,12 @@ export default function PdfTimetableDetectorModal({
               <div className="glass-liquid-inset p-4 rounded-2xl space-y-2.5">
                 <div className="flex items-center gap-2 text-xs font-semibold text-[#14190E]">
                   <Filter className="w-3.5 h-3.5 text-[#3F4F24]" />
-                  <span>Section & Batch Filter (optional — isolates your classes in multi-batch PDFs)</span>
+                  <span>Section & Batch Filter (optional — isolates your classes in multi-section schedules)</span>
                 </div>
                 <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
                   <input
                     type="text"
-                    placeholder="Section (e.g. CSE-R, Sec A)"
+                    placeholder="Section (e.g. CSE (R1), Sec A)"
                     value={section}
                     onChange={(e) => setSection(e.target.value)}
                     className="glass-liquid-pill px-3 py-2 rounded-xl text-sm"
@@ -801,74 +888,21 @@ export default function PdfTimetableDetectorModal({
                 </div>
               </div>
 
-              {/* Timetable Page Picker (when >1 page PDF) */}
-              {preparedTimetable?.kind === 'pdf' && preparedTimetable.pages.length > 1 && (
-                <div className="glass-liquid-inset p-4 rounded-2xl space-y-3">
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <p className="text-xs font-semibold text-[#14190E]">
-                      Timetable Pages ({selectedTtPages.length} of {preparedTimetable.pages.length} selected · 1350px · parallel 3× · text-fast index)
-                    </p>
-                    <div className="flex items-center gap-2 text-[11px]">
-                      <button
-                        type="button"
-                        onClick={() =>
-                          setSelectedTtPages(preparedTimetable.pages.map((p) => p.pageNumber))
-                        }
-                        className="font-semibold text-[#3F4F24] hover:underline cursor-pointer"
-                      >
-                        Select All
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => setSelectedTtPages([])}
-                        className="text-[#434A3C] hover:underline cursor-pointer"
-                      >
-                        Clear
-                      </button>
-                    </div>
-                  </div>
-                  <div className="grid grid-cols-3 sm:grid-cols-6 gap-2">
-                    {preparedTimetable.pages.map((p) => {
-                      const isSelected = selectedTtPages.includes(p.pageNumber);
-                      return (
-                        <button
-                          key={p.pageNumber}
-                          type="button"
-                          onClick={() => togglePageSelection(p.pageNumber)}
-                          className={`relative rounded-xl overflow-hidden border-2 transition-all text-left cursor-pointer ${
-                            isSelected
-                              ? 'border-[#3F4F24] ring-2 ring-[#3F4F24]/20 bg-white'
-                              : 'border-[#E4DAC7] bg-white/60 opacity-65 hover:opacity-100'
-                          }`}
-                        >
-                          <img
-                            src={p.previewUrl}
-                            alt={`Page ${p.pageNumber}`}
-                            className="w-full h-24 object-cover object-top bg-white"
-                          />
-                          <div className="px-1.5 py-1 flex items-center justify-between text-[10px] font-mono-num bg-white/90">
-                            <span>Pg {p.pageNumber}</span>
-                            {isSelected && <CheckCircle2 className="w-3 h-3 text-[#3F4F24]" />}
-                          </div>
-                        </button>
-                      );
-                    })}
-                  </div>
-                </div>
-              )}
-
               {/* Analyze CTA + Live Progress */}
               <button
                 type="button"
-                disabled={isWorking || !preparedTimetable || selectedTtPages.length === 0}
+                disabled={
+                  isWorking ||
+                  (ttInputMode === 'paste' ? !ttPastedText.trim() : !preparedTimetable)
+                }
                 onClick={() => runDualAnalysis()}
-                className="glass-jewel-olive w-full inline-flex items-center justify-center gap-2 px-5 py-3 rounded-2xl text-sm font-semibold transition-all disabled:opacity-55 cursor-pointer"
+                className="glass-jewel-olive w-full min-h-[48px] inline-flex items-center justify-center gap-2 px-5 py-3 rounded-2xl text-sm font-semibold transition-all disabled:opacity-55 cursor-pointer"
               >
                 {isWorking ? (
                   <>
                     <Loader2 className="w-4 h-4 animate-spin" />
                     <span>
-                      {stageText || 'Analyzing with Vision AI…'}
+                      {stageText || 'Extracting schedule with Text AI…'}
                       {analyzing && elapsedSeconds > 0 ? ` (${elapsedSeconds}s)` : ''}
                     </span>
                   </>
@@ -876,7 +910,10 @@ export default function PdfTimetableDetectorModal({
                   <>
                     <ScanLine className="w-4 h-4" />
                     <span>
-                      Analyze {preparedCalendar ? 'Calendar & Timetable' : 'Timetable'} with Vision AI
+                      Extract{' '}
+                      {preparedCalendar || (calInputMode === 'paste' && calPastedText.trim())
+                        ? 'Calendar & Timetable'
+                        : 'Timetable Schedule'}
                     </span>
                   </>
                 )}
@@ -885,38 +922,69 @@ export default function PdfTimetableDetectorModal({
           ) : (
             /* Dual-Tab Review View */
             <div className="space-y-4">
-              {/* Top Mode Banner & Warnings */}
-              <div className="glass-liquid-inset rounded-2xl p-3.5 flex flex-wrap items-center justify-between gap-2.5">
-                <div className="flex items-start gap-2.5">
-                  <CheckCircle2 className="w-4 h-4 text-[#3F4F24] shrink-0 mt-0.5" />
-                  <div>
-                    <p className="text-xs font-semibold text-[#14190E] flex flex-wrap items-center gap-2">
-                      <span>
-                        {detected.strategy} · {detected.subjects.length} courses · {totalSessions} weekly slots
-                        {calDayOverrides.length > 0 ? ` · ${calDayOverrides.length} Working Saturdays` : ''}
-                      </span>
-                      {detected.manifestVerified && (
-                        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-[#3F4F24]/14 border border-[#3F4F24]/30 text-[10px] font-semibold text-[#2E3B18]">
-                          <CheckCircle2 className="w-3 h-3" />
-                          Verified against timetable index
+              {/* Top Mode Banner & Extracted Text Preview */}
+              <div className="glass-liquid-inset rounded-2xl p-3.5 space-y-2.5">
+                <div className="flex flex-wrap items-center justify-between gap-2.5">
+                  <div className="flex items-start gap-2.5">
+                    <CheckCircle2 className="w-4 h-4 text-[#3F4F24] shrink-0 mt-0.5" />
+                    <div>
+                      <p className="text-xs font-semibold text-[#14190E] flex flex-wrap items-center gap-2">
+                        <span>
+                          {detected.strategy} · {detected.subjects.length} courses · {totalSessions} weekly slots
+                          {calDayOverrides.length > 0 ? ` · ${calDayOverrides.length} Working Saturdays` : ''}
                         </span>
+                        {detected.modelsUsed?.length > 0 && (
+                          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-[#3F4F24]/10 border border-[#3F4F24]/25 text-[10px] font-mono-num font-medium text-[#3F4F24]">
+                            Parsed via Text AI ({detected.modelsUsed.join(', ')})
+                          </span>
+                        )}
+                        {detected.manifestVerified && (
+                          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-[#3F4F24]/14 border border-[#3F4F24]/30 text-[10px] font-semibold text-[#2E3B18]">
+                            <CheckCircle2 className="w-3 h-3" />
+                            Verified against timetable index
+                          </span>
+                        )}
+                      </p>
+                      {detected.fallbackNotice && (
+                        <p className="text-[11px] text-[#8E5B12] mt-0.5">{detected.fallbackNotice}</p>
                       )}
-                    </p>
-                    {detected.fallbackNotice && (
-                      <p className="text-[11px] text-[#8E5B12] mt-0.5">{detected.fallbackNotice}</p>
+                    </div>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    {detected.extractedText && (
+                      <button
+                        type="button"
+                        onClick={() => setShowExtractedText((v) => !v)}
+                        className="glass-liquid-pill inline-flex items-center gap-1 px-3 py-1 rounded-full text-[11px] font-semibold text-[#434A3C] cursor-pointer"
+                      >
+                        <FileText className="w-3 h-3" />
+                        <span>{showExtractedText ? 'Hide Extracted Text' : 'View Extracted Text'}</span>
+                        <ChevronDown
+                          className={`w-3 h-3 transition-transform ${
+                            showExtractedText ? 'rotate-180' : ''
+                          }`}
+                        />
+                      </button>
                     )}
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setDetected(null);
+                        setRawImportData(null);
+                        setShowExtractedText(false);
+                      }}
+                      className="glass-liquid-pill px-3 py-1 rounded-full text-[11px] font-semibold text-[#3F4F24] cursor-pointer"
+                    >
+                      Re-upload
+                    </button>
                   </div>
                 </div>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setDetected(null);
-                    setRawImportData(null);
-                  }}
-                  className="glass-liquid-pill px-3 py-1 rounded-full text-[11px] font-semibold text-[#3F4F24] cursor-pointer"
-                >
-                  Re-upload
-                </button>
+
+                {showExtractedText && detected.extractedText && (
+                  <pre className="max-h-48 overflow-y-auto rounded-xl bg-white/80 border border-[#E4DAC7] p-3 text-[11px] font-mono-num text-[#161A11] whitespace-pre-wrap break-words">
+                    {detected.extractedText}
+                  </pre>
+                )}
               </div>
 
               {/* Live Interactive Batch Filter (Practical P1–P4 + Tutorial T1–T4) */}
@@ -995,54 +1063,6 @@ export default function PdfTimetableDetectorModal({
                       <Plus className="w-3 h-3" />
                       <span>+ Add Missing Class</span>
                     </button>
-                  </div>
-                </div>
-              )}
-
-              {/* Partial Page Failure Recovery Banner (never discards succeeded pages) */}
-              {detected.failedPages?.length > 0 && (
-                <div className="p-3.5 rounded-2xl bg-[#B5741A]/14 border border-[#B5741A]/45 space-y-2 text-xs text-[#7A5114]">
-                  <div className="flex items-start gap-2">
-                    <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5 text-[#B5741A]" />
-                    <div className="space-y-1 flex-1">
-                      <p className="font-semibold">
-                        {detected.failedPages.length} page
-                        {detected.failedPages.length > 1 ? 's' : ''} could not be scanned — all other extracted pages were preserved below.
-                      </p>
-                      {detected.failedPages.map((fp) => (
-                        <div
-                          key={fp.pageNumber}
-                          className="flex flex-wrap items-center justify-between gap-2 pt-1"
-                        >
-                          <span className="text-[11px]">
-                            • Page {fp.pageNumber}: {fp.error || 'Temporary server timeout/busy'}
-                          </span>
-                          <button
-                            type="button"
-                            disabled={retryingPageNo !== null}
-                            onClick={() => handleRetryFailedPage(fp.pageNumber)}
-                            className="glass-liquid-pill inline-flex items-center gap-1 px-3 py-1 rounded-full text-[11px] font-semibold text-[#2E3B18] cursor-pointer disabled:opacity-50"
-                          >
-                            {retryingPageNo === fp.pageNumber ? (
-                              <>
-                                <Loader2 className="w-3 h-3 animate-spin" />
-                                <span>{stageText || `Retrying Page ${fp.pageNumber}…`}</span>
-                              </>
-                            ) : (
-                              <>
-                                <RefreshCw className="w-3 h-3" />
-                                <span>Retry Page {fp.pageNumber}</span>
-                              </>
-                            )}
-                          </button>
-                        </div>
-                      ))}
-                      {pageRetryError && (
-                        <p className="text-[11px] font-semibold text-[#872E1B] pt-1">
-                          {pageRetryError}
-                        </p>
-                      )}
-                    </div>
                   </div>
                 </div>
               )}
@@ -1707,7 +1727,7 @@ export default function PdfTimetableDetectorModal({
                 <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
                 <span className="font-medium leading-relaxed">{error}</span>
               </div>
-              {errorMeta && !isWorking && preparedTimetable && (
+              {errorMeta && !isWorking && (preparedTimetable || ttPastedText.trim()) && (
                 <div className="flex flex-wrap items-center gap-2 pl-6">
                   {errorMeta.canRetry && (
                     <button
@@ -1716,7 +1736,7 @@ export default function PdfTimetableDetectorModal({
                       className="glass-jewel-olive inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-[11px] font-semibold cursor-pointer"
                     >
                       <RefreshCw className="w-3 h-3" />
-                      <span>Retry Vision AI</span>
+                      <span>Retry Text AI</span>
                     </button>
                   )}
                   {errorMeta.canFallbackLocal && (
@@ -1739,7 +1759,7 @@ export default function PdfTimetableDetectorModal({
           <span className="text-[11px] text-[#434A3C] hidden sm:inline">
             {detected
               ? 'Review tabs above, then apply everything cleanly.'
-              : 'Supports dense institutional PDFs & phone screenshots.'}
+              : 'Supports .txt, .md, .csv, .tsv, pasted text, and digital PDFs.'}
           </span>
           <div className="flex flex-col-reverse sm:flex-row items-stretch sm:items-center gap-2 w-full sm:w-auto sm:ml-auto">
             <button
