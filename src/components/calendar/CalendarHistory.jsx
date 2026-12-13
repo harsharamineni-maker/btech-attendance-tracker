@@ -20,7 +20,11 @@ import {
   isWithinSemester,
   parseLocalDate,
 } from '../../utils/dateUtils';
-import { getEffectiveDayInfo } from '../../utils/scheduleEngine';
+import {
+  getEffectiveDayInfo,
+  getMergedTimeRange,
+  getSlotSpanCount,
+} from '../../utils/scheduleEngine';
 import {
   getDayLogSummary,
   getEntryWeight,
@@ -410,6 +414,8 @@ export default function CalendarHistory({
                   const sub = subjectMap[ttEntry.subjectId];
                   if (!sub) return null;
                   const slot = slotMap[ttEntry.slotId];
+                  const span = getSlotSpanCount(ttEntry, sub, state.timeSlots);
+                  const merged = getMergedTimeRange(slot?.idx ?? -1, span, state.timeSlots, ttEntry);
                   const log = findLog(ttEntry);
                   const weight = getEntryWeight(ttEntry, sub);
 
@@ -425,7 +431,7 @@ export default function CalendarHistory({
                             <span className="font-mono-num text-[#4F5D2F]">({sub.code})</span>
                           </p>
                           <p className="text-[11px] text-[#5C6152] font-mono-num">
-                            {slot?.label || ''} · {weight}h
+                            {merged.label} · {weight}h{sub.type === 'Lab' ? ' Lab' : ''}
                           </p>
                         </div>
                       </div>

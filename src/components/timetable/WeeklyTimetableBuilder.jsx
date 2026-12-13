@@ -1,6 +1,11 @@
 import { useState } from 'react';
-import { Plus, Trash2, Clock, BookOpen, X, FileUp } from 'lucide-react';
+import { Plus, Trash2, Clock, BookOpen, X, FileUp, AlertTriangle } from 'lucide-react';
 import { DAYS_MON_SAT } from '../../utils/dateUtils';
+import {
+  getMergedTimeRange,
+  getSlotSpanCount,
+  normalizeDaySlots,
+} from '../../utils/scheduleEngine';
 
 /**
  * Shared interactive Monday–Saturday timetable builder supporting
@@ -25,39 +30,61 @@ export default function WeeklyTimetableBuilder({
   const subjectMap = Object.fromEntries(subjects.map((s) => [s.id, s]));
 
   const getCellOccupancy = (day, slotIndex) => {
-    const entries = timetable[day] || [];
-    for (const entry of entries) {
-      const headIdx = timeSlots.findIndex((s) => s.id === entry.slotId);
-      if (headIdx === -1) continue;
-      const span = Math.max(1, Number(entry.durationSlots) || 1);
-      if (slotIndex === headIdx) {
-        return { entry, isHead: true, span };
+    const entries = normalizeDaySlots(timetable[day], timeSlots);
+    const resolved = entries
+      .map((entry) => {
+        let headIdx = timeSlots.findIndex((s) => s.id === entry.slotId);
+        if (headIdx === -1 && entry.startTime) {
+          headIdx = timeSlots.findIndex((s) => s.startTime === entry.startTime);
+        }
+        if (headIdx === -1) return null;
+        const sub = subjectMap[entry.subjectId];
+        const span = getSlotSpanCount(entry, sub, timeSlots);
+        return { entry, headIdx, span };
+      })
+      .filter(Boolean);
+
+    // Strictly skip continuation cells covered by an earlier multi-slot Lab block
+    for (const item of resolved) {
+      if (slotIndex > item.headIdx && slotIndex < item.headIdx + item.span) {
+        return { entry: item.entry, isHead: false, span: item.span };
       }
-      if (slotIndex > headIdx && slotIndex < headIdx + span) {
-        return { entry, isHead: false, span };
+    }
+    for (const item of resolved) {
+      if (slotIndex === item.headIdx) {
+        return { entry: item.entry, isHead: true, span: item.span };
       }
     }
     return null;
   };
 
   const openCellEditor = (day, slotId) => {
-    const existing = (timetable[day] || []).find((e) => e.slotId === slotId);
+    const dayEntries = normalizeDaySlots(timetable[day], timeSlots);
+    const existing = dayEntries.find((e) => e.slotId === slotId);
     const defaultSub = existing?.subjectId || subjects[0]?.id || '';
     const subObj = subjectMap[defaultSub];
+    const startIdx = timeSlots.findIndex((s) => s.id === slotId);
+    const maxSpan = startIdx >= 0 ? Math.max(1, timeSlots.length - startIdx) : 4;
+    const rawSpan = existing
+      ? getSlotSpanCount(existing, subObj, timeSlots)
+      : Math.min(4, Math.max(1, Number(subObj?.weight) || (subObj?.type === 'Lab' ? 2 : 1)));
     setSelectedSubjectId(defaultSub);
-    setDurationSlots(
-      existing?.durationSlots ||
-        Math.min(3, Math.max(1, Number(subObj?.weight) || (subObj?.type === 'Lab' ? 2 : 1)))
-    );
+    setDurationSlots(Math.min(maxSpan, rawSpan));
     setEditingCell({ day, slotId });
   };
 
   const handleSelectSubjectInModal = (subId) => {
     setSelectedSubjectId(subId);
     const sub = subjectMap[subId];
-    setDurationSlots(
-      Math.min(3, Math.max(1, Number(sub?.weight) || (sub?.type === 'Lab' ? 2 : 1)))
+    const startIdx = editingCell
+      ? timeSlots.findIndex((s) => s.id === editingCell.slotId)
+      : 0;
+    const maxSpan = startIdx >= 0 ? Math.max(1, timeSlots.length - startIdx) : 4;
+    const preferred = Math.min(
+      4,
+      Math.max(1, Number(sub?.weight) || (sub?.type === 'Lab' ? 2 : 1))
     );
+    setDurationSlots(Math.min(maxSpan, preferred));
   };
 
   const handleAssignCell = () => {
@@ -74,21 +101,26 @@ export default function WeeklyTimetableBuilder({
       Array.from({ length: clampedSpan }, (_, offset) => startIdx + offset)
     );
 
-    const filtered = (timetable[day] || []).filter((entry) => {
+    const filtered = normalizeDaySlots(timetable[day], timeSlots).filter((entry) => {
       const eStart = timeSlots.findIndex((s) => s.id === entry.slotId);
       if (eStart === -1) return false;
-      const eSpan = Math.max(1, Number(entry.durationSlots) || 1);
+      const eSub = subjectMap[entry.subjectId];
+      const eSpan = getSlotSpanCount(entry, eSub, timeSlots);
       for (let i = eStart; i < eStart + eSpan; i += 1) {
         if (occupiedIndices.has(i)) return false;
       }
       return true;
     });
 
+    const mergedRange = getMergedTimeRange(startIdx, clampedSpan, timeSlots);
     const newEntry = {
       id: `tt_${day.toLowerCase()}_${slotId}_${Date.now()}`,
       slotId,
       subjectId: selectedSubjectId,
+      span: clampedSpan,
       durationSlots: clampedSpan,
+      startTime: mergedRange.start !== '—' ? mergedRange.start : undefined,
+      endTime: mergedRange.end !== '—' ? mergedRange.end : undefined,
       customWeight: clampedSpan !== defaultWeight ? clampedSpan : null,
     };
 
@@ -238,13 +270,19 @@ export default function WeeklyTimetableBuilder({
                 if (occ && occ.isHead) {
                   const sub = subjectMap[occ.entry.subjectId];
                   const isLab = sub?.type === 'Lab' || occ.span > 1;
+                  const merged = getMergedTimeRange(slotIdx, occ.span, timeSlots, occ.entry);
+                  const displayHours =
+                    occ.entry?.customWeight ??
+                    (occ.span > 1
+                      ? Math.max(occ.span, Number(sub?.weight) || occ.span)
+                      : Number(sub?.weight) || 1);
                   return (
                     <div
                       key={`${activeMobileDay}_${slot.id}`}
-                      className={`p-3 rounded-2xl border flex items-center justify-between gap-2.5 ${
+                      className={`rounded-2xl border flex items-center justify-between gap-2.5 ${
                         isLab
-                          ? 'bg-[#4F5D2F]/12 border-[#4F5D2F]/35'
-                          : 'bg-[#FAF7F0] border-[#8E9B6E]/55'
+                          ? 'py-4 px-3.5 bg-gradient-to-br from-[#8E9B6E]/20 via-[#FAF7F0]/80 to-[#C98A2E]/14 border-[#4F5D2F]/40 shadow-[inset_0_1px_0_rgba(255,255,255,0.85)]'
+                          : 'p-3 bg-[#FAF7F0] border-[#8E9B6E]/55'
                       }`}
                     >
                       <button
@@ -253,19 +291,29 @@ export default function WeeklyTimetableBuilder({
                         className="flex-1 text-left min-w-0 cursor-pointer"
                       >
                         <div className="flex flex-wrap items-center gap-1.5">
-                          <span className="font-mono-num text-[11px] font-semibold text-[#5C6152]">
-                            {slot.label}
+                          <span
+                            className={`font-mono-num text-[11px] font-semibold ${
+                              isLab
+                                ? 'px-2 py-0.5 rounded-md bg-[#4F5D2F]/14 border border-[#4F5D2F]/25 text-[#2E3B18]'
+                                : 'text-[#5C6152]'
+                            }`}
+                          >
+                            {isLab
+                              ? `${merged.label} · ${displayHours}h ${sub?.type || 'Lab'}`
+                              : merged.label}
                           </span>
                           <span className="font-mono-num text-[11px] font-semibold px-1.5 py-0.5 rounded bg-[#E4DAC7]/60 text-[#3A4620]">
                             {sub?.code || 'SUB'}
                           </span>
                         </div>
-                        <p className="text-sm font-semibold text-[#1F2418] truncate mt-0.5">
+                        <p className="text-sm font-semibold text-[#1F2418] truncate mt-1">
                           {sub?.name || 'Unknown'}
                         </p>
-                        <p className="text-[11px] text-[#5C6152]">
-                          {sub?.type} · {occ.span} slot{occ.span > 1 ? 's' : ''}
-                        </p>
+                        {!isLab && (
+                          <p className="text-[11px] text-[#5C6152]">
+                            {sub?.type} · {displayHours}h
+                          </p>
+                        )}
                       </button>
 
                       <button
@@ -323,11 +371,17 @@ export default function WeeklyTimetableBuilder({
           </div>
 
           {/* Desktop / Tablet Full Mon–Sat Grid (md+) */}
-          <div className="hidden md:block overflow-x-auto pb-2 -mx-1 px-1">
-            <table className="w-full min-w-[680px] border-separate border-spacing-1.5">
+          <div className="hidden md:block w-full overflow-x-auto pb-2 pr-1">
+            <table className="w-full min-w-[760px] table-fixed border-separate border-spacing-1.5">
+              <colgroup>
+                <col className="w-[114px]" />
+                {DAYS_MON_SAT.map((day) => (
+                  <col key={day} />
+                ))}
+              </colgroup>
             <thead>
               <tr>
-                <th className="w-32 text-left text-[11px] uppercase tracking-wider text-[#5C6152] font-semibold px-2 py-1.5">
+                <th className="w-[114px] text-left text-[11px] uppercase tracking-wider text-[#5C6152] font-semibold px-2 py-1.5">
                   Time Slot
                 </th>
                 {DAYS_MON_SAT.map((day) => (
@@ -369,43 +423,66 @@ export default function WeeklyTimetableBuilder({
                     if (occ && occ.isHead) {
                       const sub = subjectMap[occ.entry.subjectId];
                       const isLab = sub?.type === 'Lab' || occ.span > 1;
+                      const merged = getMergedTimeRange(slotIdx, occ.span, timeSlots, occ.entry);
+                      const displayHours =
+                        occ.entry?.customWeight ??
+                        (occ.span > 1
+                          ? Math.max(occ.span, Number(sub?.weight) || occ.span)
+                          : Number(sub?.weight) || 1);
                       return (
                         <td
                           key={`${day}_${slot.id}`}
                           rowSpan={occ.span}
-                          className="align-stretch"
+                          className="align-top h-px"
                         >
                           <div
-                            className={`group relative h-full min-h-[54px] rounded-xl p-2 border transition-all flex flex-col justify-between ${
+                            style={{
+                              minHeight: `${occ.span * 56 + (occ.span - 1) * 6}px`,
+                            }}
+                            className={`group relative h-full rounded-xl p-2.5 border transition-all flex flex-col justify-between gap-2 ${
                               isLab
-                                ? 'bg-[#4F5D2F]/14 border-[#4F5D2F]/35 text-[#3A4620]'
+                                ? 'bg-gradient-to-br from-[#8E9B6E]/20 via-[#FAF7F0]/78 to-[#C98A2E]/14 border-[#4F5D2F]/40 shadow-[inset_0_1px_0_rgba(255,255,255,0.88),0_6px_16px_-10px_rgba(47,58,27,0.2)] text-[#232A19]'
                                 : 'bg-[#FAF7F0] border-[#8E9B6E]/55 text-[#1F2418]'
                             }`}
                           >
-                            <div className="flex items-start justify-between gap-1">
-                              <span className="font-mono-num text-[10px] font-semibold uppercase tracking-wide text-[#4F5D2F]">
-                                {sub?.code || 'SUB'}
-                              </span>
+                            <div className="space-y-1 min-w-0">
+                              <div className="flex items-start justify-between gap-1">
+                                <span className="font-mono-num text-[10px] font-semibold uppercase tracking-wide text-[#4F5D2F] truncate">
+                                  {sub?.code || 'SUB'}
+                                </span>
+                                <button
+                                  type="button"
+                                  onClick={() => handleRemoveEntry(day, occ.entry.id)}
+                                  title="Clear block"
+                                  className="opacity-70 hover:opacity-100 text-[#5C6152] hover:text-[#B8543B] cursor-pointer shrink-0"
+                                >
+                                  <X className="w-3.5 h-3.5" />
+                                </button>
+                              </div>
                               <button
                                 type="button"
-                                onClick={() => handleRemoveEntry(day, occ.entry.id)}
-                                title="Clear slot"
-                                className="opacity-70 hover:opacity-100 text-[#5C6152] hover:text-[#B8543B] cursor-pointer"
+                                onClick={() => openCellEditor(day, slot.id)}
+                                className="w-full text-left cursor-pointer"
                               >
-                                <X className="w-3.5 h-3.5" />
+                                <p className="text-xs font-semibold leading-snug line-clamp-3 break-words">
+                                  {sub?.name || 'Unknown'}
+                                </p>
                               </button>
                             </div>
                             <button
                               type="button"
                               onClick={() => openCellEditor(day, slot.id)}
-                              className="text-left cursor-pointer"
+                              className="w-full text-left cursor-pointer"
                             >
-                              <p className="text-xs font-semibold leading-tight line-clamp-2">
-                                {sub?.name || 'Unknown'}
-                              </p>
-                              <p className="text-[10px] text-[#5C6152] mt-0.5">
-                                {sub?.type} · {occ.span} slot{occ.span > 1 ? 's' : ''}
-                              </p>
+                              {isLab ? (
+                                <span className="inline-block max-w-full px-1.5 py-0.5 rounded-md bg-[#4F5D2F]/14 border border-[#4F5D2F]/25 font-mono-num text-[10px] font-semibold leading-tight text-[#2E3B18]">
+                                  {merged.label} · {displayHours}h {sub?.type || 'Lab'}
+                                </span>
+                              ) : (
+                                <p className="text-[10px] text-[#5C6152]">
+                                  {sub?.type} · {displayHours}h
+                                </p>
+                              )}
                             </button>
                           </div>
                         </td>
@@ -434,7 +511,26 @@ export default function WeeklyTimetableBuilder({
       )}
 
       {/* Cell Assignment Modal */}
-      {editingCell && (
+      {editingCell && (() => {
+        const modalStartIdx = timeSlots.findIndex((s) => s.id === editingCell.slotId);
+        const modalMaxSpan = modalStartIdx >= 0 ? Math.max(1, timeSlots.length - modalStartIdx) : 1;
+        const modalClampedSpan = Math.min(modalMaxSpan, Math.max(1, Number(durationSlots) || 1));
+        const modalMerged = getMergedTimeRange(modalStartIdx, modalClampedSpan, timeSlots);
+        const occupiedIndices = new Set(
+          Array.from({ length: modalClampedSpan }, (_, offset) => modalStartIdx + offset)
+        );
+        const conflicts = normalizeDaySlots(timetable[editingCell.day], timeSlots).filter((entry) => {
+          if (entry.slotId === editingCell.slotId) return false;
+          const eStart = timeSlots.findIndex((s) => s.id === entry.slotId);
+          if (eStart === -1) return false;
+          const eSpan = getSlotSpanCount(entry, subjectMap[entry.subjectId], timeSlots);
+          for (let i = eStart; i < eStart + eSpan; i += 1) {
+            if (occupiedIndices.has(i)) return true;
+          }
+          return false;
+        });
+
+        return (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 glass-modal-scrim">
           <div className="w-[calc(100%-0.5rem)] max-w-md max-h-[88dvh] glass-liquid-chrome rounded-[28px] flex flex-col overflow-hidden">
             <div className="px-5 pt-4 pb-3 border-b border-white/60 flex items-center justify-between shrink-0">
@@ -443,7 +539,8 @@ export default function WeeklyTimetableBuilder({
                   Assign {editingCell.day} Slot
                 </h4>
                 <p className="text-xs text-[#434A3B] font-mono-num">
-                  {timeSlots.find((s) => s.id === editingCell.slotId)?.label}
+                  {modalMerged.label}
+                  {modalClampedSpan > 1 ? ` · ${modalClampedSpan}h block` : ''}
                 </p>
               </div>
               <button
@@ -491,23 +588,44 @@ export default function WeeklyTimetableBuilder({
                 <label className="block text-xs font-medium text-[#3A4620]">
                   Block Duration (Slots)
                 </label>
-                <div className="flex gap-2">
-                  {[1, 2, 3].map((span) => (
-                    <button
-                      key={span}
-                      type="button"
-                      onClick={() => setDurationSlots(span)}
-                      className={`flex-1 py-2.5 sm:py-2 rounded-xl border text-xs font-medium transition-colors cursor-pointer ${
-                        durationSlots === span
-                          ? 'bg-[#4F5D2F] text-[#FAF7F0] border-[#3A4620]'
-                          : 'bg-[#F4EFE6] text-[#3A4620] border-[#E4DAC7] hover:border-[#4F5D2F]/50'
-                      }`}
-                    >
-                      {span} {span === 1 ? 'Slot (1 hr)' : `Slots (${span} hrs)`}
-                    </button>
-                  ))}
+                <div className="grid grid-cols-4 gap-2">
+                  {[1, 2, 3, 4].map((span) => {
+                    const disabled = span > modalMaxSpan;
+                    return (
+                      <button
+                        key={span}
+                        type="button"
+                        disabled={disabled}
+                        onClick={() => setDurationSlots(span)}
+                        className={`py-2.5 sm:py-2 rounded-xl border text-xs font-medium transition-colors ${
+                          disabled
+                            ? 'opacity-40 bg-[#F4EFE6] text-[#8A8D80] border-[#E4DAC7] cursor-not-allowed'
+                            : durationSlots === span
+                            ? 'bg-[#4F5D2F] text-[#FAF7F0] border-[#3A4620] cursor-pointer'
+                            : 'bg-[#F4EFE6] text-[#3A4620] border-[#E4DAC7] hover:border-[#4F5D2F]/50 cursor-pointer'
+                        }`}
+                      >
+                        {span} {span === 1 ? 'Slot' : 'Slots'}
+                      </button>
+                    );
+                  })}
                 </div>
               </div>
+
+              {conflicts.length > 0 && (
+                <div className="p-2.5 rounded-xl bg-[#C98A2E]/14 border border-[#C98A2E]/35 flex items-start gap-2 text-xs text-[#8E5B12]">
+                  <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
+                  <span>
+                    Spanning {modalClampedSpan} slots ({modalMerged.label}) will replace{' '}
+                    <strong>
+                      {conflicts
+                        .map((c) => subjectMap[c.subjectId]?.code || 'class')
+                        .join(', ')}
+                    </strong>{' '}
+                    in continuation slot{conflicts.length > 1 ? 's' : ''}.
+                  </span>
+                </div>
+              )}
             </div>
 
             <div className="px-5 py-3.5 border-t border-white/60 flex justify-end gap-2 shrink-0">
@@ -528,7 +646,8 @@ export default function WeeklyTimetableBuilder({
             </div>
           </div>
         </div>
-      )}
+        );
+      })()}
     </div>
   );
 }

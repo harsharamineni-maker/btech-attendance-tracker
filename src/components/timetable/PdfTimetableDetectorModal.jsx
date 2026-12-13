@@ -28,7 +28,8 @@ import {
 } from '../../utils/dualPdfImporter';
 import { materializeSchedule } from '../../utils/pdfTimetableDetector';
 import { createSampleTimetablePdfFile } from '../../utils/sampleTimetablePdf';
-import { DAYS_MON_SAT, getTodayLocal } from '../../utils/dateUtils';
+import { DAYS_MON_SAT, getDayShort, getTodayLocal } from '../../utils/dateUtils';
+import { getMergedTimeRange, getSlotSpanCount } from '../../utils/scheduleEngine';
 
 const FILTER_TABS = [
   { id: 'All', label: 'All' },
@@ -83,6 +84,79 @@ export default function PdfTimetableDetectorModal({
   const [newOvrFollow, setNewOvrFollow] = useState('Tue');
   const [newHolLabel, setNewHolLabel] = useState('');
   const [newHolStart, setNewHolStart] = useState(getTodayLocal());
+
+  // Inline "+ Add Missing Class" state inside Tab 2
+  const [showAddMissing, setShowAddMissing] = useState(false);
+  const [addDay, setAddDay] = useState('Mon');
+  const [addStart, setAddStart] = useState('17:00');
+  const [addEnd, setAddEnd] = useState('17:55');
+  const [addCode, setAddCode] = useState('');
+  const [addName, setAddName] = useState('');
+  const [addType, setAddType] = useState('Tutorial');
+  const [addWeight, setAddWeight] = useState(1);
+  const [addBatch, setAddBatch] = useState('');
+
+  const handleOpenAddMissing = (prefillCode = '', prefillType = 'Tutorial', prefillBatch = '') => {
+    setShowAddMissing(true);
+    if (prefillCode) {
+      setAddCode(prefillCode);
+      const match =
+        detected?.subjects?.find((s) => s.code === prefillCode) ||
+        rawImportData?.courseCatalog?.find((c) => c.code === prefillCode);
+      setAddName(match?.fullName || match?.name || prefillCode);
+    }
+    if (prefillType) {
+      setAddType(prefillType);
+      setAddWeight(prefillType === 'Lab' ? 2 : 1);
+    }
+    if (prefillBatch) {
+      setAddBatch(prefillBatch);
+    } else if (prefillType === 'Tutorial' && reviewTutorialBatch !== 'All') {
+      setAddBatch(reviewTutorialBatch);
+    } else if (prefillType === 'Lab' && reviewPracticalBatch !== 'All') {
+      setAddBatch(reviewPracticalBatch);
+    }
+  };
+
+  const handleAddMissingSubmit = (e) => {
+    e.preventDefault();
+    const cleanCode = addCode.replace(/\s+/g, '').toUpperCase();
+    if (!cleanCode || !addStart || !addEnd) return;
+    const matchedCatalog = rawImportData?.courseCatalog?.find((c) => c.code === cleanCode);
+    const matchedSubject = detected?.subjects?.find((s) => s.code === cleanCode);
+    const finalName =
+      addName.trim() || matchedCatalog?.fullName || matchedSubject?.baseName || cleanCode;
+    const newRawEntry = {
+      day: addDay,
+      startTime: addStart,
+      endTime: addEnd,
+      subjectCode: cleanCode,
+      subjectName: finalName,
+      type: addType,
+      weight: addType === 'Lab' ? Math.max(2, Number(addWeight) || 2) : Number(addWeight) || 1,
+      batches: addBatch && addBatch !== 'None' ? [addBatch.trim().toUpperCase()] : [],
+      room: null,
+      confidence: 'high',
+      reason: 'Manually added in review',
+    };
+
+    if (rawImportData) {
+      const nextRaw = {
+        ...rawImportData,
+        allEntries: [...(rawImportData.allEntries || []), newRawEntry],
+      };
+      setRawImportData(nextRaw);
+      const rebuilt = rebuildImportedSchedule(nextRaw, {
+        practicalBatch: reviewPracticalBatch === 'All' ? '' : reviewPracticalBatch,
+        tutorialBatch: reviewTutorialBatch === 'All' ? '' : reviewTutorialBatch,
+        countTutorialsWithLectures,
+      });
+      if (rebuilt) setDetected(rebuilt);
+    }
+    setAddCode('');
+    setAddName('');
+    setShowAddMissing(false);
+  };
 
   const isValidUpload = (file) => {
     const lower = (file?.name || '').toLowerCase();
@@ -359,13 +433,19 @@ export default function PdfTimetableDetectorModal({
 
     const cleanTimetable = {};
     DAYS_MON_SAT.forEach((day) => {
-      cleanTimetable[day] = (detected.timetable[day] || []).map((entry) => ({
-        id: entry.id,
-        slotId: entry.slotId,
-        subjectId: entry.subjectId,
-        durationSlots: Math.max(1, Number(entry.durationSlots) || 1),
-        customWeight: entry.customWeight ?? null,
-      }));
+      cleanTimetable[day] = (detected.timetable[day] || []).map((entry) => {
+        const span = Math.max(1, Number(entry.span ?? entry.durationSlots) || 1);
+        return {
+          id: entry.id,
+          slotId: entry.slotId,
+          subjectId: entry.subjectId,
+          span,
+          durationSlots: span,
+          customWeight: entry.customWeight ?? null,
+          ...(entry.startTime ? { startTime: entry.startTime } : {}),
+          ...(entry.endTime ? { endTime: entry.endTime } : {}),
+        };
+      });
     });
 
     const dayOverridesDict = {};
@@ -451,7 +531,7 @@ export default function PdfTimetableDetectorModal({
         </div>
 
         {/* Scrollable Middle Body */}
-        <div className="p-5 sm:p-6 overflow-y-auto flex-1 space-y-4">
+        <div className="p-5 sm:p-6 pb-6 overflow-y-auto flex-1 space-y-4">
           {!detected ? (
             <div className="space-y-4">
               {/* Dual Dropzones Grid */}
@@ -673,7 +753,7 @@ export default function PdfTimetableDetectorModal({
                 <div className="glass-liquid-inset p-4 rounded-2xl space-y-3">
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <p className="text-xs font-semibold text-[#14190E]">
-                      Timetable Pages ({selectedTtPages.length} of {preparedTimetable.pages.length} selected · processed automatically in 2-page chunks)
+                      Timetable Pages ({selectedTtPages.length} of {preparedTimetable.pages.length} selected · 1 page/call at 2000px · slot-verified)
                     </p>
                     <div className="flex items-center gap-2 text-[11px]">
                       <button
@@ -754,9 +834,17 @@ export default function PdfTimetableDetectorModal({
                 <div className="flex items-start gap-2.5">
                   <CheckCircle2 className="w-4 h-4 text-[#3F4F24] shrink-0 mt-0.5" />
                   <div>
-                    <p className="text-xs font-semibold text-[#14190E]">
-                      {detected.strategy} · {detected.subjects.length} courses · {totalSessions} weekly slots
-                      {calDayOverrides.length > 0 ? ` · ${calDayOverrides.length} Working Saturdays` : ''}
+                    <p className="text-xs font-semibold text-[#14190E] flex flex-wrap items-center gap-2">
+                      <span>
+                        {detected.strategy} · {detected.subjects.length} courses · {totalSessions} weekly slots
+                        {calDayOverrides.length > 0 ? ` · ${calDayOverrides.length} Working Saturdays` : ''}
+                      </span>
+                      {detected.manifestVerified && (
+                        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-[#3F4F24]/14 border border-[#3F4F24]/30 text-[10px] font-semibold text-[#2E3B18]">
+                          <CheckCircle2 className="w-3 h-3" />
+                          Verified against timetable index
+                        </span>
+                      )}
                     </p>
                     {detected.fallbackNotice && (
                       <p className="text-[11px] text-[#8E5B12] mt-0.5">{detected.fallbackNotice}</p>
@@ -823,6 +911,34 @@ export default function PdfTimetableDetectorModal({
                         </button>
                       ))}
                     </div>
+                  </div>
+                </div>
+              )}
+
+              {/* Manifest Audit Warnings Banner */}
+              {detected.auditWarnings?.length > 0 && (
+                <div className="p-3.5 rounded-2xl bg-[#B5741A]/14 border border-[#B5741A]/45 space-y-1.5 text-xs text-[#7A5114]">
+                  <p className="font-semibold flex items-center gap-1.5">
+                    <AlertTriangle className="w-4 h-4 shrink-0 text-[#B5741A]" />
+                    <span>Index Audit Check ({detected.auditWarnings.length} missed item{detected.auditWarnings.length > 1 ? 's' : ''}):</span>
+                  </p>
+                  {detected.auditWarnings.map((aw, idx) => (
+                    <p key={idx} className="text-[11px] pl-5.5">
+                      • {aw}
+                    </p>
+                  ))}
+                  <div className="pl-5.5 pt-1">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setReviewTab('timetable');
+                        handleOpenAddMissing('', 'Tutorial', '');
+                      }}
+                      className="glass-liquid-pill inline-flex items-center gap-1 px-3 py-1 rounded-full text-[11px] font-semibold text-[#2E3B18] cursor-pointer"
+                    >
+                      <Plus className="w-3 h-3" />
+                      <span>+ Add Missing Class</span>
+                    </button>
                   </div>
                 </div>
               )}
@@ -905,7 +1021,7 @@ export default function PdfTimetableDetectorModal({
               </div>
 
               {reviewTab === 'calendar' ? (
-                <div className="space-y-4">
+                <div className="space-y-4 pb-6">
                   {/* Semester Commencement & Last Teaching Date */}
                   <div className="glass-liquid-inset p-4 rounded-2xl grid grid-cols-1 sm:grid-cols-2 gap-3">
                     <div>
@@ -946,63 +1062,92 @@ export default function PdfTimetableDetectorModal({
                     </div>
 
                     {calDayOverrides.length > 0 && (
-                      <div className="space-y-2 max-h-48 overflow-y-auto pr-1">
+                      <div className="space-y-2 pb-1">
                         {calDayOverrides.map((ovr) => {
-                          const needsCheck = ovr.confidence && ovr.confidence !== 'high';
+                          const dayLabel = ovr.date ? getDayShort(ovr.date) : '';
+                          const isSat = dayLabel === 'Sat';
+                          const needsCheck =
+                            !isSat || (ovr.confidence && ovr.confidence !== 'high');
                           return (
                             <div
                               key={ovr.id}
-                              className={`p-2.5 rounded-xl border flex flex-wrap items-center justify-between gap-2 text-xs ${
+                              className={`p-2.5 rounded-xl border space-y-1.5 text-xs ${
                                 needsCheck
                                   ? 'bg-[#B5741A]/12 border-[#B5741A]/45'
                                   : 'bg-white/65 border-[#E4DAC7]'
                               }`}
                             >
-                              <div className="flex flex-wrap items-center gap-2 min-w-0">
-                                <input
-                                  type="date"
-                                  value={ovr.date}
-                                  onChange={(e) =>
-                                    setCalDayOverrides((prev) =>
-                                      prev.map((x) =>
-                                        x.id === ovr.id ? { ...x, date: e.target.value } : x
+                              <div className="flex flex-wrap items-center justify-between gap-2">
+                                <div className="flex flex-wrap items-center gap-2 min-w-0">
+                                  <input
+                                    type="date"
+                                    value={ovr.date}
+                                    onChange={(e) => {
+                                      const nextDate = e.target.value;
+                                      const nextDay = nextDate ? getDayShort(nextDate) : '';
+                                      const nextIsSat = nextDay === 'Sat';
+                                      setCalDayOverrides((prev) =>
+                                        prev.map((x) =>
+                                          x.id === ovr.id
+                                            ? {
+                                                ...x,
+                                                date: nextDate,
+                                                confidence: nextIsSat ? 'high' : 'low',
+                                                reason: nextIsSat
+                                                  ? null
+                                                  : `Date falls on ${nextDay || 'invalid date'}, not Saturday — please verify`,
+                                              }
+                                            : x
+                                        )
+                                      );
+                                    }}
+                                    className="glass-liquid-pill px-2 py-1 rounded-lg text-xs font-mono-num"
+                                  />
+                                  {dayLabel && (
+                                    <span
+                                      className={`px-2 py-0.5 rounded-full text-[10px] font-semibold border ${
+                                        isSat
+                                          ? 'bg-[#3F4F24]/12 text-[#2E3B18] border-[#3F4F24]/25'
+                                          : 'bg-[#B5741A]/18 text-[#872E1B] border-[#AE422B]/35'
+                                      }`}
+                                    >
+                                      {isSat ? 'Sat' : `${dayLabel} · Not Sat`}
+                                    </span>
+                                  )}
+                                  <select
+                                    value={ovr.followDay}
+                                    onChange={(e) =>
+                                      setCalDayOverrides((prev) =>
+                                        prev.map((x) =>
+                                          x.id === ovr.id ? { ...x, followDay: e.target.value } : x
+                                        )
                                       )
-                                    )
+                                    }
+                                    className="glass-liquid-pill px-2 py-1 rounded-lg text-xs font-semibold"
+                                  >
+                                    {['Mon', 'Tue', 'Wed', 'Thu', 'Fri'].map((wd) => (
+                                      <option key={wd} value={wd}>
+                                        Follows {wd}
+                                      </option>
+                                    ))}
+                                  </select>
+                                </div>
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    setCalDayOverrides((prev) => prev.filter((x) => x.id !== ovr.id))
                                   }
-                                  className="glass-liquid-pill px-2 py-1 rounded-lg text-xs font-mono-num"
-                                />
-                                <select
-                                  value={ovr.followDay}
-                                  onChange={(e) =>
-                                    setCalDayOverrides((prev) =>
-                                      prev.map((x) =>
-                                        x.id === ovr.id ? { ...x, followDay: e.target.value } : x
-                                      )
-                                    )
-                                  }
-                                  className="glass-liquid-pill px-2 py-1 rounded-lg text-xs font-semibold"
+                                  className="p-1 text-[#434A3C] hover:text-[#AE422B] cursor-pointer"
                                 >
-                                  {['Mon', 'Tue', 'Wed', 'Thu', 'Fri'].map((wd) => (
-                                    <option key={wd} value={wd}>
-                                      Follows {wd}
-                                    </option>
-                                  ))}
-                                </select>
-                                {needsCheck && (
-                                  <span className="text-[10px] font-semibold text-[#8E5B12]">
-                                    {ovr.reason || 'Verify date/weekday'}
-                                  </span>
-                                )}
+                                  <Trash2 className="w-3.5 h-3.5" />
+                                </button>
                               </div>
-                              <button
-                                type="button"
-                                onClick={() =>
-                                  setCalDayOverrides((prev) => prev.filter((x) => x.id !== ovr.id))
-                                }
-                                className="p-1 text-[#434A3C] hover:text-[#AE422B] cursor-pointer"
-                              >
-                                <Trash2 className="w-3.5 h-3.5" />
-                              </button>
+                              {(ovr.reason || !isSat) && (
+                                <p className="text-[11px] font-medium text-[#8E5B12] pl-0.5">
+                                  {ovr.reason ||
+                                    `Date falls on ${dayLabel}, not Saturday — please verify`}
+                                </p>
+                              )}
                             </div>
                           );
                         })}
@@ -1017,6 +1162,21 @@ export default function PdfTimetableDetectorModal({
                         onChange={(e) => setNewOvrDate(e.target.value)}
                         className="glass-liquid-pill px-2.5 py-1.5 rounded-xl text-xs font-mono-num"
                       />
+                      {newOvrDate && (() => {
+                        const dShort = getDayShort(newOvrDate);
+                        const dIsSat = dShort === 'Sat';
+                        return (
+                          <span
+                            className={`px-2 py-0.5 rounded-full text-[10px] font-semibold border ${
+                              dIsSat
+                                ? 'bg-[#3F4F24]/12 text-[#2E3B18] border-[#3F4F24]/25'
+                                : 'bg-[#B5741A]/18 text-[#872E1B] border-[#AE422B]/35'
+                            }`}
+                          >
+                            {dIsSat ? 'Sat' : `${dShort} · Not Sat`}
+                          </span>
+                        );
+                      })()}
                       <select
                         value={newOvrFollow}
                         onChange={(e) => setNewOvrFollow(e.target.value)}
@@ -1120,7 +1280,7 @@ export default function PdfTimetableDetectorModal({
                 </div>
               ) : (
                 /* Tab 2: Timetable & Courses */
-                <div className="space-y-4">
+                <div className="space-y-4 pb-6">
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <div className="flex flex-wrap items-center gap-1.5">
                       {FILTER_TABS.map((tab) => (
@@ -1236,6 +1396,113 @@ export default function PdfTimetableDetectorModal({
                     ))}
                   </div>
 
+                  {/* + Add Missing Class Toggle & Form */}
+                  <div className="space-y-2.5">
+                    <div className="flex items-center justify-between">
+                      <span className="text-[11px] text-[#434A3C]">
+                        Missing a faded Tutorial, Slot 9 cell, or extra Lab?
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => setShowAddMissing((v) => !v)}
+                        className="glass-liquid-pill inline-flex items-center gap-1 px-3 py-1.5 rounded-full text-xs font-semibold text-[#3F4F24] cursor-pointer"
+                      >
+                        <Plus className="w-3.5 h-3.5" />
+                        <span>{showAddMissing ? 'Hide Form' : '+ Add Missing Class'}</span>
+                      </button>
+                    </div>
+
+                    {showAddMissing && (
+                      <form
+                        onSubmit={handleAddMissingSubmit}
+                        className="glass-liquid-inset p-3.5 rounded-2xl grid grid-cols-2 sm:grid-cols-12 gap-2 text-xs"
+                      >
+                        <select
+                          value={addDay}
+                          onChange={(e) => setAddDay(e.target.value)}
+                          className="sm:col-span-2 glass-liquid-pill px-2 py-1.5 rounded-xl font-semibold"
+                        >
+                          {DAYS_MON_SAT.map((d) => (
+                            <option key={d} value={d}>{d}</option>
+                          ))}
+                        </select>
+                        <input
+                          type="time"
+                          value={addStart}
+                          onChange={(e) => setAddStart(e.target.value)}
+                          className="sm:col-span-2 glass-liquid-pill px-2 py-1.5 rounded-xl font-mono-num"
+                        />
+                        <input
+                          type="time"
+                          value={addEnd}
+                          onChange={(e) => setAddEnd(e.target.value)}
+                          className="sm:col-span-2 glass-liquid-pill px-2 py-1.5 rounded-xl font-mono-num"
+                        />
+                        <input
+                          type="text"
+                          placeholder="Code (e.g. CSLA102)"
+                          value={addCode}
+                          onChange={(e) => {
+                            const val = e.target.value.toUpperCase();
+                            setAddCode(val);
+                            const cat = rawImportData?.courseCatalog?.find((c) => c.code === val.trim());
+                            const sub = detected?.subjects?.find((s) => s.code === val.trim());
+                            if (cat?.fullName || sub?.baseName) {
+                              setAddName(cat?.fullName || sub?.baseName);
+                            }
+                          }}
+                          required
+                          className="sm:col-span-2 glass-liquid-pill px-2.5 py-1.5 rounded-xl font-mono-num uppercase"
+                        />
+                        <input
+                          type="text"
+                          placeholder="Course Name"
+                          value={addName}
+                          onChange={(e) => setAddName(e.target.value)}
+                          className="col-span-2 sm:col-span-4 glass-liquid-pill px-2.5 py-1.5 rounded-xl"
+                        />
+                        <select
+                          value={addType}
+                          onChange={(e) => {
+                            const t = e.target.value;
+                            setAddType(t);
+                            setAddWeight(t === 'Lab' ? 2 : 1);
+                          }}
+                          className="sm:col-span-3 glass-liquid-pill px-2 py-1.5 rounded-xl font-semibold"
+                        >
+                          <option value="Lecture">Lecture</option>
+                          <option value="Tutorial">Tutorial</option>
+                          <option value="Lab">Lab</option>
+                        </select>
+                        <select
+                          value={addWeight}
+                          onChange={(e) => setAddWeight(Number(e.target.value) || 1)}
+                          className="sm:col-span-2 glass-liquid-pill px-2 py-1.5 rounded-xl font-mono-num"
+                        >
+                          {[1, 2, 3, 4].map((w) => (
+                            <option key={w} value={w}>{w}h</option>
+                          ))}
+                        </select>
+                        <select
+                          value={addBatch}
+                          onChange={(e) => setAddBatch(e.target.value)}
+                          className="sm:col-span-3 glass-liquid-pill px-2 py-1.5 rounded-xl font-mono-num"
+                        >
+                          <option value="">All / Common</option>
+                          {['P1', 'P2', 'P3', 'P4', 'T1', 'T2', 'T3', 'T4'].map((b) => (
+                            <option key={b} value={b}>{b}</option>
+                          ))}
+                        </select>
+                        <button
+                          type="submit"
+                          className="col-span-2 sm:col-span-4 glass-jewel-olive px-3 py-1.5 rounded-xl font-semibold cursor-pointer"
+                        >
+                          Add Class to Review
+                        </button>
+                      </form>
+                    )}
+                  </div>
+
                   {/* Weekly Slots Summary */}
                   <div className="glass-liquid-inset p-3.5 rounded-2xl space-y-2 max-h-48 overflow-y-auto">
                     <p className="text-[11px] font-semibold uppercase tracking-wider text-[#434A3C]">
@@ -1250,6 +1517,16 @@ export default function PdfTimetableDetectorModal({
                             <p className="text-[11px] font-semibold text-[#3F4F24]">{day}</p>
                             {entries.map((ent) => {
                               const sub = detected.subjects.find((s) => s.id === ent.subjectId);
+                              const slotIdx = (detected.timeSlots || []).findIndex(
+                                (s) => s.id === ent.slotId
+                              );
+                              const span = getSlotSpanCount(ent, sub, detected.timeSlots || []);
+                              const merged = getMergedTimeRange(
+                                slotIdx,
+                                span,
+                                detected.timeSlots || [],
+                                ent
+                              );
                               return (
                                 <div
                                   key={ent.id}
@@ -1257,9 +1534,15 @@ export default function PdfTimetableDetectorModal({
                                 >
                                   <span className="truncate text-[#14190E]">
                                     <span className="font-mono-num text-[#434A3C]">
-                                      {ent.slotLabel || ''}
+                                      {merged.label}
                                     </span>{' '}
-                                    · {sub?.code || 'SUB'} ({sub?.type === 'Lab' ? 'Lab' : sub?.type === 'Tutorial' ? 'Tut' : 'Lec'})
+                                    · {sub?.code || 'SUB'} (
+                                    {sub?.type === 'Lab'
+                                      ? `Lab ${sub?.weight || span}h`
+                                      : sub?.type === 'Tutorial'
+                                      ? 'Tut'
+                                      : 'Lec'}
+                                    )
                                     {Array.isArray(ent.batches) && ent.batches.length > 0 && (
                                       <span className="ml-1 px-1 py-0.2 rounded bg-[#3F4F24]/12 font-mono-num text-[9px] font-semibold text-[#2E3B18]">
                                         {ent.batches.join('/')}

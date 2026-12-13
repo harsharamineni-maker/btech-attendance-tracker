@@ -1,4 +1,5 @@
-import { formatLocalDate } from './dateUtils';
+import { formatLocalDate, DAYS_MON_SAT } from './dateUtils';
+import { normalizeDaySlots } from './scheduleEngine';
 
 export const STORAGE_KEY = 'btech_attendance_tracker_v1';
 
@@ -64,16 +65,23 @@ export function createInitialState() {
 export function normalizeTrackerState(parsed) {
   const base = createInitialState();
   if (!parsed || typeof parsed !== 'object') return base;
+  const resolvedTimeSlots =
+    Array.isArray(parsed.timeSlots) && parsed.timeSlots.length > 0
+      ? parsed.timeSlots
+      : base.timeSlots;
+  const rawTimetable = { ...base.timetable, ...(parsed.timetable || {}) };
+  const normalizedTimetable = { ...base.timetable };
+  DAYS_MON_SAT.forEach((day) => {
+    normalizedTimetable[day] = normalizeDaySlots(rawTimetable[day], resolvedTimeSlots);
+  });
+
   return {
     ...base,
     profile: { ...base.profile, ...(parsed.profile || {}) },
-    timetable: { ...base.timetable, ...(parsed.timetable || {}) },
+    timetable: normalizedTimetable,
     notifications: { ...base.notifications, ...(parsed.notifications || {}) },
     subjects: Array.isArray(parsed.subjects) ? parsed.subjects : base.subjects,
-    timeSlots:
-      Array.isArray(parsed.timeSlots) && parsed.timeSlots.length > 0
-        ? parsed.timeSlots
-        : base.timeSlots,
+    timeSlots: resolvedTimeSlots,
     logs: parsed.logs && typeof parsed.logs === 'object' ? parsed.logs : {},
     holidays: Array.isArray(parsed.holidays) ? parsed.holidays : [],
     dayOverrides:

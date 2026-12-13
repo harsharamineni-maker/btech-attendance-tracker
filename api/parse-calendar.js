@@ -13,7 +13,8 @@ CRITICAL RULES:
    - Extract EVERY Public Holiday, Institute Holiday, Festival Break, and Mid-Sem / Sessional Examination block.
    - Set kind = "public_holiday" for declared non-working holidays and kind = "exam_break" for Mid-Sem / Sessional exam weeks (when regular classes are suspended).
 3. Working Saturdays & Day-Order Overrides (dayOverrides[]):
-   - Visually cross-check printed notes (e.g. "Saturday Jan 9 follows Tuesday timetable", "Instruction Day — Tuesday Order") AND color-coded calendar grid cells against the true calendar day-of-week.
+   - Step 1 — Inspect Shaded SAT Columns FIRST: Check the legend color for "Classes" (or Working Days), scan the SAT column of EVERY month grid between semesterStart and lastTeachingDate (Jan, Feb, Mar, Apr, etc.), and record EVERY working Saturday with its exact YYYY-MM-DD from that month's calendar grid.
+   - Step 2 — Match Footnotes to Those Saturdays: Read the bottom "Instruction day" note ONLY to assign which weekday ("Mon" | "Tue" | "Wed" | "Thu" | "Fri") each shaded Saturday follows. CRITICAL WARNING: footnotes frequently omit earlier month names (e.g., "9th (Tuesday), 16th (Thursday), 20th, 27th March 2027 (Friday)" when 9th and 16th are actually shaded Saturdays in JANUARY, not March!). Always trust the actual shaded SAT cell in each month grid over a missing month name in footnotes.
    - Only emit overrides for Mon–Fri timetables ("Mon" | "Tue" | "Wed" | "Thu" | "Fri").
    - If punctuation, year/month rollover, or cell color is slightly ambiguous, set confidence = "medium" (or "low") and explain briefly in reason.
 4. Informational Events (events[]):
@@ -21,7 +22,7 @@ CRITICAL RULES:
 5. Exam Slots (examSlots[]):
    - Extract Exam Slot codes ("A" through "H") and their Mid-Sem / End-Sem exam dates ("YYYY-MM-DD") if an exam schedule table is printed.
 
-REQUIRED JSON OUTPUT STRUCTURE (return ONLY valid JSON, no markdown):
+REQUIRED JSON OUTPUT STRUCTURE (return ONLY valid RFC 8259 JSON — no markdown, no comments, and every string inside warnings[] MUST be double-quoted):
 {
   "academicTerm": "string" | null,
   "semesterStart": "YYYY-MM-DD" | null,
@@ -72,16 +73,156 @@ function sendJson(res, statusCode, payload) {
   return undefined;
 }
 
-function stripJsonFences(text) {
+function safeParseGeminiJson(text) {
   let clean = String(text || '').trim();
   if (clean.startsWith('```')) {
     clean = clean.replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/i, '').trim();
   }
-  return clean;
+  const firstBrace = clean.indexOf('{');
+  const lastBrace = clean.lastIndexOf('}');
+  if (firstBrace !== -1 && lastBrace > firstBrace) {
+    clean = clean.slice(firstBrace, lastBrace + 1);
+  }
+  clean = clean.replace(/,\s*([}\]])/g, '$1');
+  return JSON.parse(clean);
 }
 
 function isIso(val) {
   return typeof val === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(val.trim());
+}
+
+const SHORT_WEEKDAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+const FULL_WEEKDAYS = [
+  'Sunday',
+  'Monday',
+  'Tuesday',
+  'Wednesday',
+  'Thursday',
+  'Friday',
+  'Saturday',
+];
+const SHORT_MONTHS = [
+  'Jan',
+  'Feb',
+  'Mar',
+  'Apr',
+  'May',
+  'Jun',
+  'Jul',
+  'Aug',
+  'Sep',
+  'Oct',
+  'Nov',
+  'Dec',
+];
+
+function parseLocalIso(iso) {
+  if (!isIso(iso)) return null;
+  const [y, m, d] = iso.trim().split('-').map(Number);
+  const dt = new Date(y, m - 1, d);
+  if (dt.getFullYear() !== y || dt.getMonth() !== m - 1 || dt.getDate() !== d) {
+    return null;
+  }
+  return dt;
+}
+
+function formatLocalIso(dt) {
+  const y = dt.getFullYear();
+  const m = String(dt.getMonth() + 1).padStart(2, '0');
+  const d = String(dt.getDate()).padStart(2, '0');
+  return `${y}-${m}-${d}`;
+}
+
+function isDateOnHoliday(dateIso, holidays = []) {
+  return (Array.isArray(holidays) ? holidays : []).some((h) => {
+    if (!h?.startDate) return false;
+    const end = h.endDate || h.startDate;
+    return dateIso >= h.startDate && dateIso <= end;
+  });
+}
+
+/**
+ * Deterministic JS Saturday validator & auto-corrector.
+ * If an extracted dayOverride lands on a non-Saturday (e.g. footnote omitted "January"
+ * so AI wrote 2027-03-09 Tue instead of Sat 2027-01-09), searches [semesterStart, lastTeachingDate]
+ * for a unique non-holiday Saturday with the same day-of-month and auto-corrects it.
+ */
+export function reconcileDayOverrides(
+  dayOverrides = [],
+  semesterStart = null,
+  lastTeachingDate = null,
+  holidays = []
+) {
+  if (!Array.isArray(dayOverrides) || dayOverrides.length === 0) return [];
+
+  const startDt = parseLocalIso(semesterStart);
+  const endDt = parseLocalIso(lastTeachingDate);
+  const candidateSaturdays = [];
+
+  if (startDt && endDt && startDt <= endDt) {
+    const cursor = new Date(startDt.getFullYear(), startDt.getMonth(), startDt.getDate());
+    let guard = 0;
+    while (cursor <= endDt && guard < 420) {
+      guard += 1;
+      if (cursor.getDay() === 6) {
+        const iso = formatLocalIso(cursor);
+        if (!isDateOnHoliday(iso, holidays)) {
+          candidateSaturdays.push({
+            iso,
+            dayOfMonth: cursor.getDate(),
+            monthShort: SHORT_MONTHS[cursor.getMonth()],
+            year: cursor.getFullYear(),
+          });
+        }
+      }
+      cursor.setDate(cursor.getDate() + 1);
+    }
+  }
+
+  const byDate = new Map();
+  const confRank = { high: 3, medium: 2, low: 1 };
+
+  dayOverrides.forEach((entry) => {
+    if (!entry || !isIso(entry.date)) return;
+    const dt = parseLocalIso(entry.date);
+    if (!dt) return;
+
+    let finalDate = entry.date.trim();
+    let confidence = entry.confidence || 'high';
+    let reason = entry.reason || null;
+
+    if (dt.getDay() !== 6) {
+      const dom = dt.getDate();
+      const origMonth = SHORT_MONTHS[dt.getMonth()];
+      const origWeekdayShort = SHORT_WEEKDAYS[dt.getDay()];
+      const origWeekdayFull = FULL_WEEKDAYS[dt.getDay()];
+
+      const matches = candidateSaturdays.filter((s) => s.dayOfMonth === dom);
+      if (matches.length === 1) {
+        const sat = matches[0];
+        finalDate = sat.iso;
+        confidence = 'medium';
+        reason = `Auto-corrected from ${origMonth} ${dom} (${origWeekdayShort}) to Sat, ${sat.monthShort} ${dom}, ${sat.year} — please verify`;
+      } else {
+        confidence = 'low';
+        reason = `Date falls on ${origWeekdayFull}, not Saturday — please verify`;
+      }
+    }
+
+    const nextObj = {
+      ...entry,
+      date: finalDate,
+      confidence,
+      reason,
+    };
+
+    const existing = byDate.get(finalDate);
+    if (!existing || (confRank[confidence] || 0) > (confRank[existing.confidence] || 0)) {
+      byDate.set(finalDate, nextObj);
+    }
+  });
+
+  return [...byDate.values()].sort((a, b) => a.date.localeCompare(b.date));
 }
 
 function normalizeCalendarPayload(raw) {
@@ -90,36 +231,42 @@ function normalizeCalendarPayload(raw) {
   const validConf = ['high', 'medium', 'low'];
   const validEvKinds = ['exam_slot', 'activity', 'squeezed', 'milestone'];
 
+  const semesterStart = isIso(obj.semesterStart) ? obj.semesterStart.trim() : null;
+  const lastTeachingDate = isIso(obj.lastTeachingDate) ? obj.lastTeachingDate.trim() : null;
+  const holidays = Array.isArray(obj.holidays)
+    ? obj.holidays
+        .filter((h) => h && isIso(h.startDate))
+        .map((h) => ({
+          label: String(h.label || 'Holiday').trim(),
+          startDate: h.startDate.trim(),
+          endDate: isIso(h.endDate) && h.endDate.trim() >= h.startDate.trim()
+            ? h.endDate.trim()
+            : h.startDate.trim(),
+          kind: h.kind === 'exam_break' ? 'exam_break' : 'public_holiday',
+        }))
+    : [];
+
+  const rawOverrides = Array.isArray(obj.dayOverrides)
+    ? obj.dayOverrides
+        .filter((o) => o && isIso(o.date) && validFollow.includes(o.followDay))
+        .map((o) => ({
+          date: o.date.trim(),
+          followDay: o.followDay,
+          label: String(o.label || `Instruction Day (${o.followDay} Timetable)`).trim(),
+          confidence: validConf.includes(o.confidence) ? o.confidence : 'high',
+          reason: o.reason ? String(o.reason).trim() : null,
+        }))
+    : [];
+
   return {
     academicTerm: obj.academicTerm ? String(obj.academicTerm).trim() : null,
-    semesterStart: isIso(obj.semesterStart) ? obj.semesterStart.trim() : null,
-    lastTeachingDate: isIso(obj.lastTeachingDate) ? obj.lastTeachingDate.trim() : null,
+    semesterStart,
+    lastTeachingDate,
     attendanceDisplayDate: isIso(obj.attendanceDisplayDate)
       ? obj.attendanceDisplayDate.trim()
       : null,
-    holidays: Array.isArray(obj.holidays)
-      ? obj.holidays
-          .filter((h) => h && isIso(h.startDate))
-          .map((h) => ({
-            label: String(h.label || 'Holiday').trim(),
-            startDate: h.startDate.trim(),
-            endDate: isIso(h.endDate) && h.endDate.trim() >= h.startDate.trim()
-              ? h.endDate.trim()
-              : h.startDate.trim(),
-            kind: h.kind === 'exam_break' ? 'exam_break' : 'public_holiday',
-          }))
-      : [],
-    dayOverrides: Array.isArray(obj.dayOverrides)
-      ? obj.dayOverrides
-          .filter((o) => o && isIso(o.date) && validFollow.includes(o.followDay))
-          .map((o) => ({
-            date: o.date.trim(),
-            followDay: o.followDay,
-            label: String(o.label || `Instruction Day (${o.followDay} Timetable)`).trim(),
-            confidence: validConf.includes(o.confidence) ? o.confidence : 'high',
-            reason: o.reason ? String(o.reason).trim() : null,
-          }))
-      : [],
+    holidays,
+    dayOverrides: reconcileDayOverrides(rawOverrides, semesterStart, lastTeachingDate, holidays),
     examSlots: Array.isArray(obj.examSlots)
       ? obj.examSlots
           .filter((s) => s && typeof s.slot === 'string' && s.slot.trim())
@@ -318,7 +465,7 @@ export default async function handler(req, res) {
         status: 502,
       });
     }
-    const parsed = JSON.parse(stripJsonFences(rawText));
+    const parsed = safeParseGeminiJson(rawText);
     return sendJson(res, 200, normalizeCalendarPayload(parsed));
   } catch (err) {
     console.error('[parse-calendar] Exception:', err?.message || err);

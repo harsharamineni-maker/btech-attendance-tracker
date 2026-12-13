@@ -1,6 +1,10 @@
 import * as pdfjsLib from 'pdfjs-dist';
 import pdfWorkerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url';
 import { DAYS_MON_SAT } from './dateUtils';
+import {
+  alignEntriesToCanonicalHourlySlots,
+  formatClockMinutes,
+} from './scheduleEngine';
 
 pdfjsLib.GlobalWorkerOptions.workerSrc = pdfWorkerUrl;
 
@@ -1038,17 +1042,21 @@ export function materializeSchedule(
     if (alreadySame) return;
 
     const slot = slotById[entry.slotId];
+    const span = Math.max(1, Number(entry.span ?? entry.durationSlots) || 1);
     timetable[entry.day].push({
       id: `tt_pdf_${entry.day.toLowerCase()}_${idx + 1}`,
       slotId: entry.slotId,
       subjectId: sub.id,
-      durationSlots: Math.max(1, Number(entry.durationSlots) || 1),
-      customWeight: sub.weight > 1 && (Number(entry.durationSlots) || 1) === 1 ? sub.weight : null,
+      span,
+      durationSlots: span,
+      startTime: entry.startTime || slot?.startTime || null,
+      endTime: entry.endTime || slot?.endTime || null,
+      customWeight: sub.weight > 1 && span === 1 ? sub.weight : null,
       batches: Array.isArray(entry.batches) ? entry.batches : [],
       room: entry.room || null,
       confidence: entry.confidence || 'high',
       reason: entry.reason || null,
-      slotLabel: slot?.label || null,
+      slotLabel: entry.mergedLabel || slot?.label || null,
     });
   });
 
@@ -1267,7 +1275,7 @@ export async function encodeSelectedPagesForVision(
     const pageMeta = prepared.pages.find((p) => p.pageNumber === pageNo);
     const page = await pdf.getPage(pageNo);
     const baseVp = page.getViewport({ scale: 1 });
-    const renderScale = Math.min(3.0, maxDim / Math.max(1, baseVp.width, baseVp.height));
+    const renderScale = Math.min(3.5, maxDim / Math.max(1, baseVp.width, baseVp.height));
     const vp = page.getViewport({ scale: renderScale });
 
     const canvas = document.createElement('canvas');
@@ -1343,7 +1351,6 @@ export function normalizeVisionResponse(
 
   const normalizedEntries = [];
   const dedupeSet = new Set();
-  const slotByLabel = new Map();
 
   const normalizeClientBatchTokens = (rawBatches) => {
     const arr = Array.isArray(rawBatches)
@@ -1431,14 +1438,12 @@ export function normalizeVisionResponse(
     if (!end || end.minutes <= start.minutes) {
       const fallbackMins = start.minutes + 55;
       end = {
-        hhmm: `${String(Math.floor(fallbackMins / 60) % 24).padStart(2, '0')}:${String(
-          fallbackMins % 60
-        ).padStart(2, '0')}`,
+        hhmm: formatClockMinutes(fallbackMins),
         minutes: fallbackMins,
       };
     }
 
-    const durationMinutes = Math.max(30, end.minutes - start.minutes);
+    let durationMinutes = Math.max(30, end.minutes - start.minutes);
     const code = (ent?.subjectCode || '').replace(/\s+/g, '').toUpperCase() || makeShortCode(ent?.subjectName || 'COURSE');
     let type = ['Lecture', 'Tutorial', 'Lab'].includes(ent?.type) ? ent.type : 'Lecture';
     if (durationMinutes >= 90 && type === 'Lecture' && !/\blecture\b/i.test(ent?.subjectName || '')) {
@@ -1454,6 +1459,20 @@ export function normalizeVisionResponse(
       type === 'Lab'
         ? Math.max(2, Number(ent?.weight) || Math.round(durationMinutes / 60) || 2)
         : Math.max(1, Number(ent?.weight) || 1);
+
+    // Ensure multi-hour Labs with truncated endTime (e.g. 10:00–10:55 + weight 2) expand cleanly to 11:55
+    const labSpan =
+      type === 'Lab' || weight >= 2
+        ? Math.max(Number(ent?.span) || 1, Math.round(weight || 2), 2)
+        : Math.max(1, Number(ent?.span) || 1);
+    if ((type === 'Lab' || weight >= 2) && durationMinutes < 90) {
+      const expandedEndMins = start.minutes + labSpan * 60 - 5;
+      end = {
+        hhmm: formatClockMinutes(expandedEndMins),
+        minutes: expandedEndMins,
+      };
+      durationMinutes = Math.max(30, end.minutes - start.minutes);
+    }
     const batches = Array.isArray(ent?.batches) ? ent.batches : [];
 
     // NEVER dedupe solely by (day, startTime): preserve separate batches (e.g. P1 vs P2)
@@ -1462,20 +1481,14 @@ export function normalizeVisionResponse(
     dedupeSet.add(dedupeKey);
 
     const label = `${start.hhmm} – ${end.hhmm}`;
-    if (!slotByLabel.has(label)) {
-      slotByLabel.set(label, {
-        label,
-        startTime: start.hhmm,
-        endTime: end.hhmm,
-        minutesStart: start.minutes,
-        minutesEnd: end.minutes,
-        durationMinutes,
-      });
-    }
 
     normalizedEntries.push({
       day,
       slotLabel: label,
+      startTime: start.hhmm,
+      endTime: end.hhmm,
+      minutesStart: start.minutes,
+      minutesEnd: end.minutes,
       code,
       name,
       type,
@@ -1496,24 +1509,12 @@ export function normalizeVisionResponse(
     );
   }
 
-  const sortedSlots = [...slotByLabel.values()].sort((a, b) =>
-    a.minutesStart !== b.minutesStart
-      ? a.minutesStart - b.minutesStart
-      : a.minutesEnd - b.minutesEnd
-  );
-
-  const timeSlots = sortedSlots.map((s, idx) => ({
-    id: `slot_ai_${idx + 1}`,
-    label: s.label,
-    startTime: s.startTime,
-    endTime: s.endTime,
-    durationMinutes: s.durationMinutes,
-  }));
+  const { timeSlots, alignedEntries } = alignEntriesToCanonicalHourlySlots(normalizedEntries);
 
   const slotIdByLabel = Object.fromEntries(timeSlots.map((s) => [s.label, s.id]));
-  const rawEntries = normalizedEntries.map((ent) => ({
+  const rawEntries = alignedEntries.map((ent) => ({
     ...ent,
-    slotId: slotIdByLabel[ent.slotLabel],
+    slotId: slotIdByLabel[ent.slotLabel] || timeSlots[0]?.id,
   }));
 
   const isoRegex = /^\d{4}-\d{2}-\d{2}$/;

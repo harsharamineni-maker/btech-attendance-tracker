@@ -20,7 +20,11 @@ import {
   formatPrettyDate,
   getTodayLocal,
 } from '../../utils/dateUtils';
-import { getEffectiveDayInfo } from '../../utils/scheduleEngine';
+import {
+  getEffectiveDayInfo,
+  getMergedTimeRange,
+  getSlotSpanCount,
+} from '../../utils/scheduleEngine';
 
 export default function WhatIfSimulator({ state, baselineSummary }) {
   const todayIso = getTodayLocal();
@@ -502,6 +506,13 @@ export default function WhatIfSimulator({ state, baselineSummary }) {
                       const weight = getEntryWeight(ttEntry, sub);
                       const act = actions[`${dayObj.dateIso}_${ttEntry.id}`] || null;
                       const slot = slotMap[ttEntry.slotId];
+                      const span = getSlotSpanCount(ttEntry, sub, state.timeSlots);
+                      const merged = getMergedTimeRange(
+                        slot?.idx ?? -1,
+                        span,
+                        state.timeSlots,
+                        ttEntry
+                      );
 
                       return (
                         <div
@@ -513,7 +524,7 @@ export default function WhatIfSimulator({ state, baselineSummary }) {
                               {sub.code} · {sub.name}
                             </p>
                             <p className="text-[10px] text-[#5C6152] font-mono-num">
-                              {slot?.startTime || ''} · {weight}h
+                              {merged.label} · {weight}h{sub.type === 'Lab' ? ' Lab' : ''}
                             </p>
                           </div>
 

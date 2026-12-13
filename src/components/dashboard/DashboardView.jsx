@@ -17,7 +17,11 @@ import {
   getHolidayForDate,
   getTodayLocal,
 } from '../../utils/dateUtils';
-import { getEffectiveDayInfo } from '../../utils/scheduleEngine';
+import {
+  getEffectiveDayInfo,
+  getMergedTimeRange,
+  getSlotSpanCount,
+} from '../../utils/scheduleEngine';
 import { getEntryWeight, STATUS_COLORS } from '../../utils/attendanceMath';
 
 export default function DashboardView({
@@ -573,6 +577,8 @@ export default function DashboardView({
               const sub = subjectMap[ttEntry.subjectId];
               if (!sub) return null;
               const slot = slotMap[ttEntry.slotId];
+              const span = getSlotSpanCount(ttEntry, sub, state.timeSlots);
+              const merged = getMergedTimeRange(slot?.idx ?? -1, span, state.timeSlots, ttEntry);
               const existingLog = findTodayLogForEntry(ttEntry);
               const weight = getEntryWeight(ttEntry, sub);
 
@@ -583,11 +589,11 @@ export default function DashboardView({
                 >
                   <div className="flex items-start sm:items-center gap-3 min-w-0">
                     <div className="glass-liquid-pill px-2.5 py-1.5 rounded-xl text-center shrink-0">
-                      <p className="font-mono-num text-[11px] font-semibold text-[#2E3B18]">
-                        {slot?.startTime || '—'}
+                      <p className="font-mono-num text-[11px] font-semibold text-[#2E3B18] whitespace-nowrap">
+                        {merged.label}
                       </p>
                       <p className="font-mono-num text-[10px] text-[#434A3B]">
-                        {weight}h block
+                        {weight}h {sub.type === 'Lab' ? 'Lab' : 'block'}
                       </p>
                     </div>
                     <div className="min-w-0">

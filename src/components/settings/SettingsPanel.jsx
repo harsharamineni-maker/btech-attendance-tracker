@@ -19,7 +19,12 @@ import {
 import { AnimatePresence } from 'framer-motion';
 import WeeklyTimetableBuilder from '../timetable/WeeklyTimetableBuilder';
 import PdfTimetableDetectorModal from '../timetable/PdfTimetableDetectorModal';
-import { DAYS_MON_SAT, formatPrettyDate, getTodayLocal } from '../../utils/dateUtils';
+import {
+  DAYS_MON_SAT,
+  formatPrettyDate,
+  getDayShort,
+  getTodayLocal,
+} from '../../utils/dateUtils';
 import { validateImportedState } from '../../utils/storage';
 
 export default function SettingsPanel({
@@ -677,13 +682,22 @@ export default function SettingsPanel({
           onSubmit={(e) => {
             e.preventDefault();
             if (!ovrDate) return;
+            const dShort = getDayShort(ovrDate);
+            const isSat = dShort === 'Sat';
             const label =
               ovrLabel.trim() || `Instruction Day (${ovrFollowDay} Timetable)`;
             onUpdateState((prev) => ({
               ...prev,
               dayOverrides: {
                 ...(prev.dayOverrides || {}),
-                [ovrDate]: { followDay: ovrFollowDay, label },
+                [ovrDate]: {
+                  followDay: ovrFollowDay,
+                  label,
+                  confidence: isSat ? 'high' : 'low',
+                  reason: isSat
+                    ? null
+                    : `Date falls on ${dShort}, not Saturday — please verify`,
+                },
               },
             }));
             setOvrLabel('');
@@ -691,13 +705,30 @@ export default function SettingsPanel({
           }}
           className="grid grid-cols-1 sm:grid-cols-12 gap-2.5 p-3.5 rounded-2xl bg-[#F4EFE6]/80 border border-[#E4DAC7]"
         >
-          <input
-            type="date"
-            value={ovrDate}
-            onChange={(e) => setOvrDate(e.target.value)}
-            aria-label="Working Saturday date"
-            className="sm:col-span-3 px-3 py-2 rounded-xl bg-[#FAF7F0] border border-[#E4DAC7] text-xs font-mono-num"
-          />
+          <div className="sm:col-span-4 flex items-center gap-2">
+            <input
+              type="date"
+              value={ovrDate}
+              onChange={(e) => setOvrDate(e.target.value)}
+              aria-label="Working Saturday date"
+              className="flex-1 min-w-0 px-3 py-2 rounded-xl bg-[#FAF7F0] border border-[#E4DAC7] text-xs font-mono-num"
+            />
+            {ovrDate && (() => {
+              const dShort = getDayShort(ovrDate);
+              const isSat = dShort === 'Sat';
+              return (
+                <span
+                  className={`px-2 py-1 rounded-full text-[10px] font-semibold border shrink-0 ${
+                    isSat
+                      ? 'bg-[#3F4F24]/12 text-[#2E3B18] border-[#3F4F24]/25'
+                      : 'bg-[#B5741A]/18 text-[#872E1B] border-[#AE422B]/35'
+                  }`}
+                >
+                  {isSat ? 'Sat' : `${dShort} · Not Sat`}
+                </span>
+              );
+            })()}
+          </div>
           <select
             value={ovrFollowDay}
             onChange={(e) => setOvrFollowDay(e.target.value)}
@@ -715,7 +746,7 @@ export default function SettingsPanel({
             placeholder="Label (optional, e.g. Working Saturday)"
             value={ovrLabel}
             onChange={(e) => setOvrLabel(e.target.value)}
-            className="sm:col-span-4 px-3 py-2 rounded-xl bg-[#FAF7F0] border border-[#E4DAC7] text-xs"
+            className="sm:col-span-3 px-3 py-2 rounded-xl bg-[#FAF7F0] border border-[#E4DAC7] text-xs"
           />
           <button
             type="submit"
@@ -730,33 +761,59 @@ export default function SettingsPanel({
           <div className="flex flex-wrap gap-2">
             {Object.entries(state.dayOverrides || {})
               .sort(([a], [b]) => a.localeCompare(b))
-              .map(([dateKey, ovr]) => (
-                <div
-                  key={dateKey}
-                  className="inline-flex items-center gap-2 px-3 py-1.5 rounded-xl bg-[#B5741A]/12 border border-[#B5741A]/35 text-xs"
-                >
-                  <span className="font-mono-num font-semibold text-[#1F2418]">
-                    {formatPrettyDate(dateKey, true)}
-                  </span>
-                  <span className="font-semibold text-[#8E5B12]">
-                    Follows {ovr.followDay}
-                  </span>
-                  <button
-                    type="button"
-                    onClick={() =>
-                      onUpdateState((prev) => {
-                        const next = { ...(prev.dayOverrides || {}) };
-                        delete next[dateKey];
-                        return { ...prev, dayOverrides: next };
-                      })
-                    }
-                    className="text-[#5C6152] hover:text-[#B8543B] cursor-pointer"
-                    aria-label={`Remove override on ${dateKey}`}
+              .map(([dateKey, ovr]) => {
+                const dShort = getDayShort(dateKey);
+                const isSat = dShort === 'Sat';
+                const needsCheck =
+                  !isSat || (ovr?.confidence && ovr.confidence !== 'high');
+                return (
+                  <div
+                    key={dateKey}
+                    className={`px-3 py-2 rounded-xl border text-xs space-y-0.5 ${
+                      needsCheck
+                        ? 'bg-[#B5741A]/12 border-[#B5741A]/45'
+                        : 'bg-[#FAF7F0]/80 border-[#E4DAC7]'
+                    }`}
                   >
-                    <Trash2 className="w-3.5 h-3.5" />
-                  </button>
-                </div>
-              ))}
+                    <div className="flex items-center gap-2">
+                      <span className="font-mono-num font-semibold text-[#1F2418]">
+                        {formatPrettyDate(dateKey, true)}
+                      </span>
+                      <span
+                        className={`px-2 py-0.5 rounded-full text-[10px] font-semibold border ${
+                          isSat
+                            ? 'bg-[#3F4F24]/12 text-[#2E3B18] border-[#3F4F24]/25'
+                            : 'bg-[#B5741A]/18 text-[#872E1B] border-[#AE422B]/35'
+                        }`}
+                      >
+                        {isSat ? 'Sat' : `${dShort} · Not Sat`}
+                      </span>
+                      <span className="font-semibold text-[#8E5B12]">
+                        Follows {ovr.followDay}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          onUpdateState((prev) => {
+                            const next = { ...(prev.dayOverrides || {}) };
+                            delete next[dateKey];
+                            return { ...prev, dayOverrides: next };
+                          })
+                        }
+                        className="text-[#5C6152] hover:text-[#B8543B] cursor-pointer"
+                        aria-label={`Remove override on ${dateKey}`}
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                    {(ovr?.reason || !isSat) && (
+                      <p className="text-[11px] text-[#8E5B12]">
+                        {ovr?.reason || `Date falls on ${dShort}, not Saturday — please verify`}
+                      </p>
+                    )}
+                  </div>
+                );
+              })}
           </div>
         )}
       </section>

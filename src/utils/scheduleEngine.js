@@ -2,6 +2,348 @@ import { getDayShort, getHolidayForDate, isWithinSemester } from './dateUtils.js
 
 const WEEKDAYS_MON_FRI = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri'];
 
+export function parseClockMinutes(hhmm) {
+  if (!hhmm || typeof hhmm !== 'string') return null;
+  const m = hhmm.trim().match(/^(\d{1,2})[:.](\d{2})/);
+  if (!m) return null;
+  const hh = parseInt(m[1], 10);
+  const mm = parseInt(m[2], 10);
+  if (Number.isNaN(hh) || Number.isNaN(mm) || hh < 0 || hh > 23 || mm < 0 || mm > 59) {
+    return null;
+  }
+  return hh * 60 + mm;
+}
+
+export function formatClockMinutes(totalMinutes) {
+  const clamped = Math.max(0, Math.round(totalMinutes));
+  const hh = Math.floor(clamped / 60) % 24;
+  const mm = clamped % 60;
+  return `${String(hh).padStart(2, '0')}:${String(mm).padStart(2, '0')}`;
+}
+
+/**
+ * Backward-compatible normalizer so legacy saved timetables storing plain
+ * `subjectId` strings or slot maps behave identically to structured objects.
+ */
+export function normalizeTimetableEntry(entry, fallbackSlotId = null, idx = 0) {
+  if (!entry) return null;
+  if (typeof entry === 'string') {
+    return {
+      id: `tt_legacy_${fallbackSlotId || idx}_${entry}`,
+      slotId: fallbackSlotId,
+      subjectId: entry,
+    };
+  }
+  if (typeof entry === 'object' && entry.subjectId) {
+    return fallbackSlotId && !entry.slotId ? { ...entry, slotId: fallbackSlotId } : entry;
+  }
+  return null;
+}
+
+export function normalizeDaySlots(rawDaySlots, timeSlots = []) {
+  if (!rawDaySlots) return [];
+  if (Array.isArray(rawDaySlots)) {
+    return rawDaySlots
+      .map((entry, idx) => normalizeTimetableEntry(entry, timeSlots[idx]?.id || null, idx))
+      .filter(Boolean);
+  }
+  if (typeof rawDaySlots === 'object') {
+    return Object.entries(rawDaySlots)
+      .map(([slotKey, val], idx) => normalizeTimetableEntry(val, slotKey, idx))
+      .filter(Boolean);
+  }
+  return [];
+}
+
+/**
+ * Compute how many consecutive 1-hour slots a scheduled class covers.
+ * Takes the maximum of entry span, start/end time duration, and subject weight
+ * so a 2h+ Lab is never shrunk down to 1 slot by stale metadata.
+ */
+export function getSlotSpanCount(entry, subject, timeSlots = []) {
+  const norm = normalizeTimetableEntry(entry);
+  if (!norm) return 1;
+
+  const spanFromEntry = Math.max(1, Math.round(Number(norm.span ?? norm.durationSlots) || 1));
+
+  // Check explicit startTime/endTime range (or slotLabel) against sorted timeSlots
+  let spanFromTimes = 1;
+  let rawStart = norm.startTime;
+  let rawEnd = norm.endTime;
+  if ((!rawStart || !rawEnd) && typeof norm.slotLabel === 'string') {
+    const parts = norm.slotLabel.split(/\s*[–—-]\s*/);
+    if (parts.length >= 2) {
+      rawStart = rawStart || parts[0];
+      rawEnd = rawEnd || parts[1];
+    }
+  }
+  const eStart = parseClockMinutes(rawStart);
+  const eEnd = parseClockMinutes(rawEnd);
+  if (eStart !== null && eEnd !== null && eEnd > eStart) {
+    if (Array.isArray(timeSlots) && timeSlots.length > 0) {
+      const covered = timeSlots.filter((s) => {
+        const sStart = parseClockMinutes(s?.startTime ?? s?.start);
+        const sEnd = parseClockMinutes(s?.endTime ?? s?.end);
+        if (sStart === null) return false;
+        const effEnd = sEnd !== null && sEnd > sStart ? sEnd : sStart + 55;
+        return sStart >= eStart - 10 && effEnd <= eEnd + 10;
+      });
+      if (covered.length >= 1) {
+        spanFromTimes = Math.max(1, covered.length);
+      }
+    }
+    if (spanFromTimes === 1 && eEnd - eStart >= 90) {
+      spanFromTimes = Math.max(2, Math.round((eEnd - eStart) / 60));
+    }
+  }
+
+  const spanFromWeight =
+    subject?.type === 'Lab' || (Number(subject?.weight) || 1) >= 2
+      ? Math.max(2, Math.round(Number(subject?.weight) || 2))
+      : 1;
+
+  return Math.max(1, spanFromEntry, spanFromTimes, spanFromWeight);
+}
+
+/**
+ * Compute merged { start, end, label, span } for a single or multi-slot block.
+ */
+export function getMergedTimeRange(slotIndex, span, timeSlots = [], fallbackEntry = null) {
+  const safeSpan = Math.max(1, Math.round(Number(span) || 1));
+  const hasValidSlot =
+    Array.isArray(timeSlots) && slotIndex >= 0 && slotIndex < timeSlots.length;
+
+  if (!hasValidSlot) {
+    const fbStart = fallbackEntry?.startTime || fallbackEntry?.start || '';
+    const fbEnd = fallbackEntry?.endTime || fallbackEntry?.end || '';
+    const fbStartMins = parseClockMinutes(fbStart);
+    let finalFbEnd = fbEnd;
+    if (safeSpan > 1 && fbStartMins !== null) {
+      const expectedEndMins = fbStartMins + safeSpan * 60 - 5;
+      const fbEndMins = parseClockMinutes(fbEnd);
+      if (fbEndMins === null || fbEndMins < expectedEndMins - 15) {
+        finalFbEnd = formatClockMinutes(expectedEndMins);
+      }
+    }
+    if (fbStart && finalFbEnd) {
+      return { start: fbStart, end: finalFbEnd, label: `${fbStart} – ${finalFbEnd}`, span: safeSpan };
+    }
+    if (typeof fallbackEntry?.slotLabel === 'string' && fallbackEntry.slotLabel.trim()) {
+      const parts = fallbackEntry.slotLabel.split(/\s*[–—-]\s*/);
+      return {
+        start: parts[0]?.trim() || '—',
+        end: parts[1]?.trim() || '—',
+        label: fallbackEntry.slotLabel.trim(),
+        span: safeSpan,
+      };
+    }
+    return { start: '—', end: '—', label: '—', span: safeSpan };
+  }
+
+  const startSlot = timeSlots[slotIndex];
+  const startStr = startSlot.startTime || startSlot.start || fallbackEntry?.startTime || '';
+  const startSlotEndStr = startSlot.endTime || startSlot.end || '';
+  const startMins = parseClockMinutes(startStr);
+  const startSlotEndMins = parseClockMinutes(startSlotEndStr);
+
+  let effectiveEndIdx = slotIndex;
+  let prevEndMins = startSlotEndMins;
+  const maxEndIdx = Math.min(slotIndex + safeSpan - 1, timeSlots.length - 1);
+  for (let i = slotIndex + 1; i <= maxEndIdx; i += 1) {
+    const nextStartMins = parseClockMinutes(timeSlots[i]?.startTime ?? timeSlots[i]?.start);
+    const nextEndMins = parseClockMinutes(timeSlots[i]?.endTime ?? timeSlots[i]?.end);
+    if (prevEndMins !== null && nextStartMins !== null && nextStartMins - prevEndMins > 30) {
+      break;
+    }
+    effectiveEndIdx = i;
+    prevEndMins = nextEndMins;
+  }
+
+  const endSlot = timeSlots[effectiveEndIdx];
+  const endSlotEndStr = endSlot?.endTime || endSlot?.end || startSlotEndStr;
+  const endSlotEndMins = parseClockMinutes(endSlotEndStr);
+
+  let computedSpanEnd = endSlotEndStr;
+  let computedSpanEndMins = endSlotEndMins;
+  if (effectiveEndIdx === slotIndex && safeSpan > 1 && startMins !== null) {
+    computedSpanEndMins = startMins + safeSpan * 60 - 5;
+    computedSpanEnd = formatClockMinutes(computedSpanEndMins);
+  } else if (safeSpan > 1 && startMins !== null && effectiveEndIdx - slotIndex + 1 < safeSpan) {
+    const minNeededMins = startMins + safeSpan * 60 - 5;
+    if (computedSpanEndMins === null || computedSpanEndMins < minNeededMins - 15) {
+      computedSpanEndMins = minNeededMins;
+      computedSpanEnd = formatClockMinutes(minNeededMins);
+    }
+  }
+
+  const fbEndStr = fallbackEntry?.endTime || fallbackEntry?.end || '';
+  const fbEndMins = parseClockMinutes(fbEndStr);
+
+  // Only prefer entry.endTime when it is >= computedSpanEnd (never let 10:55 overwrite 11:55)
+  const finalEnd =
+    fbEndMins !== null && computedSpanEndMins !== null && fbEndMins >= computedSpanEndMins
+      ? fbEndStr
+      : computedSpanEnd;
+
+  const label = startStr && finalEnd ? `${startStr} – ${finalEnd}` : startSlot.label || '—';
+  return {
+    start: startStr || '—',
+    end: finalEnd || '—',
+    label,
+    span: safeSpan,
+  };
+}
+
+/**
+ * Align normalized Vision AI entries to canonical 1-hour college time slots so
+ * multi-hour labs (e.g. 10:00–11:55) ensure both hourly slots exist in timeSlots
+ * while anchoring ONLY on the starting slot (span = 2) with empty continuation slots.
+ */
+export function alignEntriesToCanonicalHourlySlots(normalizedEntries = []) {
+  if (!Array.isArray(normalizedEntries) || normalizedEntries.length === 0) {
+    return { timeSlots: [], alignedEntries: [] };
+  }
+
+  // 1. Determine canonical 1-hour period length (e.g., 55 for :00–:55, 60 for :00–:00)
+  const singleHourDurations = normalizedEntries
+    .filter((e) => e.durationMinutes >= 35 && e.durationMinutes <= 75)
+    .map((e) => e.durationMinutes);
+
+  let canonicalDur = 55;
+  if (singleHourDurations.length > 0) {
+    const counts = new Map();
+    singleHourDurations.forEach((d) => counts.set(d, (counts.get(d) || 0) + 1));
+    canonicalDur = [...counts.entries()].sort((a, b) => b[1] - a[1])[0][0];
+  } else {
+    const sampleMulti = normalizedEntries.find((e) => e.durationMinutes >= 90);
+    if (sampleMulti) {
+      const rem = sampleMulti.durationMinutes % 60;
+      canonicalDur = rem >= 45 && rem <= 59 ? rem : sampleMulti.durationMinutes % 60 === 0 ? 60 : 55;
+    }
+  }
+
+  // 2. Seed canonical 1-hour slots from single-hour (< 90 min) entries
+  const slotsByStart = new Map();
+  const findNearSlot = (targetStartMins) => {
+    for (const s of slotsByStart.values()) {
+      if (Math.abs(s.minutesStart - targetStartMins) <= 10) return s;
+    }
+    return null;
+  };
+
+  normalizedEntries.forEach((ent) => {
+    const isMulti =
+      ent.durationMinutes >= 90 ||
+      (ent.type === 'Lab' && (Number(ent.weight) || 1) >= 2 && ent.durationMinutes >= 85);
+    if (isMulti) return;
+    if (!findNearSlot(ent.minutesStart)) {
+      const startTime = formatClockMinutes(ent.minutesStart);
+      const endTime = formatClockMinutes(ent.minutesEnd);
+      slotsByStart.set(ent.minutesStart, {
+        label: `${startTime} – ${endTime}`,
+        startTime,
+        endTime,
+        minutesStart: ent.minutesStart,
+        minutesEnd: ent.minutesEnd,
+        durationMinutes: ent.durationMinutes,
+      });
+    }
+  });
+
+  // 3. Process multi-hour entries: ensure each constituent hour slot exists, anchor only on start
+  const alignedEntries = normalizedEntries.map((ent) => {
+    const isMulti =
+      ent.durationMinutes >= 90 ||
+      (ent.type === 'Lab' && (Number(ent.weight) || 1) >= 2 && ent.durationMinutes >= 85);
+
+    if (!isMulti) {
+      const anchor = findNearSlot(ent.minutesStart);
+      const startTime = anchor?.startTime || ent.startTime || formatClockMinutes(ent.minutesStart);
+      const endTime = anchor?.endTime || ent.endTime || formatClockMinutes(ent.minutesEnd);
+      const label = anchor?.label || `${startTime} – ${endTime}`;
+      return {
+        ...ent,
+        span: 1,
+        durationSlots: 1,
+        startTime,
+        endTime,
+        slotLabel: label,
+        mergedLabel: label,
+      };
+    }
+
+    const span = Math.max(2, Math.round(ent.durationMinutes / 60) || Number(ent.weight) || 2);
+    const coveredExisting = [...slotsByStart.values()]
+      .filter(
+        (s) =>
+          s.minutesStart >= ent.minutesStart - 10 &&
+          s.minutesEnd <= ent.minutesEnd + 10
+      )
+      .sort((a, b) => a.minutesStart - b.minutesStart);
+
+    let anchorSlot = coveredExisting[0] || null;
+    let finalSpan = span;
+
+    if (coveredExisting.length >= span) {
+      anchorSlot = coveredExisting[0];
+      finalSpan = coveredExisting.length;
+    } else {
+      for (let k = 0; k < span; k += 1) {
+        const chunkStartMins = ent.minutesStart + k * 60;
+        let existing = findNearSlot(chunkStartMins);
+        if (!existing) {
+          const chunkStart = formatClockMinutes(chunkStartMins);
+          const remainingToEnd = ent.minutesEnd - chunkStartMins;
+          const chunkEndMins =
+            k === span - 1 && remainingToEnd >= 40 && remainingToEnd <= 70
+              ? ent.minutesEnd
+              : chunkStartMins + canonicalDur;
+          const chunkEnd = formatClockMinutes(chunkEndMins);
+          existing = {
+            label: `${chunkStart} – ${chunkEnd}`,
+            startTime: chunkStart,
+            endTime: chunkEnd,
+            minutesStart: chunkStartMins,
+            minutesEnd: chunkEndMins,
+            durationMinutes: chunkEndMins - chunkStartMins,
+          };
+          slotsByStart.set(chunkStartMins, existing);
+        }
+        if (k === 0) anchorSlot = existing;
+      }
+    }
+
+    const fullStart = formatClockMinutes(ent.minutesStart);
+    const fullEnd = formatClockMinutes(ent.minutesEnd);
+    return {
+      ...ent,
+      span: finalSpan,
+      durationSlots: finalSpan,
+      startTime: fullStart,
+      endTime: fullEnd,
+      slotLabel: anchorSlot?.label || `${fullStart} – ${fullEnd}`,
+      mergedLabel: `${fullStart} – ${fullEnd}`,
+    };
+  });
+
+  // 4. Sort canonical 1-hour slots chronologically and assign stable slotIds
+  const sortedSlots = [...slotsByStart.values()].sort((a, b) =>
+    a.minutesStart !== b.minutesStart
+      ? a.minutesStart - b.minutesStart
+      : a.minutesEnd - b.minutesEnd
+  );
+
+  const timeSlots = sortedSlots.map((s, idx) => ({
+    id: `slot_ai_${idx + 1}`,
+    label: s.label,
+    startTime: s.startTime,
+    endTime: s.endTime,
+    durationMinutes: s.durationMinutes,
+  }));
+
+  return { timeSlots, alignedEntries };
+}
+
 /**
  * Single source of truth resolver for any calendar date "YYYY-MM-DD".
  * Precedence:
@@ -14,6 +356,7 @@ const WEEKDAYS_MON_FRI = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri'];
 export function getEffectiveDayInfo(dateIso, state = {}) {
   const profile = state.profile || {};
   const timetable = state.timetable || {};
+  const timeSlots = state.timeSlots || [];
   const holidays = state.holidays || [];
   const dayOverrides = state.dayOverrides || {};
   const calendarEvents = state.calendarEvents || [];
@@ -63,7 +406,7 @@ export function getEffectiveDayInfo(dateIso, state = {}) {
       mode: 'override',
       rawWeekday: rawDay,
       effectiveWeekday: followDay,
-      slots: Array.isArray(timetable[followDay]) ? timetable[followDay] : [],
+      slots: normalizeDaySlots(timetable[followDay], timeSlots),
       holiday: null,
       override: {
         followDay,
@@ -81,20 +424,21 @@ export function getEffectiveDayInfo(dateIso, state = {}) {
       mode: 'regular',
       rawWeekday: rawDay,
       effectiveWeekday: rawDay,
-      slots: Array.isArray(timetable[rawDay]) ? timetable[rawDay] : [],
+      slots: normalizeDaySlots(timetable[rawDay], timeSlots),
       holiday: null,
       override: null,
       calendarEvents: matchingEvents,
     };
   }
 
-  if (rawDay === 'Sat' && Array.isArray(timetable.Sat) && timetable.Sat.length > 0) {
+  const satSlots = normalizeDaySlots(timetable.Sat, timeSlots);
+  if (rawDay === 'Sat' && satSlots.length > 0) {
     return {
       dateIso,
       mode: 'regular',
       rawWeekday: 'Sat',
       effectiveWeekday: 'Sat',
-      slots: timetable.Sat,
+      slots: satSlots,
       holiday: null,
       override: null,
       calendarEvents: matchingEvents,

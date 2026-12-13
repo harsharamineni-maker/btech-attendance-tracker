@@ -121,6 +121,7 @@ export function getSubjectSemesterForecast(
       const dayInfo = getEffectiveDayInfo(d, {
         profile,
         timetable,
+        timeSlots: state.timeSlots,
         holidays,
         dayOverrides,
       });

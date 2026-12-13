@@ -1,52 +1,63 @@
 const MAX_PAGES = 4;
 const MAX_PAYLOAD_BYTES = 4 * 1024 * 1024; // ~4 MB Vercel serverless safety guard
 
-const UNIVERSAL_TIMETABLE_SYSTEM_PROMPT = `You are a universal B.Tech / university academic timetable extraction engine with vision & layout understanding.
-Read the attached college timetable page(s) (PDF renders or screenshots) and return ONLY a valid JSON object matching the exact schema below.
+const EXTRACT_SYSTEM_PROMPT = `You are a precision B.Tech / university academic timetable extraction engine with vision & layout understanding.
+Read the attached college timetable page(s) and return ONLY valid RFC 8259 JSON (no markdown, no comments, every array string MUST be double-quoted).
 
-HANDLE ALL TIMETABLE FORMATS & MERGED SLASH-PAIRED CELLS:
-1. DO NOT silently drop other batches in the target section row:
-   - When a section row is requested (e.g. "CSE (R1)"), extract EVERY Lecture, Practical/Lab, and Tutorial cell in that entire section row and tag each entry with its exact "batches" array (e.g. ["P1"], ["P2"], ["P1", "P2"], ["T1"], or [] for common lectures shared by the whole section).
-2. Merged 2-Slot Lab Cells (e.g. Slots 3 & 4, 10:00–11:55 AM, or 16:00–17:55):
-   - Look closely for missing vertical borders between adjacent morning or afternoon columns (1+2 or 3+4).
-   - Read BOTH lines inside colored or white merged cells carefully, even when split across two text colors or separated by "/" with spaces.
-   - Set type = "Lab" and weight = 2 (or 4 for 4-slot labs, or Math.max(2, Math.round(durationMinutes / 60))).
-3. Positional 1-to-1 Slash Mapping (CRITICAL):
-   - If a cell at Mon 10:00-11:55 shows Line 1: "CSLA103 / ECLA101" and Line 2: "P1 / P2", you MUST emit TWO separate Lab entries at startTime: "10:00", endTime: "11:55", type: "Lab", weight: 2:
-     * Entry 1: subjectCode: "CSLA103", batches: ["P1"]
-     * Entry 2: subjectCode: "ECLA101", batches: ["P2"]
-   - Apply the exact same 1-to-1 positional rule to slash-paired Tutorial cells (e.g. "CODE1 / CODE2" over "T1 / T2" -> CODE1 gets ["T1"], CODE2 gets ["T2"]).
-4. Shared Multi-Batch Cells:
-   - If a cell shows ONE course code over multiple batches (e.g. Line 1: "SAA102" or "SAA103", Line 2: "P1 / P2"), emit ONE entry with batches: ["P1", "P2"] so both P1 and P2 receive it.
-5. Course Catalog / Index Pages (Reference-Only Pages):
-   - When a chunk contains a Theory Course Title / Exam-Slot mapping table or Lab/Tutorial index with NO weekly schedule grid cells on these pages, populate courseCatalog[] cleanly and return entries: []. Never invent fake timetable slots.
-6. Dash / Empty / Lunch Cells:
-   - Ignore cells containing only "-", blank space, Lunch, Recess, Tea Break, Library, or disclaimer/footer notes.
-7. Time Rules:
-   - Convert all startTime and endTime values to 24-hour "HH:MM" format (e.g. "08:00", "10:00", "11:55", "14:00", "17:55"). Infer PM for afternoon hours like 1:00–5:55 when AM/PM is omitted.
-   - Extract semesterStart and semesterEnd ("YYYY-MM-DD") if printed, else null.
+STEP 1 — CLASSIFY THE PAGE (pageType):
+- "day_grid": One or more single-day tables (e.g. Monday, Tuesday) with multiple section rows down the left and hourly time columns across the top.
+- "weekly_grid": A Mon–Sat grid for a section or class.
+- "course_catalog": Theory Course Title / Exam-Slot mapping table with NO weekly schedule grid cells.
+- "batch_manifest": Practical & Tutorial Batch Allocation Table / Index mapping courses to batches (e.g. P1, P2, T1, T2).
+- "other": Cover notes, room charts, or irrelevant pages.
 
-REQUIRED JSON OUTPUT STRUCTURE (return ONLY valid JSON, no markdown):
+STEP 2 — FORCED SLOT-BY-SLOT TRANSCRIPTION (when pageType is "day_grid" or "weekly_grid"):
+1. First transcribe EVERY column header from left to right into timeColumns[] in strict 24-hour "HH:MM" format (convert afternoon college hours 1:00–7:55 to 13:00–19:55; skip the LUNCH column).
+2. Locate the EXACT target section row (if a target section is requested, e.g. "CSE (R1)") and transcribe EVERY SINGLE time slot from left to right (colIndex 1 through the final rightmost column, INCLUDING Slot 9 / 17:00–17:55!) into slotTranscript[]:
+   - NEVER skip a column! If a cell contains "-" or is blank, still emit it with isEmpty: true, rawCellText: "-".
+   - If a merged practical cell spans 2 columns (e.g. Slots 3 & 4, 10:00–11:55), emit it with spansColumns: 2, startTime: "10:00", endTime: "11:55".
+   - Capture rawCellText verbatim (including newlines like "CSLA102\\nT1" or "CSLA103 / ECLA101\\nP1 / P2") and cellTint ("blue" | "yellow" | "white" | "empty").
+3. Derive entries[] from EVERY non-empty slot in slotTranscript[] (NEVER omit pale-blue Tutorial cells, Slot 9 cells, or alternate batches in that section row):
+   - Merged 2-slot yellow cells or duration >= 90 min -> type = "Lab", weight = Math.max(2, Math.round(durationMinutes / 60)).
+   - Blue cells or T1..T8 cells -> type = "Tutorial", weight = 1 (or 2 if >= 90 min).
+   - White theory cells -> type = "Lecture", weight = 1, batches = [].
+   - Positional 1-to-1 slash mapping: "CSLA103 / ECLA101" over "P1 / P2" -> emit TWO entries: CSLA103 (batches: ["P1"]) and ECLA101 (batches: ["P2"]). Same for T1 / T2 tutorials.
+   - Shared multi-batch: "SAA102" over "P1 / P2" -> emit ONE entry with batches: ["P1", "P2"].
+
+STEP 3 — REFERENCE PAGES:
+- When pageType is "course_catalog": populate courseCatalog[] ([{ code, fullName, examSlot }]) and return entries: [].
+- When pageType is "batch_manifest": for the requested section/branch, extract every listed Tutorial and Lab/Practical course and its assigned batches into expectedManifest[] ([{ code, name, type, batches }]), with entries: [].
+
+REQUIRED JSON OUTPUT STRUCTURE:
 {
+  "pageType": "day_grid" | "weekly_grid" | "course_catalog" | "batch_manifest" | "other",
   "detectedFormat": "grid" | "list" | "multi_column" | "slot_matrix" | "screenshot",
   "semesterStart": "YYYY-MM-DD" | null,
   "semesterEnd": "YYYY-MM-DD" | null,
   "detectedBatchesOrSections": ["string"],
-  "subjects": [
+  "timeColumns": [
+    { "colIndex": 1, "label": "string", "startTime": "HH:MM", "endTime": "HH:MM" }
+  ],
+  "slotTranscript": [
     {
-      "code": "string",
-      "name": "string",
-      "type": "Lecture" | "Tutorial" | "Lab",
-      "weight": 1,
-      "examSlot": "string" | null
+      "day": "Mon" | "Tue" | "Wed" | "Thu" | "Fri" | "Sat",
+      "colIndex": 1,
+      "startTime": "HH:MM",
+      "endTime": "HH:MM",
+      "spansColumns": 1,
+      "rawCellText": "string",
+      "cellTint": "blue" | "yellow" | "white" | "empty",
+      "isEmpty": false
     }
   ],
+  "subjects": [
+    { "code": "string", "name": "string", "type": "Lecture" | "Tutorial" | "Lab", "weight": 1, "examSlot": "string" | null }
+  ],
   "courseCatalog": [
-    {
-      "code": "string",
-      "fullName": "string",
-      "examSlot": "string" | null
-    }
+    { "code": "string", "fullName": "string", "examSlot": "string" | null }
+  ],
+  "expectedManifest": [
+    { "code": "string", "name": "string", "type": "Lecture" | "Tutorial" | "Lab", "batches": ["string"] }
   ],
   "entries": [
     {
@@ -66,6 +77,47 @@ REQUIRED JSON OUTPUT STRUCTURE (return ONLY valid JSON, no markdown):
   "warnings": ["string"]
 }`;
 
+const AUDIT_SYSTEM_PROMPT = `You are a precision timetable audit & missing-cell recovery engine.
+In an earlier pass for the target section, certain expected classes listed in the timetable index were missed (often pale-blue tutorial cells, faint scans, or rightmost Slot 9 / 17:00–17:55 cells).
+Carefully inspect EVERY column (Slots 1 through 9, paying special attention to pale-blue Tutorial cells and rightmost columns) of the target section row across the attached day-grid page(s).
+Return ONLY valid RFC 8259 JSON (no markdown, double-quoted strings only) with slotTranscript[] for the cells where missing items were found AND recoveredEntries[] (and entries[]) containing ONLY the newly recovered entries with exact day, 24-hour startTime/endTime, type, weight, and batches.
+
+REQUIRED JSON OUTPUT STRUCTURE:
+{
+  "slotTranscript": [
+    {
+      "day": "Mon" | "Tue" | "Wed" | "Thu" | "Fri" | "Sat",
+      "colIndex": 9,
+      "startTime": "17:00",
+      "endTime": "17:55",
+      "spansColumns": 1,
+      "rawCellText": "CSLA102\\nT1",
+      "cellTint": "blue",
+      "isEmpty": false
+    }
+  ],
+  "recoveredEntries": [
+    {
+      "day": "Mon" | "Tue" | "Wed" | "Thu" | "Fri" | "Sat",
+      "startTime": "HH:MM",
+      "endTime": "HH:MM",
+      "subjectCode": "string",
+      "subjectName": "string",
+      "type": "Lecture" | "Tutorial" | "Lab",
+      "weight": 1,
+      "batches": ["string"],
+      "room": "string" | null,
+      "confidence": "high" | "medium" | "low",
+      "reason": "string" | null
+    }
+  ],
+  "warnings": ["string"]
+}`;
+
+const VALID_DAYS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+const VALID_TYPES = ['Lecture', 'Tutorial', 'Lab'];
+const VALID_CONF = ['high', 'medium', 'low'];
+
 function sendJson(res, statusCode, payload) {
   if (typeof res.status === 'function' && typeof res.json === 'function') {
     return res.status(statusCode).json(payload);
@@ -76,12 +128,27 @@ function sendJson(res, statusCode, payload) {
   return undefined;
 }
 
-function stripJsonFences(text) {
+function safeParseGeminiJson(text) {
   let clean = String(text || '').trim();
   if (clean.startsWith('```')) {
     clean = clean.replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/i, '').trim();
   }
-  return clean;
+  const firstBrace = clean.indexOf('{');
+  const lastBrace = clean.lastIndexOf('}');
+  if (firstBrace !== -1 && lastBrace > firstBrace) {
+    clean = clean.slice(firstBrace, lastBrace + 1);
+  }
+  clean = clean.replace(/,\s*([}\]])/g, '$1');
+  return JSON.parse(clean);
+}
+
+function parseClockMinutes(clockStr) {
+  const m = String(clockStr || '').trim().match(/^(\d{1,2}):(\d{2})/);
+  if (!m) return null;
+  const hh = parseInt(m[1], 10);
+  const mm = parseInt(m[2], 10);
+  if (Number.isNaN(hh) || Number.isNaN(mm) || hh > 23 || mm > 59) return null;
+  return hh * 60 + mm;
 }
 
 export function normalizeBatchTokens(rawBatches) {
@@ -96,9 +163,9 @@ export function normalizeBatchTokens(rawBatches) {
     if (typeof item !== 'string') return;
     item
       .replace(/\s*\/\s*/g, '/')
-      .split(/[/,;]+/)
+      .split(/[/,;\s]+/)
       .map((t) => t.trim().toUpperCase())
-      .filter(Boolean)
+      .filter((t) => /^[PT]\d+[A-Z]?$/i.test(t) || /^[A-Z]\d+$/i.test(t))
       .forEach((tok) => {
         if (!seen.has(tok)) {
           seen.add(tok);
@@ -110,9 +177,8 @@ export function normalizeBatchTokens(rawBatches) {
 }
 
 /**
- * Deterministic JS safety net: expands slash-paired multi-batch cells
- * (e.g. "CSLA103 / ECLA101" with ["P1", "P2"]) into separate entries,
- * and preserves existing entries without overwriting across batches.
+ * Deterministic JS safety net expanding slash-paired multi-batch cells
+ * and preserving separate batches at identical (day, startTime) slots.
  */
 export function expandCompoundBatchEntries(entries = []) {
   const expanded = [];
@@ -123,6 +189,7 @@ export function expandCompoundBatchEntries(entries = []) {
     const rawCode = String(ent.subjectCode || '')
       .replace(/\s*\/\s*/g, '/')
       .trim();
+    if (!rawCode || rawCode === '-') return;
     const rawName = String(ent.subjectName || rawCode)
       .replace(/\s*\/\s*/g, '/')
       .trim();
@@ -160,14 +227,16 @@ export function expandCompoundBatchEntries(entries = []) {
             ...ent,
             subjectCode: code,
             subjectName: names[idx] || code,
-            batches: batchTokens.length > 0 ? batchTokens : [],
+            batches: batchTokens,
             confidence: 'low',
             reason:
               batchTokens.length === 0
                 ? 'Multiple slash-separated codes in one cell — verify which belongs to your batch'
                 : 'Slash-separated codes count differed from batches count — verify batch assignment',
           };
-          const key = `${item.day}|${item.startTime}|${item.subjectCode}|${item.type}|${item.batches.join(',')}`;
+          const key = `${item.day}|${item.startTime}|${item.subjectCode}|${item.type}|${[...batchTokens]
+            .sort()
+            .join(',')}`;
           if (!dedupe.has(key)) {
             dedupe.add(key);
             expanded.push(item);
@@ -196,41 +265,174 @@ export function expandCompoundBatchEntries(entries = []) {
   return expanded;
 }
 
+/**
+ * Deterministic JS Slot-Transcript Reconciler:
+ * Parses every non-empty slotTranscript[] cell, detects course codes & P/T batch tokens,
+ * fixes mistyped blue/yellow cells, and rescues any missed classes (e.g. Slot 9 tutorials)
+ * that Gemini wrote into slotTranscript[] but forgot to copy into entries[].
+ */
+export function reconcileFromSlotTranscript(slotTranscript = [], aiEntries = []) {
+  const expandedAi = expandCompoundBatchEntries(aiEntries);
+  const reconciled = [...expandedAi];
+
+  const hasEquivalentEntry = (candidate) =>
+    reconciled.some((existing) => {
+      if (existing.day !== candidate.day || existing.startTime !== candidate.startTime) {
+        return false;
+      }
+      if (existing.subjectCode !== candidate.subjectCode) return false;
+      // Same code & slot: check if type matches or if batches overlap
+      const existingBatches = new Set(existing.batches || []);
+      if (candidate.batches.length === 0 && existingBatches.size === 0) {
+        return existing.type === candidate.type;
+      }
+      if (candidate.batches.every((b) => existingBatches.has(b))) {
+        // Upgrade existing mistyped entry if transcript clearly caught Tutorial/Lab
+        if (existing.type === 'Lecture' && candidate.type !== 'Lecture') {
+          existing.type = candidate.type;
+          existing.weight = candidate.weight;
+        }
+        return true;
+      }
+      return false;
+    });
+
+  (Array.isArray(slotTranscript) ? slotTranscript : []).forEach((slot) => {
+    if (!slot || slot.isEmpty) return;
+    const day = VALID_DAYS.find(
+      (d) => d.toLowerCase() === String(slot.day || '').trim().slice(0, 3).toLowerCase()
+    );
+    if (!day) return;
+
+    const rawText = String(slot.rawCellText || '').trim();
+    if (!rawText || /^[-—–.\s]+$/.test(rawText) || /^lunch$/i.test(rawText)) return;
+
+    const startTime = String(slot.startTime || '').trim();
+    let endTime = String(slot.endTime || '').trim();
+    const startMins = parseClockMinutes(startTime);
+    if (startMins === null) return;
+    let endMins = parseClockMinutes(endTime);
+    if (endMins === null || endMins <= startMins) {
+      const spans = Math.max(1, Number(slot.spansColumns) || 1);
+      endMins = startMins + spans * 55;
+      endTime = `${String(Math.floor(endMins / 60) % 24).padStart(2, '0')}:${String(
+        endMins % 60
+      ).padStart(2, '0')}`;
+    }
+    const durationMinutes = Math.max(30, endMins - startMins);
+
+    // Detect batch tokens P1..P8 and T1..T8
+    const pracMatches = rawText.match(/\bP[1-8]\b/gi) || [];
+    const tutMatches = rawText.match(/\bT[1-8]\b/gi) || [];
+    const batchTokens = [];
+    [...pracMatches, ...tutMatches].forEach((b) => {
+      const up = b.toUpperCase();
+      if (!batchTokens.includes(up)) batchTokens.push(up);
+    });
+
+    // Extract course codes from lines (excluding standalone batch / slot / room-only tokens)
+    const cleanedForCodes = rawText
+      .replace(/\b[PT][1-8]\b/gi, ' ')
+      .replace(/\b(?:ROOM|CR|CRC|LT)[-\s]?\d{1,4}\b/gi, ' ');
+    const codeMatches =
+      cleanedForCodes.match(/\b[A-Z]{2,5}[-\s]?\d{2,3}[A-Z]?\b/g) || [];
+    const codes = [];
+    codeMatches.forEach((rawC) => {
+      const norm = rawC.replace(/[-\s]+/g, '').toUpperCase();
+      if (norm && !codes.includes(norm)) codes.push(norm);
+    });
+    if (codes.length === 0) return;
+
+    const tint = String(slot.cellTint || '').toLowerCase();
+    const spans = Math.max(1, Number(slot.spansColumns) || 1);
+
+    let type = 'Lecture';
+    let weight = 1;
+    if (
+      pracMatches.length > 0 ||
+      tint === 'yellow' ||
+      spans >= 2 ||
+      durationMinutes >= 90
+    ) {
+      type = 'Lab';
+      weight = Math.max(2, Math.round(durationMinutes / 60));
+    } else if (
+      tutMatches.length > 0 ||
+      tint === 'blue' ||
+      /\b(?:tut|tutorial)\b|\(T\)/i.test(rawText)
+    ) {
+      type = 'Tutorial';
+      weight = durationMinutes >= 90 ? 2 : 1;
+    }
+
+    const synthesized = expandCompoundBatchEntries([
+      {
+        day,
+        startTime,
+        endTime,
+        subjectCode: codes.join(' / '),
+        subjectName: codes.join(' / '),
+        type,
+        weight,
+        batches: batchTokens,
+        room: null,
+        confidence: 'high',
+        reason: null,
+      },
+    ]);
+
+    synthesized.forEach((cand) => {
+      if (!hasEquivalentEntry(cand)) {
+        reconciled.push({
+          ...cand,
+          reason: cand.reason || 'Recovered deterministically from slotTranscript',
+        });
+      }
+    });
+  });
+
+  // Final deterministic dedupe preserving distinct batches at identical slots
+  return expandCompoundBatchEntries(reconciled);
+}
+
+function normalizeEntriesList(rawEntries) {
+  return (Array.isArray(rawEntries) ? rawEntries : [])
+    .filter((e) => e && typeof e.day === 'string' && typeof e.startTime === 'string')
+    .map((e) => {
+      const matchedDay = VALID_DAYS.find(
+        (d) => d.toLowerCase() === e.day.trim().slice(0, 3).toLowerCase()
+      );
+      if (!matchedDay) return null;
+      const rawCode = String(e.subjectCode || '').trim();
+      if (!rawCode || rawCode === '-') return null;
+      return {
+        day: matchedDay,
+        startTime: String(e.startTime).trim(),
+        endTime: String(e.endTime || '').trim(),
+        subjectCode: rawCode,
+        subjectName: String(e.subjectName || rawCode).trim(),
+        type: VALID_TYPES.includes(e.type) ? e.type : 'Lecture',
+        weight: Math.max(1, Math.min(4, Math.round(Number(e.weight) || 1))),
+        batches: normalizeBatchTokens(e.batches ?? e.batch),
+        room: e.room ? String(e.room).trim() : null,
+        confidence: VALID_CONF.includes(e.confidence) ? e.confidence : 'high',
+        reason: e.reason ? String(e.reason).trim() : null,
+      };
+    })
+    .filter(Boolean);
+}
+
 function normalizeTimetablePayload(raw) {
   const obj = raw && typeof raw === 'object' ? raw : {};
   const validFormats = ['grid', 'list', 'multi_column', 'slot_matrix', 'screenshot'];
-  const validDays = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
-  const validTypes = ['Lecture', 'Tutorial', 'Lab'];
-  const validConf = ['high', 'medium', 'low'];
+  const validPageTypes = ['day_grid', 'weekly_grid', 'course_catalog', 'batch_manifest', 'other'];
 
-  const preEntries = Array.isArray(obj.entries)
-    ? obj.entries
-        .filter((e) => e && typeof e.day === 'string' && typeof e.startTime === 'string')
-        .map((e) => {
-          const matchedDay = validDays.find(
-            (d) => d.toLowerCase() === e.day.trim().slice(0, 3).toLowerCase()
-          );
-          if (!matchedDay) return null;
-          const rawCode = String(e.subjectCode || '').trim();
-          if (!rawCode || rawCode === '-') return null;
-          return {
-            day: matchedDay,
-            startTime: String(e.startTime).trim(),
-            endTime: String(e.endTime || '').trim(),
-            subjectCode: rawCode,
-            subjectName: String(e.subjectName || rawCode).trim(),
-            type: validTypes.includes(e.type) ? e.type : 'Lecture',
-            weight: Math.max(1, Math.min(4, Math.round(Number(e.weight) || 1))),
-            batches: normalizeBatchTokens(e.batches ?? e.batch),
-            room: e.room ? String(e.room).trim() : null,
-            confidence: validConf.includes(e.confidence) ? e.confidence : 'high',
-            reason: e.reason ? String(e.reason).trim() : null,
-          };
-        })
-        .filter(Boolean)
-    : [];
+  const slotTranscript = Array.isArray(obj.slotTranscript) ? obj.slotTranscript : [];
+  const normalizedRawEntries = normalizeEntriesList(obj.entries);
+  const reconciledEntries = reconcileFromSlotTranscript(slotTranscript, normalizedRawEntries);
 
   return {
+    pageType: validPageTypes.includes(obj.pageType) ? obj.pageType : 'weekly_grid',
     detectedFormat: validFormats.includes(obj.detectedFormat) ? obj.detectedFormat : 'grid',
     semesterStart:
       typeof obj.semesterStart === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(obj.semesterStart)
@@ -243,13 +445,15 @@ function normalizeTimetablePayload(raw) {
     detectedBatchesOrSections: Array.isArray(obj.detectedBatchesOrSections)
       ? obj.detectedBatchesOrSections.filter((x) => typeof x === 'string' && x.trim())
       : [],
+    timeColumns: Array.isArray(obj.timeColumns) ? obj.timeColumns : [],
+    slotTranscript,
     subjects: Array.isArray(obj.subjects)
       ? obj.subjects
           .filter((s) => s && typeof s.code === 'string' && s.code.trim())
           .map((s) => ({
             code: s.code.trim(),
             name: String(s.name || s.code).trim(),
-            type: validTypes.includes(s.type) ? s.type : 'Lecture',
+            type: VALID_TYPES.includes(s.type) ? s.type : 'Lecture',
             weight: Math.max(1, Math.min(4, Math.round(Number(s.weight) || 1))),
             examSlot: s.examSlot ? String(s.examSlot).trim() : null,
           }))
@@ -263,7 +467,17 @@ function normalizeTimetablePayload(raw) {
             examSlot: c.examSlot ? String(c.examSlot).trim() : null,
           }))
       : [],
-    entries: expandCompoundBatchEntries(preEntries),
+    expectedManifest: Array.isArray(obj.expectedManifest)
+      ? obj.expectedManifest
+          .filter((m) => m && typeof m.code === 'string' && m.code.trim())
+          .map((m) => ({
+            code: m.code.replace(/\s+/g, '').toUpperCase(),
+            name: String(m.name || m.code).trim(),
+            type: VALID_TYPES.includes(m.type) ? m.type : 'Tutorial',
+            batches: normalizeBatchTokens(m.batches ?? m.batch),
+          }))
+      : [],
+    entries: reconciledEntries,
     warnings: Array.isArray(obj.warnings)
       ? obj.warnings.filter((w) => typeof w === 'string' && w.trim())
       : [],
@@ -334,7 +548,13 @@ export default async function handler(req, res) {
     });
   }
 
-  const pages = Array.isArray(body?.pages) ? body.pages : [];
+  const mode = body?.mode === 'audit' ? 'audit' : 'extract';
+  const rawPages = Array.isArray(body?.pages)
+    ? body.pages
+    : body?.page && typeof body.page === 'object'
+    ? [body.page]
+    : [];
+
   const section = typeof body?.section === 'string' ? body.section.trim().slice(0, 60) : '';
   const practicalBatch =
     typeof body?.practicalBatch === 'string' ? body.practicalBatch.trim().slice(0, 60) : '';
@@ -343,29 +563,58 @@ export default async function handler(req, res) {
   const legacyFilter =
     typeof body?.studentFilter === 'string' ? body.studentFilter.trim().slice(0, 120) : '';
 
-  if (pages.length === 0) {
+  if (rawPages.length === 0) {
     return sendJson(res, 400, { error: 'At least 1 timetable page or image is required.' });
   }
 
-  if (pages.length > MAX_PAGES) {
+  if (rawPages.length > MAX_PAGES) {
     return sendJson(res, 400, {
-      error: `Too many pages selected (${pages.length}). Maximum ${MAX_PAGES} pages per request.`,
+      error: `Too many pages selected (${rawPages.length}). Maximum ${MAX_PAGES} pages per request.`,
     });
   }
 
   const targetSectionHint = section || legacyFilter;
   const userParts = [];
-  userParts.push({
-    text: targetSectionHint
-      ? `Extract the weekly Mon-Sat timetable for TARGET SECTION "${targetSectionHint}" from the attached ${pages.length} page(s), plus any courseCatalog[] mappings. IMPORTANT: Within that section row, extract EVERY Lecture, Practical/Lab, and Tutorial cell across ALL batches (e.g. P1, P2, T1, T2) and tag each entry with its exact batches[] array (splitting slash-paired cells like "CSLA103 / ECLA101" over "P1 / P2" into TWO separate entries with batches: ["P1"] and ["P2"]). Keep [] for common section lectures. Exclude other sections.${
-          practicalBatch || tutorialBatch
-            ? ` (Student prefers Practical=${practicalBatch || 'All'}, Tutorial=${tutorialBatch || 'All'} — still include all section batches tagged accurately in batches[] so interactive batch switching works.)`
-            : ''
-        }`
-      : `Extract the complete weekly Mon-Sat timetable and courseCatalog[] mappings from the attached ${pages.length} page(s). Tag every Lab and Tutorial entry with its exact batches[] array (splitting slash-paired cells into separate entries with positional batches), and use batches: [] for common lectures. List detected sections/batches in detectedBatchesOrSections.`,
-  });
 
-  for (const page of pages) {
+  if (mode === 'audit') {
+    const missingItems = Array.isArray(body?.missingItems) ? body.missingItems : [];
+    const existingEntries = Array.isArray(body?.existingEntries) ? body.existingEntries : [];
+    userParts.push({
+      text: `AUDIT PASS FOR TARGET SECTION "${targetSectionHint || 'ALL'}":
+In the first extraction pass, these expected classes from the timetable index were NOT found:
+${JSON.stringify(missingItems, null, 2)}
+
+Existing extracted entries (for context so you know which slots already succeeded):
+${JSON.stringify(
+  existingEntries.map((e) => ({
+    day: e.day,
+    startTime: e.startTime,
+    endTime: e.endTime,
+    code: e.subjectCode,
+    type: e.type,
+    batches: e.batches,
+  }))
+)}
+
+Carefully inspect EVERY column (Slots 1 through 9, especially pale-blue Tutorial cells and rightmost Slot 9 / 17:00–17:55) of the "${targetSectionHint || 'target'}" row on these attached pages and return ONLY the missing entries with exact day, 24-hour start/end time, type, weight, and batches.`,
+    });
+  } else {
+    userParts.push({
+      text: targetSectionHint
+        ? `Extract the timetable for TARGET SECTION "${targetSectionHint}" from the attached ${rawPages.length} page(s), OR courseCatalog[] / expectedManifest[] if this is a reference/index page.
+CRITICAL INSTRUCTIONS:
+1. If this is a day_grid or weekly_grid page, first transcribe timeColumns[] and EVERY SINGLE column (left-to-right through the final rightmost column, including Slot 9 / 17:00–17:55) for the "${targetSectionHint}" row into slotTranscript[].
+2. Extract EVERY Lecture, Practical/Lab, and Tutorial cell across ALL batches in "${targetSectionHint}" (e.g. P1, P2, T1, T2) tagged in batches[] — do NOT omit pale-blue tutorial cells or rightmost columns.
+3. Exclude other sections.${
+            practicalBatch || tutorialBatch
+              ? ` (Student prefers Practical=${practicalBatch || 'All'}, Tutorial=${tutorialBatch || 'All'} — still include all batches within "${targetSectionHint}" tagged in batches[] so live switching works.)`
+              : ''
+          }`
+        : `Classify this page and extract slotTranscript[] + entries[] (or courseCatalog[] / expectedManifest[] if index/catalog page). Transcribe every column left-to-right including rightmost columns and pale-blue tutorials, tagging every Lab/Tutorial with batches[].`,
+    });
+  }
+
+  for (const page of rawPages) {
     const pageNo = Number(page?.pageNumber) || 1;
     const base64Data = typeof page?.imageBase64 === 'string'
       ? page.imageBase64.replace(/^data:[^;]+;base64,/, '').trim()
@@ -374,8 +623,12 @@ export default async function handler(req, res) {
       typeof page?.mimeType === 'string' && page.mimeType.startsWith('image/')
         ? page.mimeType
         : 'image/jpeg';
+    const isLikelyScanned = Boolean(page?.isLikelyScanned);
+    // Image-First Guardrail: NEVER inject noisy OCR text hints for scanned pages
     const extractedText =
-      typeof page?.extractedText === 'string' ? page.extractedText.trim().slice(0, 8000) : '';
+      !isLikelyScanned && typeof page?.extractedText === 'string'
+        ? page.extractedText.trim().slice(0, 8000)
+        : '';
 
     if (!base64Data) {
       return sendJson(res, 400, {
@@ -386,8 +639,8 @@ export default async function handler(req, res) {
     userParts.push({
       text: `--- PAGE ${pageNo} IMAGE ---${
         extractedText
-          ? `\nSupplementary PDF text hint for Page ${pageNo} (use to avoid code/title OCR typos):\n${extractedText}`
-          : ''
+          ? `\nSupplementary PDF text hint for Page ${pageNo}:\n${extractedText}`
+          : '\n(Read strictly from the attached high-resolution image.)'
       }`,
     });
     userParts.push({
@@ -415,7 +668,7 @@ export default async function handler(req, res) {
       },
       body: JSON.stringify({
         systemInstruction: {
-          parts: [{ text: UNIVERSAL_TIMETABLE_SYSTEM_PROMPT }],
+          parts: [{ text: mode === 'audit' ? AUDIT_SYSTEM_PROMPT : EXTRACT_SYSTEM_PROMPT }],
         },
         contents: [
           {
@@ -424,7 +677,7 @@ export default async function handler(req, res) {
           },
         ],
         generationConfig: {
-          temperature: 0.1,
+          temperature: 0.0,
           maxOutputTokens: 8192,
           responseMimeType: 'application/json',
         },
@@ -473,7 +726,23 @@ export default async function handler(req, res) {
       });
     }
 
-    const parsed = JSON.parse(stripJsonFences(rawText));
+    const parsed = safeParseGeminiJson(rawText);
+
+    if (mode === 'audit') {
+      const slotTranscript = Array.isArray(parsed.slotTranscript) ? parsed.slotTranscript : [];
+      const rawRecovered = normalizeEntriesList(
+        parsed.recoveredEntries || parsed.entries || []
+      );
+      const recoveredEntries = reconcileFromSlotTranscript(slotTranscript, rawRecovered);
+      return sendJson(res, 200, {
+        recoveredEntries,
+        slotTranscript,
+        warnings: Array.isArray(parsed.warnings)
+          ? parsed.warnings.filter((w) => typeof w === 'string' && w.trim())
+          : [],
+      });
+    }
+
     return sendJson(res, 200, normalizeTimetablePayload(parsed));
   } catch (err) {
     console.error('[parse-timetable] Exception:', err?.message || err);
