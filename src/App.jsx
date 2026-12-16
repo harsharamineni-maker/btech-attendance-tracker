@@ -25,6 +25,7 @@ import ExtraClassModal from './components/dashboard/ExtraClassModal';
 import FooterBadge from './components/ui/FooterBadge';
 import AmbientLightPools from './components/ui/AmbientLightPools';
 import NoticesDrawer from './components/notices/NoticesDrawer';
+import InteractiveTour from './components/InteractiveTour';
 
 const WhatIfSimulator = lazy(() => import('./components/simulator/WhatIfSimulator'));
 const CalendarHistory = lazy(() => import('./components/calendar/CalendarHistory'));
@@ -61,10 +62,10 @@ import {
 import { buildDemoBTechState } from './data/demoSchedule';
 
 const BASE_TABS = [
-  { id: 'dashboard', label: 'Dashboard', mobileLabel: 'Home', icon: LayoutDashboard },
-  { id: 'simulator', label: 'What-If Simulator', mobileLabel: 'What-If', icon: Sliders },
-  { id: 'calendar', label: 'Calendar & Stats', mobileLabel: 'Calendar', icon: CalendarDays },
-  { id: 'settings', label: 'Settings', mobileLabel: 'Settings', icon: Settings },
+  { id: 'dashboard', label: 'Dashboard', mobileLabel: 'Home', icon: LayoutDashboard, tourId: 'nav-dashboard' },
+  { id: 'simulator', label: 'What-If Simulator', mobileLabel: 'What-If', icon: Sliders, tourId: 'nav-whatif' },
+  { id: 'calendar', label: 'Calendar & Stats', mobileLabel: 'Calendar', icon: CalendarDays, tourId: 'nav-calendar' },
+  { id: 'settings', label: 'Settings', mobileLabel: 'Settings', icon: Settings, tourId: 'nav-settings' },
 ];
 
 const ADMIN_UID = import.meta.env.VITE_ADMIN_UID || '';
@@ -102,10 +103,15 @@ export default function App() {
   const [allNotices, setAllNotices] = useState([]);
   const [toast, setToast] = useState(null);
   const [orbPulseKey, setOrbPulseKey] = useState(0);
+  const [tourOpen, setTourOpen] = useState(false);
+  const [tourStepId, setTourStepId] = useState(null);
 
   const cloudHydratedRef = useRef(false);
   const debounceTimerRef = useRef(null);
   const toastTimerRef = useRef(null);
+  const tourOpenRef = useRef(false);
+  tourOpenRef.current = tourOpen;
+  const lastTourAttendanceRevertRef = useRef(null);
   const stateRef = useRef(state);
   stateRef.current = state;
 
@@ -119,10 +125,18 @@ export default function App() {
     const resolvedLabel = typeof actionLabel === 'function' ? '↺ Undo' : actionLabel;
     const resolvedFn = typeof actionLabel === 'function' ? actionLabel : onAction;
     setToast({ id, message, tone, actionLabel: resolvedLabel, onAction: resolvedFn });
+    const duration = resolvedFn ? (tourOpenRef.current ? 20000 : 6000) : 3400;
     toastTimerRef.current = setTimeout(() => {
       setToast((curr) => (curr && curr.id === id ? null : curr));
-    }, resolvedFn ? 6000 : 3400);
+    }, duration);
   }, []);
+
+  useEffect(() => {
+    if (tourStepId === 'undo' && toastTimerRef.current) {
+      clearTimeout(toastTimerRef.current);
+      toastTimerRef.current = null;
+    }
+  }, [tourStepId]);
 
   useEffect(() => {
     if (typeof window === 'undefined') return;
@@ -346,6 +360,9 @@ export default function App() {
 
     setUser(null);
     setLocalPreviewMode(false);
+    setTourOpen(false);
+    setTourStepId(null);
+    lastTourAttendanceRevertRef.current = null;
     setState(createInitialState());
     setActiveTab('dashboard');
     setSyncStatus('idle');
@@ -469,6 +486,18 @@ export default function App() {
   };
 
   const handleLogScheduledClass = (dateIso, ttEntry, subject, weight, newStatus) => {
+    const currDayLogs = stateRef.current.logs?.[dateIso] || [];
+    const prevIdx = currDayLogs.findIndex(
+      (l) =>
+        !l.isExtra &&
+        (l.timetableEntryId === ttEntry.id ||
+          (l.slotId === ttEntry.slotId && l.subjectId === ttEntry.subjectId))
+    );
+    const prevSnapshot = prevIdx !== -1 ? { ...currDayLogs[prevIdx] } : null;
+    const targetLogId = prevSnapshot
+      ? prevSnapshot.id
+      : `log_${dateIso}_${ttEntry.id}_${Date.now()}`;
+
     setOrbPulseKey((k) => k + 1);
     setState((prev) => {
       const dayLogs = [...(prev.logs[dateIso] || [])];
@@ -482,19 +511,17 @@ export default function App() {
       if (newStatus === null) {
         if (existingIdx !== -1) dayLogs.splice(existingIdx, 1);
       } else {
+        const nowMs = Date.now();
         const entryObj = {
-          id:
-            existingIdx !== -1
-              ? dayLogs[existingIdx].id
-              : `log_${dateIso}_${ttEntry.id}_${Date.now()}`,
+          id: existingIdx !== -1 ? dayLogs[existingIdx].id : targetLogId,
           timetableEntryId: ttEntry.id,
           subjectId: subject.id,
           slotId: ttEntry.slotId,
           weight,
           status: newStatus,
           isExtra: false,
-          createdAt: Date.now(),
-          timestamp: Date.now(),
+          createdAt: nowMs,
+          timestamp: nowMs,
         };
         if (existingIdx !== -1) dayLogs[existingIdx] = entryObj;
         else dayLogs.push(entryObj);
@@ -508,6 +535,38 @@ export default function App() {
         },
       };
     });
+
+    if (newStatus !== null) {
+      const undoFn = () => {
+        setOrbPulseKey((k) => k + 1);
+        setState((prev) => {
+          const dayLogs = [...(prev.logs[dateIso] || [])].filter((l) => l.id !== targetLogId);
+          if (prevSnapshot) {
+            dayLogs.push(prevSnapshot);
+          }
+          return {
+            ...prev,
+            logs: { ...prev.logs, [dateIso]: dayLogs },
+          };
+        });
+        setToast(null);
+      };
+      lastTourAttendanceRevertRef.current = undoFn;
+      const statusLabel =
+        newStatus === 'present'
+          ? 'Present'
+          : newStatus === 'absent'
+          ? 'Absent'
+          : newStatus === 'od'
+          ? 'OD'
+          : 'Cancelled';
+      showToast(
+        `Marked ${statusLabel} · ${subject.code} (${weight}h)`,
+        'info',
+        '↺ Undo',
+        undoFn
+      );
+    }
   };
 
   const handleQuickLogSubject = useCallback(
@@ -585,21 +644,23 @@ export default function App() {
       });
 
       const statusLabel = status === 'present' ? 'Present' : 'Absent';
+      const undoFn = () => {
+        setOrbPulseKey((k) => k + 1);
+        setState((prev) => ({
+          ...prev,
+          logs: {
+            ...prev.logs,
+            [todayIso]: (prev.logs[todayIso] || []).filter((l) => l.id !== newLogId),
+          },
+        }));
+        setToast(null);
+      };
+      lastTourAttendanceRevertRef.current = undoFn;
       showToast(
         `Marked ${statusLabel} · ${subject.code} (+${usedWeight}h)`,
         'info',
         '↺ Undo',
-        () => {
-          setOrbPulseKey((k) => k + 1);
-          setState((prev) => ({
-            ...prev,
-            logs: {
-              ...prev.logs,
-              [todayIso]: (prev.logs[todayIso] || []).filter((l) => l.id !== newLogId),
-            },
-          }));
-          setToast(null);
-        }
+        undoFn
       );
     },
     [todayIso, showToast]
@@ -768,7 +829,22 @@ export default function App() {
     if (user?.displayName && !demoState.profile.studentName) {
       demoState.profile.studentName = user.displayName;
     }
-    setState(demoState);
+    setState((prev) => {
+      const isBrandNewCompletion =
+        !prev.profile?.onboardingCompleted &&
+        prev.profile?.tourStatus === undefined;
+      return {
+        ...demoState,
+        profile: {
+          ...demoState.profile,
+          ...(isBrandNewCompletion
+            ? { tourStatus: 'pending' }
+            : prev.profile?.tourStatus
+            ? { tourStatus: prev.profile.tourStatus }
+            : {}),
+        },
+      };
+    });
     setActiveTab('dashboard');
     setOrbPulseKey((k) => k + 1);
     showToast('Loaded demo B.Tech CSE schedule!');
@@ -808,7 +884,22 @@ export default function App() {
           initialState={state}
           user={user}
           onComplete={(completedState) => {
-            setState(completedState);
+            setState((prev) => {
+              const isBrandNewCompletion =
+                !prev.profile?.onboardingCompleted &&
+                prev.profile?.tourStatus === undefined;
+              return {
+                ...completedState,
+                profile: {
+                  ...completedState.profile,
+                  ...(isBrandNewCompletion
+                    ? { tourStatus: 'pending' }
+                    : prev.profile?.tourStatus
+                    ? { tourStatus: prev.profile.tourStatus }
+                    : {}),
+                },
+              };
+            });
             setActiveTab('dashboard');
           }}
           onLoadDemo={handleLoadDemo}
@@ -1021,6 +1112,7 @@ export default function App() {
                         <button
                           key={tab.id}
                           type="button"
+                          data-tour={tab.tourId || undefined}
                           onClick={() => setActiveTab(tab.id)}
                           className={`relative inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-semibold whitespace-nowrap transition-colors cursor-pointer ${
                             isActive
@@ -1042,9 +1134,10 @@ export default function App() {
                     })}
                   </nav>
 
-                  {user && (
+                  {(user || localPreviewMode) && (
                     <button
                       type="button"
+                      data-tour="notices-bell"
                       onClick={() => setNoticesOpen(true)}
                       className="relative glass-liquid-pill inline-flex items-center justify-center w-8 h-8 rounded-full text-[#161A11] hover:border-[#3F4F24]/50 cursor-pointer shrink-0"
                       title="Notices & Announcements"
@@ -1108,9 +1201,10 @@ export default function App() {
                 </div>
 
                 <div className="relative flex items-center gap-2 shrink-0">
-                  {user && (
+                  {(user || localPreviewMode) && (
                     <button
                       type="button"
+                      data-tour="notices-bell"
                       onClick={() => {
                         setMobileProfileOpen(false);
                         setNoticesOpen(true);
@@ -1329,6 +1423,11 @@ export default function App() {
                   onResetOnboarding={handleResetOnboarding}
                   onSignOut={handleSignOut}
                   onShowToast={showToast}
+                  onReplayTour={() => {
+                    setNoticesOpen(false);
+                    setActiveTab('dashboard');
+                    setTourOpen(true);
+                  }}
                   onTestReminder={() =>
                     triggerNotification(
                       'Attendance Reminder',
@@ -1399,6 +1498,7 @@ export default function App() {
                   <motion.button
                     key={tab.id}
                     type="button"
+                    data-tour={tab.tourId || undefined}
                     whileTap={{ scale: 0.94 }}
                     onClick={() => setActiveTab(tab.id)}
                     className={`relative min-h-[48px] flex flex-col items-center justify-center gap-0.5 py-1.5 px-1 rounded-[20px] transition-colors cursor-pointer ${
@@ -1439,6 +1539,51 @@ export default function App() {
         )}
       </AnimatePresence>
 
+      {/* Student Interactive Anime Mascot Tour */}
+      <InteractiveTour
+        showWelcome={Boolean(
+          (user || localPreviewMode) &&
+            state.profile.onboardingCompleted &&
+            activeTab === 'dashboard' &&
+            state.profile.tourStatus === 'pending' &&
+            !tourOpen &&
+            !noticesOpen &&
+            !extraModalDate
+        )}
+        isOpen={tourOpen}
+        onStartTour={() => setTourOpen(true)}
+        onSkipTour={() => {
+          setTourOpen(false);
+          setTourStepId(null);
+          setState((prev) => ({
+            ...prev,
+            profile: {
+              ...prev.profile,
+              tourStatus:
+                prev.profile?.tourStatus === 'completed' ? 'completed' : 'skipped',
+            },
+          }));
+        }}
+        onCompleteTour={() => {
+          setTourOpen(false);
+          setTourStepId(null);
+          setState((prev) => ({
+            ...prev,
+            profile: {
+              ...prev.profile,
+              tourStatus: 'completed',
+            },
+          }));
+          showToast('Tour completed! Replay anytime from Settings.');
+        }}
+        onCloseNotices={() => setNoticesOpen(false)}
+        onRevertTourAttendance={() => {
+          lastTourAttendanceRevertRef.current?.();
+          lastTourAttendanceRevertRef.current = null;
+        }}
+        onStepChange={setTourStepId}
+      />
+
       {/* 6-Second Floating Liquid Glass Undo / Redo Toast (portaled to document.body) */}
       {typeof document !== 'undefined' &&
         createPortal(
@@ -1466,6 +1611,9 @@ export default function App() {
                   {toast.onAction && (
                     <motion.button
                       type="button"
+                      data-tour={
+                        toast.actionLabel?.includes('Undo') ? 'undo-action' : undefined
+                      }
                       whileTap={{ scale: 0.93 }}
                       onClick={toast.onAction}
                       className="glass-jewel-olive px-3 py-1 rounded-full text-[11px] font-semibold cursor-pointer"

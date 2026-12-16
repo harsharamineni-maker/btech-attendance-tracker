@@ -218,6 +218,17 @@ export default function WhatIfSimulator({ state, baselineSummary }) {
 
   const simLowest = simulatedSummary.lowestSubject;
 
+  const firstUpcomingSkipKey = useMemo(() => {
+    for (const dayObj of upcomingDays) {
+      for (const ttEntry of dayObj.entries) {
+        if (subjectMap[ttEntry.subjectId]) {
+          return `${dayObj.dateIso}_${ttEntry.id}`;
+        }
+      }
+    }
+    return null;
+  }, [upcomingDays, subjectMap]);
+
   return (
     <div className="flex flex-col gap-5 sm:gap-6">
       {/* Top Subject-Wise Drop Warning / Safe Banner */}
@@ -544,6 +555,11 @@ export default function WhatIfSimulator({ state, baselineSummary }) {
                             </button>
                             <button
                               type="button"
+                              data-tour={
+                                `${dayObj.dateIso}_${ttEntry.id}` === firstUpcomingSkipKey
+                                  ? 'whatif-skip-btn'
+                                  : undefined
+                              }
                               onClick={() =>
                                 toggleClassAction(dayObj.dateIso, ttEntry.id, 'skip')
                               }

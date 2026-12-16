@@ -49,6 +49,7 @@ export default function StatusPillGroup({
   currentStatus,
   onSelect,
   compact = false,
+  tourPresentTarget = false,
 }) {
   return (
     <div className="grid grid-cols-4 sm:inline-flex sm:flex-wrap items-center gap-1.5 w-full sm:w-auto sm:p-1 sm:rounded-full sm:glass-liquid-inset">
@@ -59,6 +60,7 @@ export default function StatusPillGroup({
           <motion.button
             key={opt.id}
             type="button"
+            data-tour={tourPresentTarget && opt.id === 'present' ? 'today-present-btn' : undefined}
             whileTap={{ scale: 0.95 }}
             whileHover={{ y: -1, scale: 1.02 }}
             transition={{ type: 'spring', stiffness: 450, damping: 20 }}

@@ -10,6 +10,7 @@ export default function TiltCard({
   children,
   className = '',
   maxTilt = 5,
+  ...rest
 }) {
   const cardRef = useRef(null);
   const rafRef = useRef(0);
@@ -92,6 +93,7 @@ export default function TiltCard({
   return (
     <div
       ref={cardRef}
+      {...rest}
       style={
         canHoverTilt
           ? {

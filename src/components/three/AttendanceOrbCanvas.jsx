@@ -714,7 +714,7 @@ export default function AttendanceOrbCanvas({
               <span className="hidden sm:inline">All Subjects</span>
             </button>
 
-            {satellites.map((sat) => {
+            {satellites.map((sat, idx) => {
               const active = selectedSubjectId === sat.id;
               const dotColor = getPillDotColor(sat);
               const shortType = getTypeShort(sat.type);
@@ -723,6 +723,7 @@ export default function AttendanceOrbCanvas({
                 <button
                   key={sat.id}
                   type="button"
+                  data-tour={idx === 0 ? 'astrolabe-subject-pill' : undefined}
                   onClick={() => onSelectSubject(active ? null : sat.id)}
                   className={`shrink-0 snap-start min-h-[36px] inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-full text-[11px] font-mono-num font-semibold border transition-all cursor-pointer whitespace-nowrap ${
                     active

@@ -90,6 +90,11 @@ export default function DashboardView({
           (l.slotId === ttEntry.slotId && l.subjectId === ttEntry.subjectId))
     );
 
+  const firstUnmarkedTodayId =
+    !isBeforeSemesterStart && !isAfterSemesterEnd && !todayHoliday
+      ? todaySchedule.find((entry) => !findTodayLogForEntry(entry))?.id || null
+      : null;
+
   // Build satellites array for the 3D Astrolabe (include type & weight for differentiation)
   const satellites = useMemo(
     () =>
@@ -665,6 +670,7 @@ export default function DashboardView({
 
                   <StatusPillGroup
                     currentStatus={existingLog?.status || null}
+                    tourPresentTarget={ttEntry.id === firstUnmarkedTodayId}
                     onSelect={(newStatus) =>
                       onLogScheduledClass(todayIso, ttEntry, sub, weight, newStatus)
                     }
@@ -758,11 +764,12 @@ export default function DashboardView({
           </div>
         ) : (
           <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3.5 sm:gap-4">
-            {filteredSubjects.map((subject) => (
+            {filteredSubjects.map((subject, idx) => (
               <SubjectCard
                 key={subject.id}
                 subject={subject}
                 stats={subjectSummary.subjectStatsMap[subject.id]}
+                isFirstCard={idx === 0}
                 isInspected={inspectedSubjectId === subject.id}
                 hasUndoHistory={Boolean(subjectHasLogsMap[subject.id])}
                 onInspect3D={handleInspectSubject}

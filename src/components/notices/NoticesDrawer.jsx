@@ -128,6 +128,7 @@ export default function NoticesDrawer({
             <div className="absolute inset-0" onClick={onClose} aria-hidden="true" />
 
             <motion.aside
+              data-tour="notices-drawer"
               initial={{ opacity: 0, scale: 0.96, y: 24 }}
               animate={{ opacity: 1, scale: 1, y: 0 }}
               exit={{ opacity: 0, scale: 0.96, y: 24 }}

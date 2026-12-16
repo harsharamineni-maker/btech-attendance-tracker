@@ -15,6 +15,8 @@ import {
   Cloud,
   Palmtree,
   Gauge,
+  Sparkles,
+  FileUp,
 } from 'lucide-react';
 import { AnimatePresence } from 'framer-motion';
 import WeeklyTimetableBuilder from '../timetable/WeeklyTimetableBuilder';
@@ -41,6 +43,7 @@ export default function SettingsPanel({
   onSignOut,
   onShowToast,
   onTestReminder,
+  onReplayTour = null,
 }) {
   const fileInputRef = useRef(null);
   const [newSubName, setNewSubName] = useState('');
@@ -499,6 +502,17 @@ export default function SettingsPanel({
                 <RotateCcw className="w-3.5 h-3.5" />
                 <span>Reset & Re-run Onboarding</span>
               </button>
+
+              {onReplayTour && (
+                <button
+                  type="button"
+                  onClick={onReplayTour}
+                  className="w-full sm:w-auto inline-flex items-center justify-center gap-1.5 px-4 py-2.5 sm:py-2 rounded-xl bg-[#4F5D2F]/12 border border-[#4F5D2F]/35 text-xs font-semibold text-[#3A4620] hover:bg-[#4F5D2F]/20 cursor-pointer"
+                >
+                  <Sparkles className="w-3.5 h-3.5 text-[#4F5D2F]" />
+                  <span>Replay Interactive Tour</span>
+                </button>
+              )}
             </div>
           </section>
 
@@ -904,9 +918,34 @@ export default function SettingsPanel({
 
       {/* Edit Weekly Timetable */}
       <section className="editorial-card rounded-3xl p-5 sm:p-6 space-y-4">
-        <h2 className="font-display text-xl font-semibold text-[#1F2418]">
-          Edit Weekly Timetable
-        </h2>
+        <div className="flex flex-wrap items-center justify-between gap-2.5">
+          <h2 className="font-display text-xl font-semibold text-[#1F2418]">
+            Edit Weekly Timetable
+          </h2>
+          <div
+            data-tour="settings-tour-replay"
+            className="flex flex-wrap items-center gap-2"
+          >
+            <button
+              type="button"
+              onClick={() => setShowPdfDetector(true)}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-[#4F5D2F]/12 border border-[#4F5D2F]/35 text-xs font-semibold text-[#3A4620] hover:bg-[#4F5D2F]/20 cursor-pointer"
+            >
+              <FileUp className="w-3.5 h-3.5 text-[#4F5D2F]" />
+              <span>AI Import</span>
+            </button>
+            {onReplayTour && (
+              <button
+                type="button"
+                onClick={onReplayTour}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-[#4F5D2F] text-[#FAF7F0] text-xs font-semibold hover:bg-[#3A4620] cursor-pointer"
+              >
+                <Sparkles className="w-3.5 h-3.5" />
+                <span>Replay Interactive Tour</span>
+              </button>
+            )}
+          </div>
+        </div>
         <WeeklyTimetableBuilder
           subjects={state.subjects}
           timeSlots={state.timeSlots}

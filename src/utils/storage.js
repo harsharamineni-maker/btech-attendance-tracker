@@ -75,9 +75,19 @@ export function normalizeTrackerState(parsed) {
     normalizedTimetable[day] = normalizeDaySlots(rawTimetable[day], resolvedTimeSlots);
   });
 
+  const rawTourStatus = parsed.profile?.tourStatus;
+  const resolvedProfile = { ...base.profile, ...(parsed.profile || {}) };
+  if (
+    rawTourStatus !== 'pending' &&
+    rawTourStatus !== 'completed' &&
+    rawTourStatus !== 'skipped'
+  ) {
+    delete resolvedProfile.tourStatus;
+  }
+
   return {
     ...base,
-    profile: { ...base.profile, ...(parsed.profile || {}) },
+    profile: resolvedProfile,
     timetable: normalizedTimetable,
     notifications: { ...base.notifications, ...(parsed.notifications || {}) },
     subjects: Array.isArray(parsed.subjects) ? parsed.subjects : base.subjects,

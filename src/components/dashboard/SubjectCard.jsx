@@ -7,6 +7,7 @@ import { STATUS_COLORS } from '../../utils/attendanceMath';
 function SubjectCard({
   subject,
   stats,
+  isFirstCard = false,
   isInspected = false,
   hasUndoHistory = false,
   onInspect3D = null,
@@ -58,6 +59,7 @@ function SubjectCard({
 
   return (
     <TiltCard
+      data-tour={isFirstCard ? 'subject-ledger-card' : undefined}
       className={`rounded-[20px] sm:rounded-[22px] p-4 sm:p-5 flex flex-col justify-between gap-3 sm:gap-4 ${
         isInspected ? 'ring-2 ring-[#3F4F24]/55' : ''
       }`}
@@ -247,6 +249,7 @@ function SubjectCard({
         <div className="flex items-center gap-2 shrink-0">
           <motion.button
             type="button"
+            data-tour={isFirstCard ? 'subject-card-present-btn' : undefined}
             whileTap={{ scale: 0.94 }}
             whileHover={{ y: -1 }}
             transition={{ type: 'spring', stiffness: 420, damping: 22 }}
@@ -262,6 +265,7 @@ function SubjectCard({
           </motion.button>
           <motion.button
             type="button"
+            data-tour={isFirstCard ? 'subject-card-present-btn' : undefined}
             whileTap={{ scale: 0.94 }}
             whileHover={{ y: -1 }}
             transition={{ type: 'spring', stiffness: 420, damping: 22 }}

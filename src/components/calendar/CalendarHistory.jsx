@@ -152,6 +152,20 @@ export default function CalendarHistory({
 
   const targetPct = Number(state.profile.targetPercentage) || 75;
 
+  const tourCalendarDayIso = useMemo(() => {
+    let firstInSem = null;
+    for (const cell of calendarCells) {
+      if (!cell) continue;
+      if (!isWithinSemester(cell.iso, state.profile)) continue;
+      if (!firstInSem) firstInSem = cell.iso;
+      const info = getEffectiveDayInfo(cell.iso, state);
+      if (!info.holiday && info.slots && info.slots.length > 0) {
+        return cell.iso;
+      }
+    }
+    return firstInSem;
+  }, [calendarCells, state]);
+
   return (
     <div className="space-y-6">
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
@@ -225,6 +239,7 @@ export default function CalendarHistory({
                 <button
                   key={cell.iso}
                   type="button"
+                  data-tour={cell.iso === tourCalendarDayIso ? 'calendar-active-day' : undefined}
                   onClick={() => setSelectedDate(cell.iso)}
                   title={
                     dayOverride
