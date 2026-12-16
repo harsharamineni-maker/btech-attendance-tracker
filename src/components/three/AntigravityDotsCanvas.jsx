@@ -133,11 +133,11 @@ export default function AntigravityDotsCanvas({ className = '' }) {
         const dist = Math.hypot(dx, dy);
 
         if (dist >= influenceR || dist < 0.001) {
-          // Outside R: faint micro-dots
+          // Outside R: faint micro-dots (softened ~55% for crisp hero typography contrast)
           ctx.beginPath();
-          ctx.arc(px, py, 1.1, 0, Math.PI * 2);
+          ctx.arc(px, py, 1.05, 0, Math.PI * 2);
           ctx.fillStyle = '#5C6152';
-          ctx.globalAlpha = 0.15;
+          ctx.globalAlpha = 0.07;
           ctx.fill();
           continue;
         }
@@ -156,9 +156,9 @@ export default function AntigravityDotsCanvas({ className = '' }) {
 
         if (dashLen < 2.2) {
           ctx.beginPath();
-          ctx.arc(rx, ry, 1.2, 0, Math.PI * 2);
+          ctx.arc(rx, ry, 1.15, 0, Math.PI * 2);
           ctx.fillStyle = p.color;
-          ctx.globalAlpha = 0.22 + norm * 0.28;
+          ctx.globalAlpha = 0.1 + norm * 0.12;
           ctx.fill();
         } else {
           const half = dashLen * 0.5;
@@ -169,8 +169,8 @@ export default function AntigravityDotsCanvas({ className = '' }) {
           ctx.lineTo(rx + cos * half, ry + sin * half);
           ctx.strokeStyle = p.color;
           ctx.lineCap = 'round';
-          ctx.lineWidth = 1.5 + ringProfile * 0.9;
-          ctx.globalAlpha = 0.24 + ringProfile * 0.56;
+          ctx.lineWidth = 1.4 + ringProfile * 0.85;
+          ctx.globalAlpha = 0.11 + ringProfile * 0.25;
           ctx.stroke();
         }
       }

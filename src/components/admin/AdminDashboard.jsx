@@ -1,27 +1,29 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
-import { motion, AnimatePresence } from 'framer-motion';
-import ModalPortal from '../ui/ModalPortal';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { AnimatePresence } from 'framer-motion';
 import {
-  Users,
   AlertTriangle,
-  CheckCircle2,
-  Search,
-  Download,
-  RefreshCw,
-  ArrowUpDown,
-  X,
-  BookOpen,
-  ShieldCheck,
-  Copy,
-  Check,
-  Info,
-  Database,
-  Trash2,
-  Megaphone,
-  Pin,
-  Pencil,
-  Send,
+  ArrowRight,
+  Building2,
   CalendarPlus,
+  Check,
+  CheckCircle2,
+  Copy,
+  Database,
+  Download,
+  Flame,
+  GraduationCap,
+  Info,
+  LayoutGrid,
+  Megaphone,
+  Pencil,
+  Pin,
+  RefreshCw,
+  Search,
+  Send,
+  ShieldCheck,
+  Trash2,
+  Users,
+  X,
 } from 'lucide-react';
 import {
   collection,
@@ -33,8 +35,8 @@ import {
   setDoc,
 } from 'firebase/firestore';
 import { db } from '../../firebase';
-import { getSubjectWiseSummary, STATUS_COLORS } from '../../utils/attendanceMath';
-import { addDays, formatPrettyDate, getTodayLocal } from '../../utils/dateUtils';
+import { STATUS_COLORS } from '../../utils/attendanceMath';
+import { addDays, getTodayLocal } from '../../utils/dateUtils';
 import {
   createNotice,
   deleteNotice,
@@ -44,31 +46,296 @@ import {
   NOTICE_PRIORITIES,
   updateNotice,
 } from '../../utils/noticesService';
+import {
+  buildVnitBranchSummary,
+  exportStudentsToCsv,
+  formatLastActiveLabel,
+  normalizeStudentRecord,
+} from '../../utils/adminAnalytics';
+import { getBranchMeta, VNIT_S2027_BRANCHES } from '../../data/vnitS2027Preset';
+import StudentDetailDrawer from './StudentDetailDrawer';
 
-function parseLastUpdatedMs(val) {
-  if (!val) return 0;
-  if (typeof val?.toMillis === 'function') return val.toMillis();
-  if (typeof val?.seconds === 'number') return val.seconds * 1000;
-  const parsed = Date.parse(val);
-  return Number.isNaN(parsed) ? 0 : parsed;
-}
+const YEAR_PILLS = ['All Years', '1st Year', '2nd Year', '3rd Year', '4th Year'];
 
-function formatLastUpdated(ms) {
-  if (!ms) return 'Never';
-  return new Date(ms).toLocaleString('en-US', {
-    month: 'short',
-    day: 'numeric',
-    hour: '2-digit',
-    minute: '2-digit',
+const SORT_OPTIONS = [
+  { id: 'atRiskDesc', label: 'Most At-Risk Subjects (High → Low)' },
+  { id: 'branchAsc', label: 'Branch (A → Z)' },
+  { id: 'nameAsc', label: 'Name (A → Z)' },
+  { id: 'batchAsc', label: 'Batch / Section (1 → 4)' },
+  { id: 'lowestAsc', label: 'Lowest Subject % (Low → High)' },
+  { id: 'recentDesc', label: 'Recently Active' },
+];
+
+function sortStudentRecords(list, sortKey) {
+  const arr = [...list];
+  arr.sort((a, b) => {
+    if (sortKey === 'atRiskDesc') {
+      if (b.atRiskCount !== a.atRiskCount) return b.atRiskCount - a.atRiskCount;
+      const pa = a.lowestSubjectPct ?? 999;
+      const pb = b.lowestSubjectPct ?? 999;
+      if (pa !== pb) return pa - pb;
+      return b.lastUpdatedMs - a.lastUpdatedMs;
+    }
+    if (sortKey === 'branchAsc') {
+      const cmp = String(a.branch || '').localeCompare(String(b.branch || ''));
+      if (cmp !== 0) return cmp;
+      return String(a.name || '').localeCompare(String(b.name || ''));
+    }
+    if (sortKey === 'nameAsc') {
+      return String(a.name || '').localeCompare(String(b.name || ''));
+    }
+    if (sortKey === 'batchAsc') {
+      const ba = a.batch ?? 99;
+      const bb = b.batch ?? 99;
+      if (ba !== bb) return ba - bb;
+      const sa = String(a.section || '');
+      const sb = String(b.section || '');
+      if (sa !== sb) return sa.localeCompare(sb);
+      return String(a.name || '').localeCompare(String(b.name || ''));
+    }
+    if (sortKey === 'lowestAsc') {
+      const pa = a.lowestSubjectPct ?? 999;
+      const pb = b.lowestSubjectPct ?? 999;
+      if (pa !== pb) return pa - pb;
+      return b.atRiskCount - a.atRiskCount;
+    }
+    if (sortKey === 'recentDesc') {
+      const da = a.lastActiveDate || '';
+      const dbStr = b.lastActiveDate || '';
+      if (da !== dbStr) return dbStr.localeCompare(da);
+      return b.lastUpdatedMs - a.lastUpdatedMs;
+    }
+    return 0;
   });
+  return arr;
 }
 
-function escapeCsvCell(val) {
-  const str = String(val ?? '');
-  if (/[",\n\r]/.test(str)) {
-    return `"${str.replace(/"/g, '""')}"`;
+function StudentHealthBadge({ row }) {
+  if (row.atRiskCount > 0) {
+    const lowestMeta = STATUS_COLORS[row.lowestStatus] || STATUS_COLORS.danger;
+    return (
+      <div className="flex flex-wrap items-center gap-1.5">
+        <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-[11px] font-mono-num font-semibold bg-[#AE422B]/14 text-[#872E1B] border border-[#AE422B]/30">
+          {row.atRiskCount} subject{row.atRiskCount === 1 ? '' : 's'} &lt; 75%
+        </span>
+        {row.lowestSubjectPct !== null && (
+          <span
+            className="inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-mono-num font-semibold bg-[#FAF7F0] border border-[#E4DAC7]"
+            style={{ color: lowestMeta.hex }}
+          >
+            {row.lowestSubjectCode ? `${row.lowestSubjectCode} · ` : ''}
+            {row.lowestSubjectPct.toFixed(0)}%
+          </span>
+        )}
+      </div>
+    );
   }
-  return str;
+  if (row.status === 'safe') {
+    return (
+      <div className="flex flex-wrap items-center gap-1.5">
+        <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-[#3F4F24]/12 text-[#2E3B18] border border-[#3F4F24]/25">
+          All Safe
+        </span>
+        <span className="text-[11px] font-mono-num text-[#5C6152]">
+          {row.safeCount}/{row.trackedCount}
+        </span>
+      </div>
+    );
+  }
+  return (
+    <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-[11px] font-medium bg-[#E4DAC7]/55 text-[#4A5042] border border-[#E4DAC7]">
+      {row.totalSubjects > 0 ? 'No logs yet' : 'No schedule'}
+    </span>
+  );
+}
+
+function StudentDirectoryList({
+  students,
+  loading,
+  onSelectStudent,
+  todayIso,
+  showCollegeColumn = true,
+}) {
+  if (loading) {
+    return (
+      <div className="glass-liquid-card rounded-3xl p-8 text-center text-xs text-[#5C6152]">
+        Loading student records from Cloud Firestore…
+      </div>
+    );
+  }
+
+  if (students.length === 0) {
+    return (
+      <div className="glass-liquid-card rounded-3xl p-8 text-center text-xs text-[#5C6152]">
+        No matching students found for the current filters.
+      </div>
+    );
+  }
+
+  return (
+    <>
+      {/* Mobile Compact Cards (< md) */}
+      <div className="md:hidden space-y-2.5">
+        {students.map((row) => {
+          const sectionBatch = [
+            row.section || null,
+            row.batch ? `P${row.batch}/T${row.batch}` : null,
+          ]
+            .filter(Boolean)
+            .join(' · ');
+          return (
+            <button
+              key={row.uid}
+              type="button"
+              onClick={() => onSelectStudent(row)}
+              className="w-full text-left glass-liquid-card rounded-2xl p-4 space-y-2.5 active:scale-[0.99] transition-transform cursor-pointer"
+            >
+              <div className="flex items-start justify-between gap-2.5">
+                <div className="flex items-center gap-2.5 min-w-0">
+                  {row.photoURL ? (
+                    <img
+                      src={row.photoURL}
+                      alt=""
+                      className="w-9 h-9 rounded-full object-cover border border-[#E4DAC7] shrink-0"
+                    />
+                  ) : (
+                    <div className="w-9 h-9 rounded-full bg-[#3F4F24]/15 text-[#2E3B18] text-xs font-semibold flex items-center justify-center shrink-0">
+                      {row.name.slice(0, 2).toUpperCase()}
+                    </div>
+                  )}
+                  <div className="min-w-0">
+                    <p className="text-sm font-semibold text-[#161A11] truncate">{row.name}</p>
+                    <p className="text-[11px] text-[#5C6152] truncate">{row.email}</p>
+                  </div>
+                </div>
+                <ArrowRight className="w-4 h-4 text-[#5C6152] shrink-0 mt-1" />
+              </div>
+
+              <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
+                <span className="px-2 py-0.5 rounded-full bg-[#3F4F24]/10 text-[#2E3B18] font-semibold font-mono-num">
+                  {row.branch}
+                  {sectionBatch ? ` · ${sectionBatch}` : ''}
+                </span>
+                <span className="px-2 py-0.5 rounded-full glass-liquid-inset text-[#4A5042]">
+                  {row.year}
+                </span>
+                {showCollegeColumn && (
+                  <span className="px-2 py-0.5 rounded-full glass-liquid-inset text-[#4A5042] truncate max-w-[160px]">
+                    {row.college}
+                  </span>
+                )}
+              </div>
+
+              <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-[#E4DAC7]/70">
+                <StudentHealthBadge row={row} />
+                <div className="inline-flex items-center gap-2 text-[11px] font-mono-num text-[#5C6152]">
+                  <span>{formatLastActiveLabel(row.lastActiveDate, row.lastUpdatedMs, todayIso)}</span>
+                  <span className="inline-flex items-center gap-0.5 text-[#8E5B12]">
+                    <Flame className="w-3 h-3" />
+                    {row.streak || 0}d
+                  </span>
+                </div>
+              </div>
+            </button>
+          );
+        })}
+      </div>
+
+      {/* Desktop Directory Table (md+) */}
+      <div className="hidden md:block glass-liquid-card rounded-3xl overflow-hidden">
+        <div className="overflow-x-auto">
+          <table className="w-full text-left border-collapse min-w-[780px]">
+            <thead>
+              <tr className="border-b border-[#E4DAC7] bg-[#F4EFE6]/85 text-[11px] uppercase tracking-wider text-[#5C6152]">
+                <th className="px-4 py-3 font-semibold">Student</th>
+                <th className="px-4 py-3 font-semibold">
+                  {showCollegeColumn ? 'College · Branch · Batch' : 'Branch · Section/Batch · Year'}
+                </th>
+                <th className="px-4 py-3 font-semibold">75% Subject Health</th>
+                <th className="px-4 py-3 font-semibold">Last Active & Streak</th>
+                <th className="px-4 py-3 font-semibold text-right">Details</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-[#E4DAC7]/75 text-sm">
+              {students.map((row) => {
+                const sectionBatch = [
+                  row.section || null,
+                  row.batch ? `P${row.batch}/T${row.batch}` : null,
+                ]
+                  .filter(Boolean)
+                  .join(' · ');
+                return (
+                  <tr
+                    key={row.uid}
+                    onClick={() => onSelectStudent(row)}
+                    className="hover:bg-[#F4EFE6]/75 transition-colors cursor-pointer group"
+                  >
+                    <td className="px-4 py-3">
+                      <div className="flex items-center gap-2.5">
+                        {row.photoURL ? (
+                          <img
+                            src={row.photoURL}
+                            alt=""
+                            className="w-8 h-8 rounded-full object-cover border border-[#E4DAC7] shrink-0"
+                          />
+                        ) : (
+                          <div className="w-8 h-8 rounded-full bg-[#3F4F24]/15 text-[#2E3B18] text-xs font-semibold flex items-center justify-center shrink-0">
+                            {row.name.slice(0, 2).toUpperCase()}
+                          </div>
+                        )}
+                        <div className="min-w-0">
+                          <p className="font-semibold text-[#161A11] truncate">{row.name}</p>
+                          <p className="text-[11px] text-[#5C6152] truncate">{row.email}</p>
+                        </div>
+                      </div>
+                    </td>
+
+                    <td className="px-4 py-3">
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        {showCollegeColumn && (
+                          <span className="text-xs font-medium text-[#1F2418]">
+                            {row.college} ·
+                          </span>
+                        )}
+                        <span className="inline-flex items-center px-2 py-0.5 rounded-full bg-[#3F4F24]/10 text-[#2E3B18] text-xs font-mono-num font-semibold">
+                          {row.branch}
+                          {sectionBatch ? ` · ${sectionBatch}` : ''}
+                        </span>
+                        <span className="text-[11px] text-[#5C6152]">{row.year}</span>
+                      </div>
+                    </td>
+
+                    <td className="px-4 py-3">
+                      <StudentHealthBadge row={row} />
+                    </td>
+
+                    <td className="px-4 py-3">
+                      <div className="flex items-center gap-2.5 text-xs font-mono-num text-[#4A5042]">
+                        <span>
+                          {formatLastActiveLabel(row.lastActiveDate, row.lastUpdatedMs, todayIso)}
+                        </span>
+                        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-[#C98A2E]/12 text-[#8E5B12] text-[11px] font-semibold">
+                          <Flame className="w-3 h-3" />
+                          {row.streak || 0}d
+                        </span>
+                      </div>
+                    </td>
+
+                    <td className="px-4 py-3 text-right">
+                      <span className="inline-flex items-center gap-1 text-xs font-semibold text-[#3F4F24] group-hover:translate-x-0.5 transition-transform">
+                        Inspect
+                        <ArrowRight className="w-3.5 h-3.5" />
+                      </span>
+                    </td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </>
+  );
 }
 
 export default function AdminDashboard({
@@ -77,25 +344,45 @@ export default function AdminDashboard({
   notices = [],
   onShowToast = null,
 }) {
-  const [adminView, setAdminView] = useState('roster'); // 'roster' | 'notices'
+  const todayIso = getTodayLocal();
+  const [activeTab, setActiveTab] = useState('overview'); // 'overview' | 'vnit' | 'other' | 'notices'
   const [rows, setRows] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
-  const [searchQuery, setSearchQuery] = useState('');
-  const [branchFilter, setBranchFilter] = useState('ALL');
-  const [sortConfig, setSortConfig] = useState({ key: 'lastUpdatedMs', dir: 'desc' });
   const [selectedStudent, setSelectedStudent] = useState(null);
   const [showRulesHelp, setShowRulesHelp] = useState(false);
   const [copiedRules, setCopiedRules] = useState(false);
   const [seeding, setSeeding] = useState(false);
 
+  // Overview Tab Filters
+  const [overviewSearch, setOverviewSearch] = useState('');
+  const [overviewRisk, setOverviewRisk] = useState('all'); // 'all' | 'danger' | 'safe' | 'no_logs'
+  const [overviewSort, setOverviewSort] = useState('atRiskDesc');
+
+  // VNIT Hub Filters
+  const [vnitYear, setVnitYear] = useState('All Years');
+  const [vnitRisk, setVnitRisk] = useState('all'); // 'all' | 'danger' | 'safe'
+  const [vnitSort, setVnitSort] = useState('atRiskDesc');
+  const [vnitSearch, setVnitSearch] = useState('');
+  const [selectedVnitBranch, setSelectedVnitBranch] = useState('ALL');
+  const [hideEmptyBranches, setHideEmptyBranches] = useState(false);
+  const [vnitSubFilter, setVnitSubFilter] = useState('ALL'); // 'ALL' | 'SEC_1' | 'SEC_2' | 'BATCH_1'..'BATCH_4'
+  const vnitListRef = useRef(null);
+
+  // Other Colleges Filters
+  const [otherCollegeFilter, setOtherCollegeFilter] = useState('ALL');
+  const [otherYear, setOtherYear] = useState('All Years');
+  const [otherRisk, setOtherRisk] = useState('all');
+  const [otherSort, setOtherSort] = useState('atRiskDesc');
+  const [otherSearch, setOtherSearch] = useState('');
+
   // Broadcast Notices composer state
-  const todayIso = getTodayLocal();
   const [editingNoticeId, setEditingNoticeId] = useState(null);
   const [noticeTitle, setNoticeTitle] = useState('');
   const [noticeBody, setNoticeBody] = useState('');
   const [noticePriority, setNoticePriority] = useState('info');
   const [noticeCategory, setNoticeCategory] = useState('General');
+  const [noticeAudience, setNoticeAudience] = useState('ALL'); // 'ALL' | 'VNIT' | 'VNIT_BRANCH' | 'CUSTOM'
   const [noticeTargetBranch, setNoticeTargetBranch] = useState('ALL');
   const [noticeExpiresOn, setNoticeExpiresOn] = useState('');
   const [noticePinned, setNoticePinned] = useState(false);
@@ -117,15 +404,11 @@ export default function AdminDashboard({
 service cloud.firestore {
   match /databases/{database}/documents {
     match /users/{userId} {
-      // Every signed-in student can read & write their own document
       allow read, write: if request.auth != null && request.auth.uid == userId;
-      // Admin can read all student documents (and manage test records)
       allow read, write: if request.auth != null && request.auth.uid == "${effectiveAdminUid}";
     }
     match /notices/{noticeId} {
-      // Any signed-in student can read real-time broadcast notices
       allow read: if request.auth != null;
-      // Only the Admin can create, edit, or delete broadcast notices
       allow write: if request.auth != null && request.auth.uid == "${effectiveAdminUid}";
     }
   }
@@ -137,7 +420,7 @@ service cloud.firestore {
       setCopiedRules(true);
       setTimeout(() => setCopiedRules(false), 2000);
     } catch {
-      // Ignore clipboard failure
+      // Ignore
     }
   };
 
@@ -156,45 +439,7 @@ service cloud.firestore {
       } catch {
         snap = await getDocs(collection(db, 'users'));
       }
-      const computed = snap.docs.map((docSnap) => {
-        const data = docSnap.data() || {};
-        const profile = data.profile && typeof data.profile === 'object' ? data.profile : {};
-        const subjects = Array.isArray(data.subjects) ? data.subjects.filter(Boolean) : [];
-        const logs = data.logs && typeof data.logs === 'object' ? data.logs : {};
-        const timetable = data.timetable && typeof data.timetable === 'object' ? data.timetable : {};
-        const holidays = Array.isArray(data.holidays) ? data.holidays : [];
-        const summary = getSubjectWiseSummary(subjects, logs, profile, {}, timetable, holidays);
-
-        const targetPct = Number(profile.targetPercentage) || 75;
-        const name =
-          data.displayName || profile.studentName || data.email || 'Unnamed Student';
-        const rawBranch = typeof profile.branch === 'string' ? profile.branch.trim() : '';
-        const branch = rawBranch || 'Unspecified';
-        const lastUpdatedMs = parseLastUpdatedMs(data.lastUpdated);
-        const lowestPct = summary.lowestSubject?.stats?.percentage ?? null;
-
-        return {
-          uid: docSnap.id,
-          name,
-          email: data.email || '—',
-          photoURL: data.photoURL || '',
-          branch,
-          targetPct,
-          summary,
-          safeCount: summary.safeCount,
-          trackedCount: summary.trackedCount,
-          safeRatio:
-            summary.trackedCount > 0 ? summary.safeCount / summary.trackedCount : -1,
-          lowestPct,
-          lowestStatus: summary.lowestSubject?.stats?.status || 'unlogged',
-          lowestCode: summary.lowestSubject?.subject?.code || null,
-          dangerCount: summary.dangerCount,
-          subjectList: summary.subjectEntries,
-          lastUpdatedMs,
-          isDemoStudent: Boolean(data.isDemoStudent),
-        };
-      });
-
+      const computed = snap.docs.map((docSnap) => normalizeStudentRecord(docSnap, todayIso));
       setRows(computed);
     } catch (err) {
       setError(
@@ -204,7 +449,11 @@ service cloud.firestore {
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [todayIso]);
+
+  useEffect(() => {
+    fetchAllStudents();
+  }, [fetchAllStudents]);
 
   const handleSeedDemoStudents = async () => {
     if (!db) return;
@@ -215,34 +464,60 @@ service cloud.firestore {
         {
           id: 'demo_student_1',
           displayName: 'Ananya Rao',
-          email: 'ananya.rao@btech.edu',
-          branch: 'B.Tech CSE — Sem 4',
+          email: 'ananya.rao@vnit.ac.in',
+          studentProfile: {
+            name: 'Ananya Rao',
+            college: 'VNIT Nagpur',
+            year: '1st Year',
+            branch: 'CSE',
+            section: 'R1',
+            batch: 1,
+            isVnitS2027: true,
+            completed: true,
+          },
+          branch: 'CSE (R1)',
           subjects: [
-            { id: 's1', code: 'CS201', name: 'Data Structures', type: 'Lecture', weight: 1, initialAttended: 22, initialTotal: 25 },
-            { id: 's2', code: 'CS201L', name: 'DSA Lab', type: 'Lab', weight: 2, initialAttended: 12, initialTotal: 18 },
-            { id: 's3', code: 'MA203', name: 'Discrete Math', type: 'Tutorial', weight: 1, initialAttended: 18, initialTotal: 22 },
+            { id: 'CSLA102-L', code: 'CSLA102', name: 'Data Structures & Program Design - I (Lecture)', type: 'Lecture', weight: 1, initialAttended: 22, initialTotal: 25 },
+            { id: 'CSLA102-P', code: 'CSLA102', name: 'Data Structures & Program Design - I (Lab)', type: 'Lab', weight: 2, initialAttended: 12, initialTotal: 18 },
+            { id: 'MALA102-T', code: 'MALA102', name: 'Mathematics II (Tutorial)', type: 'Tutorial', weight: 1, initialAttended: 18, initialTotal: 22 },
           ],
         },
         {
           id: 'demo_student_2',
           displayName: 'Rohan Kulkarni',
-          email: 'rohan.k@btech.edu',
-          branch: 'B.Tech ECE — Sem 4',
+          email: 'rohan.k@vnit.ac.in',
+          studentProfile: {
+            name: 'Rohan Kulkarni',
+            college: 'VNIT Nagpur',
+            year: '1st Year',
+            branch: 'ECE',
+            section: 'S2',
+            batch: 3,
+            isVnitS2027: true,
+            completed: true,
+          },
+          branch: 'ECE (S2)',
           subjects: [
-            { id: 's1', code: 'EC201', name: 'Analog Circuits', type: 'Lecture', weight: 1, initialAttended: 20, initialTotal: 22 },
-            { id: 's2', code: 'EC204', name: 'Signals & Systems', type: 'Lecture', weight: 1, initialAttended: 19, initialTotal: 23 },
-            { id: 's3', code: 'EC204L', name: 'Signals Lab', type: 'Lab', weight: 2, initialAttended: 16, initialTotal: 18 },
+            { id: 'ECLA102-L', code: 'ECLA102', name: 'Electronic Circuits (Lecture)', type: 'Lecture', weight: 1, initialAttended: 20, initialTotal: 22 },
+            { id: 'HULA101-L', code: 'HULA101', name: 'English & Corporate Comm. (Lecture)', type: 'Lecture', weight: 1, initialAttended: 19, initialTotal: 23 },
+            { id: 'ECLA102-P', code: 'ECLA102', name: 'Electronic Circuits (Lab)', type: 'Lab', weight: 2, initialAttended: 16, initialTotal: 18 },
           ],
         },
         {
           id: 'demo_student_3',
           displayName: 'Meera Nair',
           email: 'meera.nair@btech.edu',
+          studentProfile: {
+            name: 'Meera Nair',
+            college: 'COEP Pune',
+            year: '2nd Year',
+            branch: 'CSE',
+            completed: true,
+          },
           branch: 'B.Tech CSE — Sem 4',
           subjects: [
             { id: 's1', code: 'CS201', name: 'Data Structures', type: 'Lecture', weight: 1, initialAttended: 14, initialTotal: 22 },
             { id: 's2', code: 'CS205', name: 'Operating Systems', type: 'Lecture', weight: 1, initialAttended: 16, initialTotal: 23 },
-            { id: 's3', code: 'MA203', name: 'Discrete Math', type: 'Tutorial', weight: 1, initialAttended: 18, initialTotal: 22 },
           ],
         },
       ];
@@ -254,6 +529,7 @@ service cloud.firestore {
             email: st.email,
             photoURL: '',
             isDemoStudent: true,
+            studentProfile: st.studentProfile,
             profile: {
               studentName: st.displayName,
               branch: st.branch,
@@ -269,7 +545,7 @@ service cloud.firestore {
       await fetchAllStudents();
     } catch (err) {
       setError(
-        `Could not seed test students (${err?.message || 'permission denied'}). Make sure you published the updated Firestore Rules allowing admin write.`
+        `Could not seed test students (${err?.message || 'permission denied'}).`
       );
     } finally {
       setSeeding(false);
@@ -291,115 +567,202 @@ service cloud.firestore {
     }
   };
 
-  useEffect(() => {
-    fetchAllStudents();
-  }, [fetchAllStudents]);
-
-  const branches = useMemo(() => {
-    const set = new Set(rows.map((r) => r.branch));
-    return ['ALL', ...Array.from(set).sort()];
-  }, [rows]);
-
-  const metrics = useMemo(() => {
+  // Global KPI Metrics
+  const globalMetrics = useMemo(() => {
     const totalStudents = rows.length;
-    const studentsWithDanger = rows.filter((r) => r.dangerCount > 0).length;
-    const fullyEligibleStudents = rows.filter(
-      (r) => r.trackedCount > 0 && r.dangerCount === 0
-    ).length;
-    return { totalStudents, studentsWithDanger, fullyEligibleStudents };
+    const activeTodayCount = rows.filter((r) => r.isActiveToday).length;
+    const vnitStudents = rows.filter((r) => r.isVnit);
+    const otherStudents = rows.filter((r) => !r.isVnit);
+    const needsAttentionCount = rows.filter((r) => r.atRiskCount > 0).length;
+    return {
+      totalStudents,
+      activeTodayCount,
+      vnitCount: vnitStudents.length,
+      otherCount: otherStudents.length,
+      needsAttentionCount,
+      vnitStudents,
+      otherStudents,
+    };
   }, [rows]);
 
-  const filteredAndSorted = useMemo(() => {
-    const q = searchQuery.trim().toLowerCase();
+  // Tab 1: Overview Filtered & Sorted
+  const overviewList = useMemo(() => {
+    const q = overviewSearch.trim().toLowerCase();
     const filtered = rows.filter((r) => {
-      if (branchFilter !== 'ALL' && r.branch !== branchFilter) return false;
+      if (overviewRisk === 'danger' && r.atRiskCount === 0) return false;
+      if (overviewRisk === 'safe' && r.status !== 'safe') return false;
+      if (overviewRisk === 'no_logs' && r.status !== 'no_logs') return false;
       if (!q) return true;
       return (
         r.name.toLowerCase().includes(q) ||
         r.email.toLowerCase().includes(q) ||
         r.branch.toLowerCase().includes(q) ||
-        r.uid.toLowerCase().includes(q)
+        r.college.toLowerCase().includes(q)
       );
     });
+    return sortStudentRecords(filtered, overviewSort);
+  }, [rows, overviewSearch, overviewRisk, overviewSort]);
 
-    const sorted = [...filtered].sort((a, b) => {
-      const { key, dir } = sortConfig;
-      const mult = dir === 'asc' ? 1 : -1;
-      if (key === 'lowestPct') {
-        const va = a.lowestPct ?? -1;
-        const vb = b.lowestPct ?? -1;
-        return (va - vb) * mult;
-      }
-      if (key === 'safeRatio' || key === 'dangerCount' || key === 'lastUpdatedMs') {
-        return (a[key] - b[key]) * mult;
-      }
-      return String(a[key] || '').localeCompare(String(b[key] || '')) * mult;
-    });
-
-    return sorted;
-  }, [rows, searchQuery, branchFilter, sortConfig]);
-
-  const toggleSort = (key) => {
-    setSortConfig((prev) =>
-      prev.key === key
-        ? { key, dir: prev.dir === 'asc' ? 'desc' : 'asc' }
-        : { key, dir: key === 'name' || key === 'email' || key === 'branch' ? 'asc' : 'desc' }
-    );
-  };
-
-  const handleExportCsv = () => {
-    const headers = [
-      'UID',
-      'Name',
-      'Email',
-      'Branch',
-      'Subjects >= 75%',
-      'Lowest Subject',
-      'Lowest Subject %',
-      'Danger Subjects (<75%)',
-      'Subject Breakdown',
-      'Last Updated',
-    ];
-
-    const csvRows = filteredAndSorted.map((r) => {
-      const breakdown = r.subjectList
-        .map(
-          ({ subject, stats }) =>
-            `${subject.code}: ${stats?.percentage !== null ? stats.percentage.toFixed(1) + '%' : '—'}`
-        )
-        .join(' | ');
-      return [
-        r.uid,
-        r.name,
-        r.email,
-        r.branch,
-        `${r.safeCount}/${r.trackedCount}`,
-        r.lowestCode || '—',
-        r.lowestPct !== null ? r.lowestPct.toFixed(2) : '',
-        r.dangerCount,
-        breakdown,
-        r.lastUpdatedMs ? new Date(r.lastUpdatedMs).toISOString() : '',
+  // Tab 2: VNIT Hub Base Filtered (before branch card selection, so branch summary grid reflects Year + Risk + Search!)
+  const vnitToolbarFiltered = useMemo(() => {
+    const q = vnitSearch.trim().toLowerCase();
+    return globalMetrics.vnitStudents.filter((r) => {
+      if (vnitYear !== 'All Years' && r.year !== vnitYear) return false;
+      if (vnitRisk === 'danger' && r.atRiskCount === 0) return false;
+      if (vnitRisk === 'safe' && r.status !== 'safe') return false;
+      if (!q) return true;
+      const batchTokens = [
+        r.section,
+        r.batch ? `batch ${r.batch}` : '',
+        r.batch ? `p${r.batch}` : '',
+        r.batch ? `t${r.batch}` : '',
+        r.branchCode,
       ]
-        .map(escapeCsvCell)
-        .join(',');
+        .join(' ')
+        .toLowerCase();
+      return (
+        r.name.toLowerCase().includes(q) ||
+        r.email.toLowerCase().includes(q) ||
+        r.branch.toLowerCase().includes(q) ||
+        batchTokens.includes(q)
+      );
     });
+  }, [globalMetrics.vnitStudents, vnitYear, vnitRisk, vnitSearch]);
 
-    const csvContent = [headers.map(escapeCsvCell).join(','), ...csvRows].join('\n');
-    const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = `btech-students-eligibility-${getTodayLocal()}.csv`;
-    a.click();
-    URL.revokeObjectURL(url);
+  const vnitBranchSummaries = useMemo(
+    () => buildVnitBranchSummary(vnitToolbarFiltered, todayIso),
+    [vnitToolbarFiltered, todayIso]
+  );
+
+  const visibleBranchCards = useMemo(() => {
+    if (!hideEmptyBranches) return vnitBranchSummaries;
+    return vnitBranchSummaries.filter((b) => b.studentCount > 0);
+  }, [vnitBranchSummaries, hideEmptyBranches]);
+
+  const selectedBranchMeta = useMemo(
+    () => (selectedVnitBranch !== 'ALL' ? getBranchMeta(selectedVnitBranch) : null),
+    [selectedVnitBranch]
+  );
+
+  const branchSubFilterOptions = useMemo(() => {
+    if (!selectedBranchMeta) return [];
+    const opts = [{ id: 'ALL', label: 'All Batches' }];
+    if (selectedBranchMeta.batchCount === 4) {
+      const [s1, s2] = selectedBranchMeta.sections;
+      opts.push({ id: 'SEC_1', label: `Sec 1 (${s1} · P1/T1–P2/T2)` });
+      opts.push({ id: 'SEC_2', label: `Sec 2 (${s2} · P3/T3–P4/T4)` });
+      opts.push({ id: 'BATCH_1', label: 'Batch 1' });
+      opts.push({ id: 'BATCH_2', label: 'Batch 2' });
+      opts.push({ id: 'BATCH_3', label: 'Batch 3' });
+      opts.push({ id: 'BATCH_4', label: 'Batch 4' });
+    } else if (selectedBranchMeta.batchCount === 2) {
+      opts.push({ id: 'BATCH_1', label: 'Batch 1 (P1/T1)' });
+      opts.push({ id: 'BATCH_2', label: 'Batch 2 (P2/T2)' });
+    } else {
+      opts.push({ id: 'BATCH_1', label: 'Batch 1' });
+    }
+    return opts;
+  }, [selectedBranchMeta]);
+
+  const vnitList = useMemo(() => {
+    const branchFiltered = vnitToolbarFiltered.filter((r) => {
+      if (selectedVnitBranch !== 'ALL' && r.branchCode !== selectedVnitBranch) return false;
+      if (vnitSubFilter === 'SEC_1') return r.batch === 1 || r.batch === 2;
+      if (vnitSubFilter === 'SEC_2') return r.batch === 3 || r.batch === 4;
+      if (vnitSubFilter.startsWith('BATCH_')) {
+        const bNum = Number(vnitSubFilter.replace('BATCH_', ''));
+        return r.batch === bNum;
+      }
+      return true;
+    });
+    return sortStudentRecords(branchFiltered, vnitSort);
+  }, [vnitToolbarFiltered, selectedVnitBranch, vnitSubFilter, vnitSort]);
+
+  // Tab 3: Other Colleges
+  const otherCollegeCounts = useMemo(() => {
+    const map = new Map();
+    globalMetrics.otherStudents.forEach((s) => {
+      const key = s.college || 'Unassigned / Profile Pending';
+      map.set(key, (map.get(key) || 0) + 1);
+    });
+    return [...map.entries()]
+      .map(([college, count]) => ({ college, count }))
+      .sort((a, b) => b.count - a.count || a.college.localeCompare(b.college));
+  }, [globalMetrics.otherStudents]);
+
+  const otherList = useMemo(() => {
+    const q = otherSearch.trim().toLowerCase();
+    const filtered = globalMetrics.otherStudents.filter((r) => {
+      if (otherCollegeFilter !== 'ALL' && r.college !== otherCollegeFilter) return false;
+      if (otherYear !== 'All Years' && r.year !== otherYear) return false;
+      if (otherRisk === 'danger' && r.atRiskCount === 0) return false;
+      if (otherRisk === 'safe' && r.status !== 'safe') return false;
+      if (!q) return true;
+      return (
+        r.name.toLowerCase().includes(q) ||
+        r.email.toLowerCase().includes(q) ||
+        r.branch.toLowerCase().includes(q) ||
+        r.college.toLowerCase().includes(q)
+      );
+    });
+    return sortStudentRecords(filtered, otherSort);
+  }, [
+    globalMetrics.otherStudents,
+    otherCollegeFilter,
+    otherYear,
+    otherRisk,
+    otherSort,
+    otherSearch,
+  ]);
+
+  const activeExportStudents =
+    activeTab === 'vnit' ? vnitList : activeTab === 'other' ? otherList : overviewList;
+
+  const handleSelectVnitBranchCard = (branchCode) => {
+    setSelectedVnitBranch(branchCode);
+    setVnitSubFilter('ALL');
+    window.setTimeout(() => {
+      vnitListRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }, 60);
   };
 
+  const handleClearVnitFilters = () => {
+    setVnitYear('All Years');
+    setVnitRisk('all');
+    setVnitSearch('');
+    setSelectedVnitBranch('ALL');
+    setVnitSubFilter('ALL');
+    setVnitSort('atRiskDesc');
+  };
+
+  const hasActiveVnitFilters =
+    vnitYear !== 'All Years' ||
+    vnitRisk !== 'all' ||
+    vnitSearch.trim() !== '' ||
+    selectedVnitBranch !== 'ALL' ||
+    vnitSubFilter !== 'ALL';
+
+  const handleExportActiveView = () => {
+    const suffix =
+      activeTab === 'vnit'
+        ? selectedVnitBranch !== 'ALL'
+          ? `vnit-${selectedVnitBranch.toLowerCase()}`
+          : 'vnit-all'
+        : activeTab === 'other'
+        ? 'other-colleges'
+        : 'all-students';
+    exportStudentsToCsv(activeExportStudents, `bunkly-${suffix}-${todayIso}.csv`);
+    onShowToast?.(`Exported ${activeExportStudents.length} student records to CSV.`);
+  };
+
+  // Notice Composer Handlers
   const resetNoticeForm = () => {
     setEditingNoticeId(null);
     setNoticeTitle('');
     setNoticeBody('');
     setNoticePriority('info');
     setNoticeCategory('General');
+    setNoticeAudience('ALL');
     setNoticeTargetBranch('ALL');
     setNoticeExpiresOn('');
     setNoticePinned(false);
@@ -433,12 +796,24 @@ service cloud.firestore {
     setNoticeFormError('');
     setSavingNotice(true);
 
+    const resolvedAudience =
+      noticeAudience === 'VNIT' || noticeAudience === 'VNIT_BRANCH' ? noticeAudience : 'ALL';
+    const resolvedBranch =
+      resolvedAudience === 'VNIT'
+        ? 'ALL'
+        : resolvedAudience === 'VNIT_BRANCH'
+        ? noticeTargetBranch.trim() || 'CSE'
+        : noticeAudience === 'CUSTOM'
+        ? noticeTargetBranch.trim() || 'ALL'
+        : 'ALL';
+
     const payload = {
       title: noticeTitle.trim().slice(0, 120),
       body: noticeBody.trim(),
       priority: noticePriority,
       category: noticeCategory,
-      targetBranch: noticeTargetBranch.trim() || 'ALL',
+      targetAudience: resolvedAudience,
+      targetBranch: resolvedBranch,
       pinned: noticePinned,
       expiresOn: noticeExpiresOn || null,
       holidaySync:
@@ -454,8 +829,7 @@ service cloud.firestore {
           ? {
               date: ovrDate,
               followDay: ovrFollowDay,
-              label:
-                ovrLabel.trim() || `Instruction Day (${ovrFollowDay} Timetable)`,
+              label: ovrLabel.trim() || `Instruction Day (${ovrFollowDay} Timetable)`,
             }
           : null,
       authorName: adminName,
@@ -471,7 +845,7 @@ service cloud.firestore {
       }
       resetNoticeForm();
     } catch (err) {
-      setNoticeFormError(err?.message || 'Failed to publish notice. Check Firestore Rules for /notices.');
+      setNoticeFormError(err?.message || 'Failed to publish notice.');
     } finally {
       setSavingNotice(false);
     }
@@ -483,7 +857,20 @@ service cloud.firestore {
     setNoticeBody(n.body || '');
     setNoticePriority(n.priority || 'info');
     setNoticeCategory(n.category || 'General');
-    setNoticeTargetBranch(n.targetBranch || 'ALL');
+    const aud = n.targetAudience || 'ALL';
+    if (aud === 'VNIT') {
+      setNoticeAudience('VNIT');
+      setNoticeTargetBranch('ALL');
+    } else if (aud === 'VNIT_BRANCH') {
+      setNoticeAudience('VNIT_BRANCH');
+      setNoticeTargetBranch(n.targetBranch && n.targetBranch !== 'ALL' ? n.targetBranch : 'CSE');
+    } else if (n.targetBranch && n.targetBranch !== 'ALL') {
+      setNoticeAudience('CUSTOM');
+      setNoticeTargetBranch(n.targetBranch);
+    } else {
+      setNoticeAudience('ALL');
+      setNoticeTargetBranch('ALL');
+    }
     setNoticeExpiresOn(n.expiresOn || '');
     setNoticePinned(Boolean(n.pinned));
     if (n.holidaySync) {
@@ -528,85 +915,707 @@ service cloud.firestore {
   const previewPriorityColor =
     NOTICE_PRIORITIES.find((p) => p.id === noticePriority)?.color || '#3F4F24';
 
-  return (
-    <div className="space-y-6">
-      {/* Header Bar + Segmented Switcher */}
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div>
-          <span className="inline-flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wider text-[#3F4F24]">
-            <ShieldCheck className="w-3.5 h-3.5" />
-            <span>Administrator Console</span>
-          </span>
-          <h2 className="font-display font-medium text-2xl sm:text-3xl tracking-[-0.02em] text-[#161A11]">
-            {adminView === 'roster'
-              ? 'Subject-Wise 75% Eligibility'
-              : 'Broadcast Student Notices'}
-          </h2>
-        </div>
+  const tabHeading =
+    activeTab === 'vnit'
+      ? 'VNIT Nagpur Hub'
+      : activeTab === 'other'
+      ? 'Other Colleges Directory'
+      : activeTab === 'notices'
+      ? 'Broadcast Student Notices'
+      : 'Admin Subject-Wise Overview';
 
-        <div className="flex flex-wrap items-center gap-2">
-          {/* Segmented Switcher: Student Roster | Broadcast Notices */}
-          <div className="glass-liquid-inset p-1 rounded-full inline-flex items-center gap-1">
-            <button
-              type="button"
-              onClick={() => setAdminView('roster')}
-              className={`inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full text-xs font-semibold transition-all cursor-pointer ${
-                adminView === 'roster'
-                  ? 'bg-[#3A4620] text-[#FCF9F2]'
-                  : 'text-[#4A5042] hover:text-[#161A11]'
-              }`}
-            >
-              <Users className="w-3.5 h-3.5" />
-              <span>Student Roster</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => setAdminView('notices')}
-              className={`inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full text-xs font-semibold transition-all cursor-pointer ${
-                adminView === 'notices'
-                  ? 'bg-[#3A4620] text-[#FCF9F2]'
-                  : 'text-[#4A5042] hover:text-[#161A11]'
-              }`}
-            >
-              <Megaphone className="w-3.5 h-3.5" />
-              <span>Broadcast Notices</span>
-            </button>
+  return (
+    <div className="space-y-5 sm:space-y-6">
+      {/* Top Sticky-Friendly Header + 4-Tab Bar + Refresh/Export Actions */}
+      <div className="glass-liquid-card rounded-3xl p-4 sm:p-5 space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <span className="inline-flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wider text-[#3F4F24]">
+              <ShieldCheck className="w-3.5 h-3.5" />
+              <span>Administrator Console</span>
+            </span>
+            <h2 className="font-display font-medium text-2xl sm:text-3xl tracking-[-0.02em] text-[#161A11]">
+              {tabHeading}
+            </h2>
           </div>
 
-          {adminView === 'roster' && (
-            <>
+          <div className="flex flex-wrap items-center gap-2">
+            {activeTab !== 'notices' && (
               <button
                 type="button"
                 onClick={() => setShowRulesHelp((v) => !v)}
-                className="glass-liquid-pill inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full text-xs font-semibold text-[#2E3B18] cursor-pointer"
+                className="glass-liquid-pill inline-flex items-center gap-1.5 px-3 py-2 rounded-full text-xs font-semibold text-[#2E3B18] cursor-pointer"
               >
                 <Info className="w-3.5 h-3.5" />
-                <span>Firestore Rules</span>
+                <span className="hidden sm:inline">Firestore Rules</span>
               </button>
+            )}
+            <button
+              type="button"
+              onClick={fetchAllStudents}
+              disabled={loading}
+              className="glass-liquid-pill inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full text-xs font-semibold text-[#2E3B18] cursor-pointer"
+            >
+              <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} />
+              <span>Refresh</span>
+            </button>
+            {activeTab !== 'notices' && (
               <button
                 type="button"
-                onClick={fetchAllStudents}
-                disabled={loading}
-                className="glass-liquid-pill inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full text-xs font-semibold text-[#2E3B18] cursor-pointer"
-              >
-                <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} />
-                <span>Refresh</span>
-              </button>
-              <button
-                type="button"
-                onClick={handleExportCsv}
-                disabled={filteredAndSorted.length === 0}
-                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-full bg-[#3A4620] text-[#FCF9F2] text-xs font-semibold hover:bg-[#2E3B18] disabled:opacity-50 cursor-pointer"
+                onClick={handleExportActiveView}
+                disabled={activeExportStudents.length === 0}
+                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-full bg-[#3A4620] text-[#FCF9F2] text-xs font-semibold hover:bg-[#2E3B18] disabled:opacity-45 cursor-pointer"
               >
                 <Download className="w-3.5 h-3.5" />
                 <span>Export CSV</span>
               </button>
-            </>
-          )}
+            )}
+          </div>
+        </div>
+
+        {/* Segmented Liquid Glass 4-Tab Bar */}
+        <div className="glass-liquid-inset p-1.5 rounded-2xl flex items-center gap-1 overflow-x-auto no-scrollbar">
+          {[
+            { id: 'overview', label: 'Overview', icon: LayoutGrid, count: globalMetrics.totalStudents },
+            { id: 'vnit', label: 'VNIT Hub', icon: GraduationCap, count: globalMetrics.vnitCount },
+            { id: 'other', label: 'Other Colleges', icon: Building2, count: globalMetrics.otherCount },
+            { id: 'notices', label: 'Notices', icon: Megaphone, count: notices.length },
+          ].map((tab) => {
+            const Icon = tab.icon;
+            const active = activeTab === tab.id;
+            return (
+              <button
+                key={tab.id}
+                type="button"
+                onClick={() => setActiveTab(tab.id)}
+                className={`shrink-0 inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-semibold transition-all cursor-pointer whitespace-nowrap ${
+                  active
+                    ? 'bg-[#3A4620] text-[#FCF9F2] shadow-sm'
+                    : 'text-[#4A5042] hover:text-[#161A11] hover:bg-white/40'
+                }`}
+              >
+                <Icon className="w-3.5 h-3.5" />
+                <span>{tab.label}</span>
+                <span
+                  className={`font-mono-num text-[10px] px-1.5 py-0.5 rounded-full ${
+                    active ? 'bg-white/20 text-[#FCF9F2]' : 'bg-[#161A11]/8 text-[#4A5042]'
+                  }`}
+                >
+                  {tab.count}
+                </span>
+              </button>
+            );
+          })}
         </div>
       </div>
 
-      {adminView === 'notices' ? (
+      {error && (
+        <div className="p-4 rounded-2xl bg-[#AE422B]/12 border border-[#AE422B]/35 text-xs text-[#872E1B]">
+          {error}
+        </div>
+      )}
+
+      {activeTab !== 'notices' && ((!loading && rows.length <= 1) || showRulesHelp) && (
+        <div className="glass-liquid-card rounded-2xl p-4 sm:p-5 space-y-3 border-[#C98A2E]/40 bg-[#F9F2E4]/90">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2 text-xs font-semibold text-[#8A5A12]">
+              <Info className="w-4 h-4 shrink-0" />
+              <span>
+                Project <code className="font-mono-num">{projectId}</code> · Firestore{' '}
+                <code className="font-mono-num">users</code> returned {rows.length} document
+                {rows.length === 1 ? '' : 's'}
+              </span>
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                onClick={handleSeedDemoStudents}
+                disabled={seeding}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-[#4F5D2F] text-[#FAF7F0] hover:bg-[#3A4620] text-xs font-semibold cursor-pointer disabled:opacity-50"
+              >
+                <Database className="w-3.5 h-3.5" />
+                <span>{seeding ? 'Working…' : 'Seed 3 Test Students'}</span>
+              </button>
+              {rows.some((r) => r.isDemoStudent) && (
+                <button
+                  type="button"
+                  onClick={handleClearDemoStudents}
+                  disabled={seeding}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-[#AE422B]/12 border border-[#AE422B]/35 text-[#872E1B] text-xs font-semibold cursor-pointer"
+                >
+                  <Trash2 className="w-3.5 h-3.5" />
+                  <span>Clear Test Students</span>
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={handleCopyRules}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-[#FAF7F0] border border-[#E4DAC7] hover:border-[#4F5D2F] text-xs font-semibold text-[#3A4620] cursor-pointer"
+              >
+                {copiedRules ? (
+                  <>
+                    <Check className="w-3.5 h-3.5 text-[#4F5D2F]" />
+                    <span>Copied Rules</span>
+                  </>
+                ) : (
+                  <>
+                    <Copy className="w-3.5 h-3.5" />
+                    <span>Copy Firestore Rules</span>
+                  </>
+                )}
+              </button>
+            </div>
+          </div>
+          <pre className="p-3 rounded-xl bg-[#FAF7F0] border border-[#E4DAC7] text-[11px] font-mono-num text-[#1F2418] overflow-x-auto">
+            {rulesSnippet}
+          </pre>
+        </div>
+      )}
+
+      {/* ==================== TAB 1: OVERVIEW ==================== */}
+      {activeTab === 'overview' && (
+        <div className="space-y-5">
+          {/* 4 Compact KPI Cards */}
+          <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
+            <div className="glass-liquid-card rounded-2xl p-4 sm:p-5 flex items-center justify-between gap-3">
+              <div>
+                <p className="text-[11px] uppercase tracking-wider text-[#5C6152] font-semibold">
+                  Total Students
+                </p>
+                <p className="font-mono-num text-2xl sm:text-3xl font-semibold text-[#161A11] mt-1">
+                  {globalMetrics.totalStudents}
+                </p>
+                <p className="text-[11px] text-[#3F4F24] font-medium mt-0.5">
+                  {globalMetrics.activeTodayCount} active today
+                </p>
+              </div>
+              <div className="w-10 h-10 rounded-2xl bg-[#3F4F24]/12 text-[#3F4F24] flex items-center justify-center shrink-0">
+                <Users className="w-5 h-5" />
+              </div>
+            </div>
+
+            <button
+              type="button"
+              onClick={() => setActiveTab('vnit')}
+              className="text-left glass-liquid-card rounded-2xl p-4 sm:p-5 flex items-center justify-between gap-3 hover:border-[#3F4F24]/50 transition-colors cursor-pointer"
+            >
+              <div>
+                <p className="text-[11px] uppercase tracking-wider text-[#5C6152] font-semibold">
+                  VNIT Nagpur
+                </p>
+                <p className="font-mono-num text-2xl sm:text-3xl font-semibold text-[#161A11] mt-1">
+                  {globalMetrics.vnitCount}
+                </p>
+                <p className="text-[11px] text-[#3F4F24] font-semibold mt-0.5 inline-flex items-center gap-1">
+                  Open VNIT Hub <ArrowRight className="w-3 h-3" />
+                </p>
+              </div>
+              <div className="w-10 h-10 rounded-2xl bg-[#3F4F24]/12 text-[#3F4F24] flex items-center justify-center shrink-0">
+                <GraduationCap className="w-5 h-5" />
+              </div>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setActiveTab('other')}
+              className="text-left glass-liquid-card rounded-2xl p-4 sm:p-5 flex items-center justify-between gap-3 hover:border-[#3F4F24]/50 transition-colors cursor-pointer"
+            >
+              <div>
+                <p className="text-[11px] uppercase tracking-wider text-[#5C6152] font-semibold">
+                  Other Colleges
+                </p>
+                <p className="font-mono-num text-2xl sm:text-3xl font-semibold text-[#161A11] mt-1">
+                  {globalMetrics.otherCount}
+                </p>
+                <p className="text-[11px] text-[#5C6152] font-medium mt-0.5 inline-flex items-center gap-1">
+                  View directory <ArrowRight className="w-3 h-3" />
+                </p>
+              </div>
+              <div className="w-10 h-10 rounded-2xl bg-[#8E9B6E]/20 text-[#3A4620] flex items-center justify-center shrink-0">
+                <Building2 className="w-5 h-5" />
+              </div>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setOverviewRisk((prev) => (prev === 'danger' ? 'all' : 'danger'))}
+              className={`text-left glass-liquid-card rounded-2xl p-4 sm:p-5 flex items-center justify-between gap-3 transition-colors cursor-pointer ${
+                overviewRisk === 'danger' ? 'ring-2 ring-[#AE422B]/55' : ''
+              }`}
+            >
+              <div>
+                <p className="text-[11px] uppercase tracking-wider text-[#5C6152] font-semibold">
+                  Needs Attention
+                </p>
+                <p className="font-mono-num text-2xl sm:text-3xl font-semibold text-[#AE422B] mt-1">
+                  {globalMetrics.needsAttentionCount}
+                </p>
+                <p className="text-[11px] text-[#872E1B] font-medium mt-0.5">
+                  {overviewRisk === 'danger' ? 'Showing at-risk only' : 'Click to filter <75%'}
+                </p>
+              </div>
+              <div className="w-10 h-10 rounded-2xl bg-[#AE422B]/12 text-[#AE422B] flex items-center justify-center shrink-0">
+                <AlertTriangle className="w-5 h-5" />
+              </div>
+            </button>
+          </div>
+
+          {/* Search, Risk Strip & Sort */}
+          <div className="glass-liquid-card rounded-2xl p-4 space-y-3">
+            <div className="flex flex-col md:flex-row items-stretch md:items-center gap-3">
+              <div className="relative flex-1">
+                <Search className="w-4 h-4 text-[#5C6152] absolute left-3.5 top-1/2 -translate-y-1/2" />
+                <input
+                  type="text"
+                  placeholder="Search by name, email, branch, or college…"
+                  value={overviewSearch}
+                  onChange={(e) => setOverviewSearch(e.target.value)}
+                  className="w-full pl-9 pr-3.5 py-2.5 rounded-xl glass-liquid-inset text-sm text-[#161A11] focus:outline-none focus:border-[#3F4F24]"
+                />
+              </div>
+
+              <select
+                value={overviewSort}
+                onChange={(e) => setOverviewSort(e.target.value)}
+                aria-label="Sort all students"
+                className="px-3.5 py-2.5 rounded-xl glass-liquid-inset text-xs font-semibold text-[#2E3B18]"
+              >
+                {SORT_OPTIONS.map((opt) => (
+                  <option key={opt.id} value={opt.id}>
+                    Sort: {opt.label}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-0.5">
+              {[
+                { id: 'all', label: `All (${rows.length})` },
+                { id: 'danger', label: `At Risk < 75% (${globalMetrics.needsAttentionCount})` },
+                {
+                  id: 'safe',
+                  label: `All Safe (${rows.filter((r) => r.status === 'safe').length})`,
+                },
+                {
+                  id: 'no_logs',
+                  label: `No Schedule / Logs (${rows.filter((r) => r.status === 'no_logs').length})`,
+                },
+              ].map((pill) => (
+                <button
+                  key={pill.id}
+                  type="button"
+                  onClick={() => setOverviewRisk(pill.id)}
+                  className={`shrink-0 px-3 py-1.5 rounded-full text-xs font-semibold border cursor-pointer transition-colors ${
+                    overviewRisk === pill.id
+                      ? 'glass-jewel-olive'
+                      : 'glass-liquid-pill text-[#3A4620] hover:border-[#3F4F24]/55'
+                  }`}
+                >
+                  {pill.label}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <StudentDirectoryList
+            students={overviewList}
+            loading={loading}
+            onSelectStudent={setSelectedStudent}
+            todayIso={todayIso}
+            showCollegeColumn
+          />
+        </div>
+      )}
+
+      {/* ==================== TAB 2: VNIT HUB ==================== */}
+      {activeTab === 'vnit' && (
+        <div className="space-y-5">
+          {/* Top Filter & Sort Toolbar */}
+          <div className="glass-liquid-card rounded-2xl p-4 space-y-3">
+            <div className="flex flex-col lg:flex-row items-stretch lg:items-center justify-between gap-3">
+              <div className="relative flex-1">
+                <Search className="w-4 h-4 text-[#5C6152] absolute left-3.5 top-1/2 -translate-y-1/2" />
+                <input
+                  type="text"
+                  placeholder="Search VNIT student name, email, or batch (e.g. R1, P2, Batch 3)…"
+                  value={vnitSearch}
+                  onChange={(e) => setVnitSearch(e.target.value)}
+                  className="w-full pl-9 pr-3.5 py-2.5 rounded-xl glass-liquid-inset text-sm text-[#161A11] focus:outline-none focus:border-[#3F4F24]"
+                />
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2">
+                <select
+                  value={vnitSort}
+                  onChange={(e) => setVnitSort(e.target.value)}
+                  aria-label="Sort VNIT students"
+                  className="px-3.5 py-2.5 rounded-xl glass-liquid-inset text-xs font-semibold text-[#2E3B18]"
+                >
+                  {SORT_OPTIONS.map((opt) => (
+                    <option key={opt.id} value={opt.id}>
+                      Sort: {opt.label}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            </div>
+
+            <div className="flex flex-wrap items-center justify-between gap-2.5">
+              {/* Year Pills */}
+              <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar">
+                {YEAR_PILLS.map((yr) => (
+                  <button
+                    key={yr}
+                    type="button"
+                    onClick={() => setVnitYear(yr)}
+                    className={`shrink-0 px-3 py-1 rounded-full text-xs font-semibold border cursor-pointer transition-colors ${
+                      vnitYear === yr
+                        ? 'glass-jewel-olive'
+                        : 'glass-liquid-pill text-[#3A4620] hover:border-[#3F4F24]/55'
+                    }`}
+                  >
+                    {yr}
+                  </button>
+                ))}
+              </div>
+
+              {/* Risk Pills */}
+              <div className="flex items-center gap-1.5">
+                {[
+                  { id: 'all', label: 'All Risk States' },
+                  { id: 'danger', label: 'At Risk (< 75%)' },
+                  { id: 'safe', label: 'Safe' },
+                ].map((rk) => (
+                  <button
+                    key={rk.id}
+                    type="button"
+                    onClick={() => setVnitRisk(rk.id)}
+                    className={`px-3 py-1 rounded-full text-xs font-semibold border cursor-pointer transition-colors ${
+                      vnitRisk === rk.id
+                        ? 'glass-jewel-olive'
+                        : 'glass-liquid-pill text-[#3A4620] hover:border-[#3F4F24]/55'
+                    }`}
+                  >
+                    {rk.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+          </div>
+
+          {/* 13-Branch Summary Grid */}
+          <div className="space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <GraduationCap className="w-4 h-4 text-[#3F4F24]" />
+                <h3 className="font-display font-medium text-lg text-[#161A11]">
+                  VNIT Branches Overview
+                </h3>
+              </div>
+
+              <label className="inline-flex items-center gap-2 text-xs font-semibold text-[#3A4620] cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={hideEmptyBranches}
+                  onChange={(e) => setHideEmptyBranches(e.target.checked)}
+                  className="rounded border-[#4A5042]"
+                />
+                <span>Hide empty branches</span>
+              </label>
+            </div>
+
+            <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-2.5 sm:gap-3">
+              {/* All VNIT Summary Card */}
+              <button
+                type="button"
+                onClick={() => handleSelectVnitBranchCard('ALL')}
+                className={`text-left p-3.5 rounded-2xl border transition-all cursor-pointer active:scale-[0.98] flex flex-col justify-between gap-2 ${
+                  selectedVnitBranch === 'ALL'
+                    ? 'bg-[#3F4F24] text-[#FCF9F2] border-[#2E3B18] shadow-md'
+                    : 'glass-liquid-card hover:border-[#3F4F24]/50'
+                }`}
+              >
+                <div className="flex items-center justify-between gap-1.5">
+                  <span className="font-mono-num text-xs font-bold">ALL VNIT</span>
+                  <span
+                    className={`font-mono-num text-xs font-semibold px-2 py-0.5 rounded-full ${
+                      selectedVnitBranch === 'ALL'
+                        ? 'bg-white/20 text-[#FCF9F2]'
+                        : 'bg-[#3F4F24]/12 text-[#2E3B18]'
+                    }`}
+                  >
+                    {vnitToolbarFiltered.length}
+                  </span>
+                </div>
+                <p
+                  className={`text-[11px] truncate ${
+                    selectedVnitBranch === 'ALL' ? 'text-[#FCF9F2]/85' : 'text-[#5C6152]'
+                  }`}
+                >
+                  All Branches Combined
+                </p>
+                <span
+                  className={`text-[10px] font-semibold px-2 py-0.5 rounded-full w-fit ${
+                    selectedVnitBranch === 'ALL'
+                      ? 'bg-white/18 text-[#FCF9F2]'
+                      : vnitToolbarFiltered.some((s) => s.atRiskCount > 0)
+                      ? 'bg-[#AE422B]/14 text-[#872E1B]'
+                      : 'bg-[#3F4F24]/12 text-[#2E3B18]'
+                  }`}
+                >
+                  {vnitToolbarFiltered.filter((s) => s.atRiskCount > 0).length} at risk
+                </span>
+              </button>
+
+              {visibleBranchCards.map((b) => {
+                const active = selectedVnitBranch === b.branchCode;
+                return (
+                  <button
+                    key={b.branchCode}
+                    type="button"
+                    onClick={() => handleSelectVnitBranchCard(b.branchCode)}
+                    className={`text-left p-3.5 rounded-2xl border transition-all cursor-pointer active:scale-[0.98] flex flex-col justify-between gap-2 ${
+                      active
+                        ? 'bg-[#3F4F24] text-[#FCF9F2] border-[#2E3B18] shadow-md'
+                        : 'glass-liquid-card hover:border-[#3F4F24]/50'
+                    }`}
+                  >
+                    <div className="flex items-center justify-between gap-1.5">
+                      <span className="font-mono-num text-xs font-bold">{b.branchCode}</span>
+                      <span
+                        className={`font-mono-num text-xs font-semibold px-2 py-0.5 rounded-full ${
+                          active
+                            ? 'bg-white/20 text-[#FCF9F2]'
+                            : 'bg-[#3F4F24]/12 text-[#2E3B18]'
+                        }`}
+                      >
+                        {b.studentCount}
+                      </span>
+                    </div>
+                    <p
+                      className={`text-[11px] truncate ${
+                        active ? 'text-[#FCF9F2]/85' : 'text-[#5C6152]'
+                      }`}
+                    >
+                      {b.shortName}
+                    </p>
+                    <div>
+                      {b.studentCount === 0 ? (
+                        <span
+                          className={`text-[10px] font-medium px-2 py-0.5 rounded-full ${
+                            active
+                              ? 'bg-white/15 text-[#FCF9F2]/80'
+                              : 'bg-[#E4DAC7]/55 text-[#5C6152]'
+                          }`}
+                        >
+                          0 students
+                        </span>
+                      ) : b.atRiskStudentCount > 0 ? (
+                        <span
+                          className={`text-[10px] font-semibold px-2 py-0.5 rounded-full ${
+                            active
+                              ? 'bg-[#F8D7CF] text-[#7C2D12]'
+                              : 'bg-[#AE422B]/14 text-[#872E1B]'
+                          }`}
+                        >
+                          {b.atRiskStudentCount} at risk
+                        </span>
+                      ) : (
+                        <span
+                          className={`text-[10px] font-semibold px-2 py-0.5 rounded-full ${
+                            active
+                              ? 'bg-white/20 text-[#FCF9F2]'
+                              : 'bg-[#3F4F24]/12 text-[#2E3B18]'
+                          }`}
+                        >
+                          All safe
+                        </span>
+                      )}
+                    </div>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          {/* Branch-Specific Sub-Filters + Active Chips + Directory */}
+          <div ref={vnitListRef} className="space-y-3 scroll-mt-20">
+            <div className="glass-liquid-card rounded-2xl p-4 space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="font-display text-base font-semibold text-[#161A11]">
+                    {selectedVnitBranch === 'ALL'
+                      ? 'All VNIT Students'
+                      : `${selectedVnitBranch} Students`}
+                  </span>
+                  <span className="font-mono-num text-xs font-semibold px-2.5 py-0.5 rounded-full bg-[#3F4F24]/12 text-[#2E3B18]">
+                    {vnitList.length} shown
+                  </span>
+                  {hasActiveVnitFilters && (
+                    <button
+                      type="button"
+                      onClick={handleClearVnitFilters}
+                      className="text-xs font-semibold text-[#AE422B] hover:underline cursor-pointer"
+                    >
+                      Clear Filters
+                    </button>
+                  )}
+                </div>
+
+                {selectedVnitBranch !== 'ALL' && (
+                  <button
+                    type="button"
+                    onClick={handleExportActiveView}
+                    disabled={vnitList.length === 0}
+                    className="glass-liquid-pill inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-semibold text-[#2E3B18] disabled:opacity-45 cursor-pointer"
+                  >
+                    <Download className="w-3.5 h-3.5" />
+                    <span>Export This Branch (CSV)</span>
+                  </button>
+                )}
+              </div>
+
+              {branchSubFilterOptions.length > 0 && (
+                <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar pt-1 border-t border-[#E4DAC7]/75">
+                  {branchSubFilterOptions.map((opt) => (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      onClick={() => setVnitSubFilter(opt.id)}
+                      className={`shrink-0 px-3 py-1.5 rounded-full text-[11px] font-semibold border cursor-pointer transition-colors ${
+                        vnitSubFilter === opt.id
+                          ? 'glass-jewel-olive'
+                          : 'glass-liquid-pill text-[#3A4620] hover:border-[#3F4F24]/55'
+                      }`}
+                    >
+                      {opt.label}
+                    </button>
+                  ))}
+                </div>
+              )}
+            </div>
+
+            <StudentDirectoryList
+              students={vnitList}
+              loading={loading}
+              onSelectStudent={setSelectedStudent}
+              todayIso={todayIso}
+              showCollegeColumn={false}
+            />
+          </div>
+        </div>
+      )}
+
+      {/* ==================== TAB 3: OTHER COLLEGES ==================== */}
+      {activeTab === 'other' && (
+        <div className="space-y-5">
+          <div className="glass-liquid-card rounded-2xl p-4 space-y-3">
+            <div className="flex flex-wrap items-center gap-1.5 overflow-x-auto no-scrollbar">
+              <button
+                type="button"
+                onClick={() => setOtherCollegeFilter('ALL')}
+                className={`shrink-0 px-3 py-1.5 rounded-full text-xs font-semibold border cursor-pointer ${
+                  otherCollegeFilter === 'ALL'
+                    ? 'glass-jewel-olive'
+                    : 'glass-liquid-pill text-[#3A4620]'
+                }`}
+              >
+                All Colleges ({globalMetrics.otherCount})
+              </button>
+              {otherCollegeCounts.map(({ college, count }) => (
+                <button
+                  key={college}
+                  type="button"
+                  onClick={() => setOtherCollegeFilter(college)}
+                  className={`shrink-0 px-3 py-1.5 rounded-full text-xs font-semibold border cursor-pointer ${
+                    otherCollegeFilter === college
+                      ? 'glass-jewel-olive'
+                      : 'glass-liquid-pill text-[#3A4620]'
+                  }`}
+                >
+                  {college} ({count})
+                </button>
+              ))}
+            </div>
+
+            <div className="flex flex-col md:flex-row items-stretch md:items-center gap-3">
+              <div className="relative flex-1">
+                <Search className="w-4 h-4 text-[#5C6152] absolute left-3.5 top-1/2 -translate-y-1/2" />
+                <input
+                  type="text"
+                  placeholder="Search student name, email, or branch…"
+                  value={otherSearch}
+                  onChange={(e) => setOtherSearch(e.target.value)}
+                  className="w-full pl-9 pr-3.5 py-2.5 rounded-xl glass-liquid-inset text-sm text-[#161A11] focus:outline-none focus:border-[#3F4F24]"
+                />
+              </div>
+
+              <select
+                value={otherSort}
+                onChange={(e) => setOtherSort(e.target.value)}
+                aria-label="Sort non-VNIT students"
+                className="px-3.5 py-2.5 rounded-xl glass-liquid-inset text-xs font-semibold text-[#2E3B18]"
+              >
+                {SORT_OPTIONS.map((opt) => (
+                  <option key={opt.id} value={opt.id}>
+                    Sort: {opt.label}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar">
+                {YEAR_PILLS.map((yr) => (
+                  <button
+                    key={yr}
+                    type="button"
+                    onClick={() => setOtherYear(yr)}
+                    className={`shrink-0 px-3 py-1 rounded-full text-xs font-semibold border cursor-pointer ${
+                      otherYear === yr
+                        ? 'glass-jewel-olive'
+                        : 'glass-liquid-pill text-[#3A4620]'
+                    }`}
+                  >
+                    {yr}
+                  </button>
+                ))}
+              </div>
+              <div className="flex items-center gap-1.5">
+                {[
+                  { id: 'all', label: 'All' },
+                  { id: 'danger', label: 'At Risk (< 75%)' },
+                  { id: 'safe', label: 'Safe' },
+                ].map((rk) => (
+                  <button
+                    key={rk.id}
+                    type="button"
+                    onClick={() => setOtherRisk(rk.id)}
+                    className={`px-3 py-1 rounded-full text-xs font-semibold border cursor-pointer ${
+                      otherRisk === rk.id
+                        ? 'glass-jewel-olive'
+                        : 'glass-liquid-pill text-[#3A4620]'
+                    }`}
+                  >
+                    {rk.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+          </div>
+
+          <StudentDirectoryList
+            students={otherList}
+            loading={loading}
+            onSelectStudent={setSelectedStudent}
+            todayIso={todayIso}
+            showCollegeColumn
+          />
+        </div>
+      )}
+
+      {/* ==================== TAB 4: NOTICES ==================== */}
+      {activeTab === 'notices' && (
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
           {/* Broadcast Composer */}
           <form
@@ -646,9 +1655,7 @@ service cloud.firestore {
             </div>
 
             <div>
-              <label className="block text-xs font-semibold text-[#2E3B18] mb-1">
-                Message
-              </label>
+              <label className="block text-xs font-semibold text-[#2E3B18] mb-1">Message</label>
               <textarea
                 rows={3}
                 placeholder="Include details, room changes, or links (auto-linked for students)..."
@@ -660,9 +1667,7 @@ service cloud.firestore {
 
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
               <div>
-                <label className="block text-xs font-semibold text-[#2E3B18] mb-1">
-                  Priority
-                </label>
+                <label className="block text-xs font-semibold text-[#2E3B18] mb-1">Priority</label>
                 <select
                   value={noticePriority}
                   onChange={(e) => setNoticePriority(e.target.value)}
@@ -676,9 +1681,7 @@ service cloud.firestore {
                 </select>
               </div>
               <div>
-                <label className="block text-xs font-semibold text-[#2E3B18] mb-1">
-                  Category
-                </label>
+                <label className="block text-xs font-semibold text-[#2E3B18] mb-1">Category</label>
                 <select
                   value={noticeCategory}
                   onChange={(e) => handleCategoryChange(e.target.value)}
@@ -692,20 +1695,62 @@ service cloud.firestore {
                 </select>
               </div>
               <div>
+                <label className="block text-xs font-semibold text-[#2E3B18] mb-1">Audience</label>
+                <select
+                  value={noticeAudience}
+                  onChange={(e) => {
+                    const nextAud = e.target.value;
+                    setNoticeAudience(nextAud);
+                    if (nextAud === 'ALL' || nextAud === 'VNIT') setNoticeTargetBranch('ALL');
+                    if (nextAud === 'VNIT_BRANCH' && noticeTargetBranch === 'ALL') {
+                      setNoticeTargetBranch('CSE');
+                    }
+                  }}
+                  className="glass-liquid-inset w-full px-3 py-2 rounded-xl text-xs font-semibold"
+                >
+                  <option value="ALL">All Students</option>
+                  <option value="VNIT">VNIT Nagpur Only</option>
+                  <option value="VNIT_BRANCH">Specific VNIT Branch</option>
+                  <option value="CUSTOM">Custom Branch Filter</option>
+                </select>
+              </div>
+            </div>
+
+            {noticeAudience === 'VNIT_BRANCH' && (
+              <div>
                 <label className="block text-xs font-semibold text-[#2E3B18] mb-1">
-                  Target Audience
+                  Target VNIT Branch
+                </label>
+                <select
+                  value={noticeTargetBranch}
+                  onChange={(e) => setNoticeTargetBranch(e.target.value)}
+                  className="glass-liquid-inset w-full px-3 py-2 rounded-xl text-xs font-semibold"
+                >
+                  {VNIT_S2027_BRANCHES.map((b) => (
+                    <option key={b.code} value={b.code}>
+                      {b.code} — {b.fullName}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            )}
+
+            {noticeAudience === 'CUSTOM' && (
+              <div>
+                <label className="block text-xs font-semibold text-[#2E3B18] mb-1">
+                  Custom Branch Filter
                 </label>
                 <input
                   type="text"
-                  placeholder="ALL or branch (e.g. CSE)"
+                  placeholder="ALL or branch (e.g. CSE, Mechanical)"
                   value={noticeTargetBranch}
                   onChange={(e) => setNoticeTargetBranch(e.target.value)}
                   className="glass-liquid-inset w-full px-3 py-2 rounded-xl text-xs"
                 />
               </div>
-            </div>
+            )}
 
-            {/* Auto-Expiry Date + Quick Chips */}
+            {/* Auto-Expiry Date */}
             <div className="glass-liquid-inset p-3.5 rounded-2xl space-y-2">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <label className="text-xs font-semibold text-[#2E3B18]">
@@ -744,18 +1789,16 @@ service cloud.firestore {
 
             {/* Attach Holiday / Break Sync */}
             <div className="glass-liquid-inset p-3.5 rounded-2xl space-y-3">
-              <div className="flex items-center justify-between gap-2">
-                <label className="inline-flex items-center gap-2 text-xs font-semibold text-[#2E3B18] cursor-pointer">
-                  <input
-                    type="checkbox"
-                    checked={attachHoliday}
-                    onChange={(e) => setAttachHoliday(e.target.checked)}
-                    className="rounded border-[#4A5042]"
-                  />
-                  <CalendarPlus className="w-3.5 h-3.5 text-[#3F4F24]" />
-                  <span>Attach Holiday / Break Sync for Student Calendars</span>
-                </label>
-              </div>
+              <label className="inline-flex items-center gap-2 text-xs font-semibold text-[#2E3B18] cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={attachHoliday}
+                  onChange={(e) => setAttachHoliday(e.target.checked)}
+                  className="rounded border-[#4A5042]"
+                />
+                <CalendarPlus className="w-3.5 h-3.5 text-[#3F4F24]" />
+                <span>Attach Holiday / Break Sync for Student Calendars</span>
+              </label>
 
               {attachHoliday && (
                 <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
@@ -774,7 +1817,6 @@ service cloud.firestore {
                       if (!holEnd || holEnd < e.target.value) setHolEnd(e.target.value);
                     }}
                     className="glass-liquid-pill px-3 py-2 rounded-xl text-xs font-mono-num"
-                    aria-label="Holiday sync start date"
                   />
                   <input
                     type="date"
@@ -782,7 +1824,6 @@ service cloud.firestore {
                     min={holStart}
                     onChange={(e) => setHolEnd(e.target.value)}
                     className="glass-liquid-pill px-3 py-2 rounded-xl text-xs font-mono-num"
-                    aria-label="Holiday sync end date"
                   />
                 </div>
               )}
@@ -790,18 +1831,16 @@ service cloud.firestore {
 
             {/* Attach Working Saturday / Day-Order Override Sync */}
             <div className="glass-liquid-inset p-3.5 rounded-2xl space-y-3">
-              <div className="flex items-center justify-between gap-2">
-                <label className="inline-flex items-center gap-2 text-xs font-semibold text-[#2E3B18] cursor-pointer">
-                  <input
-                    type="checkbox"
-                    checked={attachOverride}
-                    onChange={(e) => setAttachOverride(e.target.checked)}
-                    className="rounded border-[#4A5042]"
-                  />
-                  <CalendarPlus className="w-3.5 h-3.5 text-[#B5741A]" />
-                  <span>Attach Working Saturday / Day Override Sync</span>
-                </label>
-              </div>
+              <label className="inline-flex items-center gap-2 text-xs font-semibold text-[#2E3B18] cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={attachOverride}
+                  onChange={(e) => setAttachOverride(e.target.checked)}
+                  className="rounded border-[#4A5042]"
+                />
+                <CalendarPlus className="w-3.5 h-3.5 text-[#B5741A]" />
+                <span>Attach Working Saturday / Day Override Sync</span>
+              </label>
 
               {attachOverride && (
                 <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
@@ -810,13 +1849,11 @@ service cloud.firestore {
                     value={ovrDate}
                     onChange={(e) => setOvrDate(e.target.value)}
                     className="glass-liquid-pill px-3 py-2 rounded-xl text-xs font-mono-num"
-                    aria-label="Working Saturday date"
                   />
                   <select
                     value={ovrFollowDay}
                     onChange={(e) => setOvrFollowDay(e.target.value)}
                     className="glass-liquid-pill px-3 py-2 rounded-xl text-xs font-semibold"
-                    aria-label="Follow weekday timetable"
                   >
                     {['Mon', 'Tue', 'Wed', 'Thu', 'Fri'].map((wd) => (
                       <option key={wd} value={wd}>
@@ -835,7 +1872,7 @@ service cloud.firestore {
               )}
             </div>
 
-            {/* Pin + Live Preview */}
+            {/* Pin + Submit */}
             <div className="flex flex-wrap items-center justify-between gap-3">
               <label className="inline-flex items-center gap-2 text-xs font-semibold text-[#2E3B18] cursor-pointer">
                 <input
@@ -886,6 +1923,15 @@ service cloud.firestore {
                     {noticeCategory}
                   </span>
                   <span>· Just now</span>
+                  {noticeAudience !== 'ALL' && (
+                    <span className="font-mono-num text-[10px] px-1.5 py-0.5 rounded bg-[#3F4F24]/10 text-[#3F4F24]">
+                      {noticeAudience === 'VNIT'
+                        ? 'VNIT Only'
+                        : noticeAudience === 'VNIT_BRANCH'
+                        ? `VNIT · ${noticeTargetBranch}`
+                        : noticeTargetBranch}
+                    </span>
+                  )}
                   {noticePinned && <Pin className="w-3 h-3 text-[#B5741A]" />}
                 </div>
                 <p className="text-sm font-semibold text-[#161A11]">
@@ -894,34 +1940,32 @@ service cloud.firestore {
                 {noticeBody.trim() && (
                   <p className="text-xs text-[#4A5042] whitespace-pre-line">{noticeBody}</p>
                 )}
-                {attachHoliday && holStart && (
-                  <p className="text-[11px] font-medium text-[#3F4F24]">
-                    Calendar sync: {holLabel.trim() || noticeTitle.trim() || 'Holiday'} (
-                    {holStart === holEnd ? holStart : `${holStart} – ${holEnd}`})
-                  </p>
-                )}
               </div>
             </div>
           </form>
 
           {/* Sent Notices History */}
           <div className="lg:col-span-5 glass-liquid-card rounded-[22px] p-5 sm:p-6 space-y-4 flex flex-col">
-            <div className="flex items-center justify-between">
-              <h3 className="font-display font-medium text-lg text-[#161A11]">
-                Sent Notices ({notices.length})
-              </h3>
-            </div>
+            <h3 className="font-display font-medium text-lg text-[#161A11]">
+              Sent Notices ({notices.length})
+            </h3>
 
             {notices.length === 0 ? (
               <div className="glass-liquid-inset p-6 rounded-2xl text-center text-xs text-[#4A5042]">
                 No broadcast notices sent yet.
               </div>
             ) : (
-              <div className="space-y-2.5 max-h-[620px] overflow-y-auto pr-1">
+              <div className="space-y-2.5 max-h-[640px] overflow-y-auto pr-1">
                 {notices.map((n) => {
                   const expired = isNoticeExpired(n, todayIso);
                   const col =
                     NOTICE_PRIORITIES.find((p) => p.id === n.priority)?.color || '#3F4F24';
+                  const audLabel =
+                    n.targetAudience === 'VNIT'
+                      ? 'VNIT Only'
+                      : n.targetAudience === 'VNIT_BRANCH'
+                      ? `VNIT · ${n.targetBranch}`
+                      : n.targetBranch;
                   return (
                     <div
                       key={n.id}
@@ -944,13 +1988,11 @@ service cloud.firestore {
                           </p>
                         </div>
                         <span className="text-[10px] font-mono-num text-[#7A7E6E] shrink-0">
-                          {n.targetBranch}
+                          {audLabel}
                         </span>
                       </div>
 
-                      {n.body && (
-                        <p className="text-xs text-[#4A5042] line-clamp-2">{n.body}</p>
-                      )}
+                      {n.body && <p className="text-xs text-[#4A5042] line-clamp-2">{n.body}</p>}
 
                       <div className="flex flex-wrap items-center justify-between gap-2 pt-1.5 border-t border-[#161A11]/8">
                         <div className="flex items-center gap-1.5">
@@ -1009,452 +2051,15 @@ service cloud.firestore {
             )}
           </div>
         </div>
-      ) : (
-        <>
-
-      {/* Summary Cards */}
-      <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-        <div className="editorial-card rounded-2xl p-5 flex items-center justify-between">
-          <div>
-            <p className="text-[11px] uppercase tracking-wider text-[#5C6152] font-semibold">
-              Total Students
-            </p>
-            <p className="font-mono-num text-3xl font-semibold text-[#1F2418] mt-1">
-              {metrics.totalStudents}
-            </p>
-          </div>
-          <div className="w-11 h-11 rounded-2xl bg-[#4F5D2F]/12 text-[#4F5D2F] flex items-center justify-center">
-            <Users className="w-5 h-5" />
-          </div>
-        </div>
-
-        <div className="editorial-card rounded-2xl p-5 flex items-center justify-between">
-          <div>
-            <p className="text-[11px] uppercase tracking-wider text-[#5C6152] font-semibold">
-              Any Subject &lt; 75%
-            </p>
-            <p className="font-mono-num text-3xl font-semibold text-[#B8543B] mt-1">
-              {metrics.studentsWithDanger}
-            </p>
-          </div>
-          <div className="w-11 h-11 rounded-2xl bg-[#B8543B]/12 text-[#B8543B] flex items-center justify-center">
-            <AlertTriangle className="w-5 h-5" />
-          </div>
-        </div>
-
-        <div className="editorial-card rounded-2xl p-5 flex items-center justify-between">
-          <div>
-            <p className="text-[11px] uppercase tracking-wider text-[#5C6152] font-semibold">
-              100% Eligible Students
-            </p>
-            <p className="font-mono-num text-3xl font-semibold text-[#3A4620] mt-1">
-              {metrics.fullyEligibleStudents}
-            </p>
-          </div>
-          <div className="w-11 h-11 rounded-2xl bg-[#8E9B6E]/20 text-[#4F5D2F] flex items-center justify-center">
-            <CheckCircle2 className="w-5 h-5" />
-          </div>
-        </div>
-      </div>
-
-      {/* Search & Branch Filter */}
-      <div className="editorial-card rounded-2xl p-4 flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-3">
-        <div className="relative flex-1">
-          <Search className="w-4 h-4 text-[#5C6152] absolute left-3.5 top-1/2 -translate-y-1/2" />
-          <input
-            type="text"
-            placeholder="Search by student name, email, or branch…"
-            value={searchQuery}
-            onChange={(e) => setSearchQuery(e.target.value)}
-            className="w-full pl-9 pr-3.5 py-2 rounded-xl bg-[#F4EFE6]/80 border border-[#E4DAC7] focus:outline-none focus:border-[#4F5D2F] text-sm"
-          />
-        </div>
-
-        <select
-          value={branchFilter}
-          onChange={(e) => setBranchFilter(e.target.value)}
-          className="px-3.5 py-2 rounded-xl bg-[#F4EFE6]/80 border border-[#E4DAC7] focus:outline-none focus:border-[#4F5D2F] text-xs font-semibold text-[#3A4620]"
-        >
-          {branches.map((b) => (
-            <option key={b} value={b}>
-              {b === 'ALL' ? 'All Branches' : b}
-            </option>
-          ))}
-        </select>
-      </div>
-
-      {error && (
-        <div className="p-4 rounded-2xl bg-[#B8543B]/10 border border-[#B8543B]/35 text-xs text-[#8E3B27]">
-          {error}
-        </div>
       )}
 
-      {(!loading && rows.length <= 1) || showRulesHelp ? (
-        <div className="editorial-card rounded-2xl p-4 sm:p-5 space-y-3 border-[#C98A2E]/40 bg-[#F9F2E4]/90">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <div className="flex items-center gap-2 text-xs font-semibold text-[#8A5A12]">
-              <Info className="w-4 h-4 shrink-0" />
-              <span>
-                Project <code className="font-mono-num">{projectId}</code> · Firestore{' '}
-                <code className="font-mono-num">users</code> returned {rows.length} document
-                {rows.length === 1 ? '' : 's'}
-              </span>
-            </div>
-            <div className="flex flex-wrap items-center gap-2">
-              <button
-                type="button"
-                onClick={handleSeedDemoStudents}
-                disabled={seeding}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-[#4F5D2F] text-[#FAF7F0] hover:bg-[#3A4620] text-xs font-semibold cursor-pointer disabled:opacity-50"
-              >
-                <Database className="w-3.5 h-3.5" />
-                <span>{seeding ? 'Working…' : 'Seed 3 Test Students'}</span>
-              </button>
-              {rows.some((r) => r.isDemoStudent) && (
-                <button
-                  type="button"
-                  onClick={handleClearDemoStudents}
-                  disabled={seeding}
-                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-[#B8543B]/12 border border-[#B8543B]/35 text-[#8E3B27] hover:bg-[#B8543B]/20 text-xs font-semibold cursor-pointer"
-                >
-                  <Trash2 className="w-3.5 h-3.5" />
-                  <span>Clear Test Students</span>
-                </button>
-              )}
-              <button
-                type="button"
-                onClick={handleCopyRules}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-[#FAF7F0] border border-[#E4DAC7] hover:border-[#4F5D2F] text-xs font-semibold text-[#3A4620] cursor-pointer"
-              >
-                {copiedRules ? (
-                  <>
-                    <Check className="w-3.5 h-3.5 text-[#4F5D2F]" />
-                    <span>Copied Rules</span>
-                  </>
-                ) : (
-                  <>
-                    <Copy className="w-3.5 h-3.5" />
-                    <span>Copy Firestore Rules</span>
-                  </>
-                )}
-              </button>
-            </div>
-          </div>
-          <p className="text-xs text-[#5C6152] leading-relaxed">
-            Note: Firebase Auth users only appear here after they sign into this app with Firestore enabled so their{' '}
-            <code className="font-mono-num">users/{'{uid}'}</code> document is created. Verify your{' '}
-            <strong>Firebase Console → Firestore Database → Rules</strong> match below (or click <strong>Seed 3 Test Students</strong> to verify multi-student querying right away):
-          </p>
-          <pre className="p-3 rounded-xl bg-[#FAF7F0] border border-[#E4DAC7] text-[11px] font-mono-num text-[#1F2418] overflow-x-auto">
-            {rulesSnippet}
-          </pre>
-        </div>
-      ) : null}
-
-      {/* Mobile Stacked Student Cards (< md) */}
-      <div className="md:hidden space-y-2.5">
-        {loading ? (
-          <div className="editorial-card rounded-2xl p-6 text-center text-xs text-[#5C6152]">
-            Loading student records from Cloud Firestore…
-          </div>
-        ) : filteredAndSorted.length === 0 ? (
-          <div className="editorial-card rounded-2xl p-6 text-center text-xs text-[#5C6152]">
-            No matching student records found.
-          </div>
-        ) : (
-          filteredAndSorted.map((row) => {
-            const lowestMeta =
-              STATUS_COLORS[row.lowestStatus] || STATUS_COLORS.unlogged;
-            return (
-              <button
-                key={row.uid}
-                type="button"
-                onClick={() => setSelectedStudent(row)}
-                className="w-full text-left editorial-card rounded-2xl p-4 space-y-2.5 active:scale-[0.99] transition-transform cursor-pointer"
-              >
-                <div className="flex items-start justify-between gap-2.5">
-                  <div className="flex items-center gap-2.5 min-w-0">
-                    {row.photoURL ? (
-                      <img
-                        src={row.photoURL}
-                        alt=""
-                        className="w-9 h-9 rounded-full object-cover border border-[#E4DAC7] shrink-0"
-                      />
-                    ) : (
-                      <div className="w-9 h-9 rounded-full bg-[#4F5D2F]/15 text-[#3A4620] text-xs font-semibold flex items-center justify-center shrink-0">
-                        {row.name.slice(0, 2).toUpperCase()}
-                      </div>
-                    )}
-                    <div className="min-w-0">
-                      <p className="text-sm font-semibold text-[#1F2418] truncate">
-                        {row.name}
-                      </p>
-                      <p className="text-[11px] text-[#5C6152] truncate">{row.branch}</p>
-                    </div>
-                  </div>
-                  {row.dangerCount > 0 && (
-                    <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-mono-num font-semibold bg-[#B8543B]/14 text-[#8E3B27] border border-[#B8543B]/25 shrink-0">
-                      {row.dangerCount} &lt;75%
-                    </span>
-                  )}
-                </div>
-
-                <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-[#E4DAC7]/70 text-xs">
-                  <span className="inline-flex items-center px-2.5 py-0.5 rounded-full bg-[#F4EFE6] border border-[#E4DAC7] font-mono-num font-semibold text-[#3A4620]">
-                    Subjects ≥75%: {row.safeCount}/{row.trackedCount}
-                  </span>
-                  <span className="font-mono-num font-semibold" style={{ color: lowestMeta.hex }}>
-                    {row.lowestPct !== null
-                      ? `Lowest: ${row.lowestCode ? `${row.lowestCode} · ` : ''}${row.lowestPct.toFixed(1)}%`
-                      : 'No logs yet'}
-                  </span>
-                </div>
-              </button>
-            );
-          })
-        )}
-      </div>
-
-      {/* Desktop Sortable Student Table (md+) */}
-      <div className="hidden md:block editorial-card rounded-3xl overflow-hidden">
-        <div className="overflow-x-auto">
-          <table className="w-full text-left border-collapse min-w-[780px]">
-            <thead>
-              <tr className="border-b border-[#E4DAC7] bg-[#F4EFE6]/85 text-[11px] uppercase tracking-wider text-[#5C6152]">
-                {[
-                  { key: 'name', label: 'Student' },
-                  { key: 'email', label: 'Email' },
-                  { key: 'branch', label: 'Branch' },
-                  { key: 'safeRatio', label: 'Subjects ≥ 75%' },
-                  { key: 'lowestPct', label: 'Lowest Subject %' },
-                  { key: 'dangerCount', label: 'Danger Count' },
-                  { key: 'lastUpdatedMs', label: 'Last Updated' },
-                ].map((col) => (
-                  <th key={col.key} className="px-4 py-3 font-semibold">
-                    <button
-                      type="button"
-                      onClick={() => toggleSort(col.key)}
-                      className="inline-flex items-center gap-1 hover:text-[#1F2418] cursor-pointer"
-                    >
-                      <span>{col.label}</span>
-                      <ArrowUpDown className="w-3 h-3 opacity-65" />
-                    </button>
-                  </th>
-                ))}
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-[#E4DAC7]/75 text-sm">
-              {loading ? (
-                <tr>
-                  <td colSpan={7} className="px-4 py-10 text-center text-xs text-[#5C6152]">
-                    Loading student records from Cloud Firestore…
-                  </td>
-                </tr>
-              ) : filteredAndSorted.length === 0 ? (
-                <tr>
-                  <td colSpan={7} className="px-4 py-10 text-center text-xs text-[#5C6152]">
-                    No matching student records found.
-                  </td>
-                </tr>
-              ) : (
-                filteredAndSorted.map((row) => {
-                  const lowestMeta =
-                    STATUS_COLORS[row.lowestStatus] || STATUS_COLORS.unlogged;
-                  return (
-                    <tr
-                      key={row.uid}
-                      onClick={() => setSelectedStudent(row)}
-                      className="hover:bg-[#F4EFE6]/70 transition-colors cursor-pointer"
-                    >
-                      <td className="px-4 py-3">
-                        <div className="flex items-center gap-2.5">
-                          {row.photoURL ? (
-                            <img
-                              src={row.photoURL}
-                              alt=""
-                              className="w-8 h-8 rounded-full object-cover border border-[#E4DAC7]"
-                            />
-                          ) : (
-                            <div className="w-8 h-8 rounded-full bg-[#4F5D2F]/15 text-[#3A4620] text-xs font-semibold flex items-center justify-center">
-                              {row.name.slice(0, 2).toUpperCase()}
-                            </div>
-                          )}
-                          <span className="font-semibold text-[#1F2418]">{row.name}</span>
-                        </div>
-                      </td>
-                      <td className="px-4 py-3 text-xs text-[#5C6152]">{row.email}</td>
-                      <td className="px-4 py-3 text-xs text-[#3A4620]">{row.branch}</td>
-                      <td className="px-4 py-3 font-mono-num text-xs font-semibold text-[#3A4620]">
-                        {row.safeCount} / {row.trackedCount}
-                      </td>
-                      <td className="px-4 py-3 font-mono-num font-semibold text-xs">
-                        <span style={{ color: lowestMeta.hex }}>
-                          {row.lowestPct !== null
-                            ? `${row.lowestCode ? row.lowestCode + ' · ' : ''}${row.lowestPct.toFixed(1)}%`
-                            : '—'}
-                        </span>
-                      </td>
-                      <td className="px-4 py-3">
-                        {row.dangerCount > 0 ? (
-                          <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-mono-num font-semibold bg-[#B8543B]/14 text-[#8E3B27] border border-[#B8543B]/25">
-                            {row.dangerCount}
-                          </span>
-                        ) : (
-                          <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-mono-num font-semibold bg-[#4F5D2F]/12 text-[#3A4620]">
-                            0
-                          </span>
-                        )}
-                      </td>
-                      <td className="px-4 py-3 font-mono-num text-xs text-[#5C6152]">
-                        {formatLastUpdated(row.lastUpdatedMs)}
-                      </td>
-                    </tr>
-                  );
-                })
-              )}
-            </tbody>
-          </table>
-        </div>
-      </div>
-
-      {/* Close Student Roster wrapper + Slide-over Student Detail Drawer */}
-        </>
-      )}
-
+      {/* Slide-Over Student Detail Inspector */}
       <AnimatePresence>
         {selectedStudent && (
-          <ModalPortal>
-            <div className="fixed inset-0 z-[100] flex justify-end glass-modal-scrim">
-              <motion.div
-                initial={{ x: '100%' }}
-                animate={{ x: 0 }}
-                exit={{ x: '100%' }}
-                transition={{ type: 'spring', damping: 28, stiffness: 280 }}
-                className="w-full max-w-md h-full glass-liquid-modal border-l border-white/70 p-5 sm:p-6 pb-[max(1.5rem,env(safe-area-inset-bottom))] overflow-y-auto space-y-5 overscroll-contain"
-              >
-              <div className="flex items-start justify-between gap-3">
-                <div className="flex items-center gap-3">
-                  {selectedStudent.photoURL ? (
-                    <img
-                      src={selectedStudent.photoURL}
-                      alt=""
-                      className="w-11 h-11 rounded-full object-cover border border-[#E4DAC7]"
-                    />
-                  ) : (
-                    <div className="w-11 h-11 rounded-full bg-[#4F5D2F] text-[#FAF7F0] font-semibold flex items-center justify-center">
-                      {selectedStudent.name.slice(0, 2).toUpperCase()}
-                    </div>
-                  )}
-                  <div>
-                    <h3 className="font-display text-xl font-semibold text-[#1F2418]">
-                      {selectedStudent.name}
-                    </h3>
-                    <p className="text-xs text-[#5C6152]">{selectedStudent.email}</p>
-                    <p className="text-xs text-[#4F5D2F] font-medium mt-0.5">
-                      {selectedStudent.branch}
-                    </p>
-                  </div>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => setSelectedStudent(null)}
-                  className="w-10 h-10 inline-flex items-center justify-center rounded-full hover:bg-[#E4DAC7]/50 text-[#5C6152] cursor-pointer shrink-0"
-                >
-                  <X className="w-4 h-4" />
-                </button>
-              </div>
-
-              <div className="glass-liquid-inset p-4 rounded-2xl flex items-center justify-between">
-                <div>
-                  <p className="text-[11px] uppercase tracking-wider text-[#4A5042] font-semibold">
-                    Subjects ≥ {selectedStudent.targetPct}%
-                  </p>
-                  <p className="font-mono-num text-2xl font-semibold text-[#161A11] mt-0.5">
-                    {selectedStudent.safeCount} / {selectedStudent.trackedCount}
-                  </p>
-                </div>
-                <div className="text-right font-mono-num text-xs text-[#4A5042]">
-                  <p>
-                    Lowest:{' '}
-                    <strong
-                      style={{
-                        color:
-                          STATUS_COLORS[selectedStudent.lowestStatus]?.hex || '#4A5042',
-                      }}
-                    >
-                      {selectedStudent.lowestPct !== null
-                        ? `${selectedStudent.lowestPct.toFixed(1)}%`
-                        : '—'}
-                    </strong>
-                  </p>
-                  <p>Danger: {selectedStudent.dangerCount}</p>
-                </div>
-              </div>
-
-              <div className="space-y-2.5">
-                <div className="flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wider text-[#4A5042]">
-                  <BookOpen className="w-3.5 h-3.5" />
-                  <span>All Subjects ({selectedStudent.subjectList.length})</span>
-                </div>
-
-                {selectedStudent.subjectList.length === 0 ? (
-                  <p className="glass-liquid-inset text-xs text-[#4A5042] p-4 rounded-xl">
-                    This student has not added subjects yet.
-                  </p>
-                ) : (
-                  selectedStudent.subjectList.map(({ subject, stats }) => {
-                    const meta = STATUS_COLORS[stats?.status || 'unlogged'];
-                    return (
-                      <div
-                        key={subject.id}
-                        className="glass-liquid-inset p-3.5 rounded-2xl space-y-2"
-                      >
-                        <div className="flex items-start justify-between gap-2">
-                          <div>
-                            <span className="font-mono-num text-[10px] font-semibold text-[#4F5D2F]">
-                              {subject.code} · {subject.type} ({subject.weight}h)
-                            </span>
-                            <p className="text-sm font-semibold text-[#1F2418]">
-                              {subject.name}
-                            </p>
-                          </div>
-                          <div className="text-right font-mono-num shrink-0">
-                            <p className="text-base font-semibold" style={{ color: meta.hex }}>
-                              {stats?.percentage !== null
-                                ? `${stats.percentage.toFixed(1)}%`
-                                : '—'}
-                            </p>
-                            <p className="text-[11px] text-[#5C6152]">
-                              {stats.attended}/{stats.total}h
-                            </p>
-                          </div>
-                        </div>
-
-                        <div className="relative h-2 w-full rounded-full bg-[#E4DAC7]/70 overflow-hidden">
-                          <div
-                            className="h-full rounded-full"
-                            style={{
-                              width: `${
-                                stats?.percentage !== null
-                                  ? Math.min(100, Math.max(0, stats.percentage))
-                                  : 0
-                              }%`,
-                              backgroundColor: meta.barColor,
-                            }}
-                          />
-                          <div
-                            className="absolute top-0 bottom-0 w-0.5 bg-[#1F2418]/50"
-                            style={{ left: `${selectedStudent.targetPct}%` }}
-                          />
-                        </div>
-                      </div>
-                    );
-                  })
-                )}
-              </div>
-            </motion.div>
-          </div>
-          </ModalPortal>
+          <StudentDetailDrawer
+            student={selectedStudent}
+            onClose={() => setSelectedStudent(null)}
+          />
         )}
       </AnimatePresence>
     </div>

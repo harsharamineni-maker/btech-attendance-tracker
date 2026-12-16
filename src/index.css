@@ -428,13 +428,15 @@ html[data-reduced-glass="true"] .ambient-pool-b {
 @media (prefers-reduced-motion: reduce) {
   .ambient-pool-a,
   .ambient-pool-b,
-  .tour-mascot-float,
-  .tour-mascot-pop,
-    .tour-tap-bob,
   .tour-sparkle-burst,
   .tour-heart-particle {
     animation: none !important;
     display: none;
+  }
+  .tour-mascot-float,
+  .tour-mascot-pop,
+  .tour-tap-bob {
+    animation: none !important;
   }
   [data-tour-morph="true"],
   .tour-card-glide {

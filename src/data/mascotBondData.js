@@ -1173,7 +1173,7 @@ export const BANTER_SCENES = [
             replyText: 'Th-that would literally drop focus to zero!! ...Wait, okay, try it 👉👈',
           },
           {
-            label: 'Five-minute flirt breaks every chapter ♥',
+            label: 'Five-minute teasing breaks every chapter ♥',
             xp: 10,
             replyMascot: '/mascot/heart.png',
             heartBurst: true,
@@ -1187,7 +1187,7 @@ export const BANTER_SCENES = [
         replyMascot: '/mascot/excited.png',
         heartBurst: true,
         replyText:
-          'Haha, honest!! Fine—15 minutes of serious study, then unlimited flirting. Deal?',
+          'Haha, honest!! Fine—15 minutes of serious study, then unlimited sweet-talk. Deal?',
         followUpChoices: [
           {
             label: 'Setting a timer for 15 minutes right now',
@@ -1197,7 +1197,7 @@ export const BANTER_SCENES = [
             replyText: 'The second that buzzer rings, my full teasing mode switches back on~',
           },
           {
-            label: 'Skip straight to the flirting part?',
+            label: 'Skip straight to the teasing part?',
             xp: 12,
             replyMascot: '/mascot/smirk.png',
             heartBurst: true,

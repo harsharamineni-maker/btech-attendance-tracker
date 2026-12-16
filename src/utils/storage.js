@@ -36,6 +36,17 @@ export function createInitialState() {
       odCountsAsPresent: true,
       onboardingCompleted: false,
     },
+    studentProfile: {
+      name: '',
+      branch: '',
+      year: '',
+      college: '',
+      section: '',
+      batch: null,
+      isVnitS2027: false,
+      electiveName: '',
+      completed: false,
+    },
     subjects: [],
     timeSlots: DEFAULT_TIME_SLOTS,
     timetable: {
@@ -102,9 +113,38 @@ export function normalizeTrackerState(parsed) {
     delete resolvedProfile.companionMode;
   }
 
+  const rawStudentProfile =
+    parsed.studentProfile && typeof parsed.studentProfile === 'object'
+      ? parsed.studentProfile
+      : {};
+  const resolvedStudentProfile = {
+    name: String(rawStudentProfile.name ?? '').trim(),
+    branch: String(rawStudentProfile.branch ?? '').trim(),
+    year: String(rawStudentProfile.year ?? '').trim(),
+    college: String(rawStudentProfile.college ?? '').trim(),
+    section: String(rawStudentProfile.section ?? '').trim(),
+    batch:
+      rawStudentProfile.batch !== undefined && rawStudentProfile.batch !== null && rawStudentProfile.batch !== ''
+        ? Math.max(1, Number(rawStudentProfile.batch) || 1)
+        : null,
+    isVnitS2027: Boolean(rawStudentProfile.isVnitS2027),
+    electiveName: String(rawStudentProfile.electiveName ?? '').trim(),
+    completed: Boolean(rawStudentProfile.completed),
+  };
+  if (resolvedStudentProfile.name && !resolvedProfile.studentName) {
+    resolvedProfile.studentName = resolvedStudentProfile.name;
+  }
+  if (
+    resolvedStudentProfile.branch &&
+    (!resolvedProfile.branch || resolvedProfile.branch === base.profile.branch)
+  ) {
+    resolvedProfile.branch = resolvedStudentProfile.branch;
+  }
+
   return {
     ...base,
     profile: resolvedProfile,
+    studentProfile: resolvedStudentProfile,
     timetable: normalizedTimetable,
     notifications: { ...base.notifications, ...(parsed.notifications || {}) },
     subjects: Array.isArray(parsed.subjects) ? parsed.subjects : base.subjects,

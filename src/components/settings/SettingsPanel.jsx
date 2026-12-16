@@ -17,6 +17,7 @@ import {
   Gauge,
   Sparkles,
   FileUp,
+  UserCheck,
 } from 'lucide-react';
 import { AnimatePresence } from 'framer-motion';
 import WeeklyTimetableBuilder from '../timetable/WeeklyTimetableBuilder';
@@ -31,6 +32,12 @@ import {
 } from '../../utils/dateUtils';
 import { validateImportedState } from '../../utils/storage';
 import { useMascot } from '../../context/MascotContext';
+import {
+  buildVnitSchedule,
+  getBatchOptionsForBranch,
+  getBranchMeta,
+  VNIT_S2027_BRANCHES,
+} from '../../data/vnitS2027Preset';
 
 export default function SettingsPanel({
   state,
@@ -48,6 +55,126 @@ export default function SettingsPanel({
 }) {
   const fileInputRef = useRef(null);
   const mascotCtx = useMascot();
+
+  const [spName, setSpName] = useState(
+    () => state.studentProfile?.name || state.profile?.studentName || user?.displayName || ''
+  );
+  const [spBranch, setSpBranch] = useState(
+    () => state.studentProfile?.branch || state.profile?.branch || ''
+  );
+  const [spYear, setSpYear] = useState(() => state.studentProfile?.year || '');
+  const [spCollege, setSpCollege] = useState(() => state.studentProfile?.college || '');
+
+  const isVnitFirstYearUser =
+    state.studentProfile?.isVnitS2027 ||
+    (spCollege.trim() === 'VNIT Nagpur' && spYear.trim() === '1st Year');
+  const [vnitEditBranch, setVnitEditBranch] = useState(() =>
+    getBranchMeta(state.studentProfile?.branch) ? state.studentProfile.branch : 'CSE'
+  );
+  const [vnitEditBatch, setVnitEditBatch] = useState(
+    () => Number(state.studentProfile?.batch) || 1
+  );
+  const [vnitEditElective, setVnitEditElective] = useState(
+    () => state.studentProfile?.electiveName || ''
+  );
+  const [vnitConfirmSwitch, setVnitConfirmSwitch] = useState(false);
+
+  useEffect(() => {
+    setSpName(
+      state.studentProfile?.name || state.profile?.studentName || user?.displayName || ''
+    );
+    setSpBranch(state.studentProfile?.branch || state.profile?.branch || '');
+    setSpYear(state.studentProfile?.year || '');
+    setSpCollege(state.studentProfile?.college || '');
+    if (getBranchMeta(state.studentProfile?.branch)) {
+      setVnitEditBranch(state.studentProfile.branch);
+    }
+    if (state.studentProfile?.batch) {
+      setVnitEditBatch(Number(state.studentProfile.batch) || 1);
+    }
+    setVnitEditElective(state.studentProfile?.electiveName || '');
+  }, [
+    state.studentProfile?.name,
+    state.studentProfile?.branch,
+    state.studentProfile?.year,
+    state.studentProfile?.college,
+    state.studentProfile?.batch,
+    state.studentProfile?.electiveName,
+    state.profile?.studentName,
+    state.profile?.branch,
+    user?.displayName,
+  ]);
+
+  const handleSaveStudentProfile = (e) => {
+    e.preventDefault();
+    const cleanName = spName.trim();
+    const cleanBranch = spBranch.trim();
+    const cleanYear = spYear.trim();
+    const cleanCollege = spCollege.trim();
+    onUpdateState((prev) => ({
+      ...prev,
+      profile: {
+        ...prev.profile,
+        studentName: cleanName || prev.profile.studentName,
+        branch: cleanBranch || prev.profile.branch,
+      },
+      studentProfile: {
+        ...(prev.studentProfile || {}),
+        name: cleanName,
+        branch: cleanBranch,
+        year: cleanYear,
+        college: cleanCollege,
+        completed: Boolean(
+          prev.studentProfile?.completed ||
+            (cleanName && cleanBranch && cleanYear && cleanCollege)
+        ),
+      },
+    }));
+    onShowToast?.('Student profile saved!');
+  };
+
+  const handleApplyVnitBranchBatchSwitch = () => {
+    try {
+      const nextPreset = buildVnitSchedule({
+        branch: vnitEditBranch,
+        batchNumber: vnitEditBatch,
+        electiveName: vnitEditElective,
+      });
+      onUpdateState((prev) => ({
+        ...prev,
+        profile: {
+          ...prev.profile,
+          ...nextPreset.profilePatch,
+          studentName: prev.studentProfile?.name || prev.profile.studentName,
+          onboardingCompleted: true,
+        },
+        studentProfile: {
+          ...(prev.studentProfile || {}),
+          college: 'VNIT Nagpur',
+          year: '1st Year',
+          branch: vnitEditBranch,
+          section: nextPreset.meta.section,
+          batch: nextPreset.meta.batchNumber,
+          isVnitS2027: true,
+          electiveName: vnitEditElective.trim(),
+          completed: true,
+        },
+        subjects: nextPreset.subjects,
+        timeSlots: nextPreset.timeSlots,
+        timetable: nextPreset.timetable,
+        holidays: nextPreset.holidays,
+        dayOverrides: nextPreset.dayOverrides,
+        calendarEvents: nextPreset.calendarEvents,
+      }));
+      setSpBranch(vnitEditBranch);
+      setVnitConfirmSwitch(false);
+      onShowToast?.(
+        `Switched to ${vnitEditBranch} · ${nextPreset.meta.batchLabel} timetable!`
+      );
+    } catch (err) {
+      onShowToast?.(err?.message || 'Could not switch VNIT batch.', 'error');
+    }
+  };
   const [newSubName, setNewSubName] = useState('');
   const [newSubCode, setNewSubCode] = useState('');
   const [newSubType, setNewSubType] = useState('Lecture');
@@ -339,8 +466,215 @@ export default function SettingsPanel({
           </div>
         </section>
 
-        {/* Account, Reminders & Backup */}
+        {/* Account, Profile, Reminders & Backup */}
         <div className="space-y-5">
+          {/* Editable Student Profile Card */}
+          <section className="editorial-card rounded-3xl p-5 sm:p-6 space-y-4">
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <UserCheck className="w-5 h-5 text-[#4F5D2F]" />
+                <h2 className="font-display text-xl font-semibold text-[#1F2418]">
+                  Student Profile
+                </h2>
+              </div>
+              {spYear && (
+                <span className="font-mono-num text-[11px] px-2.5 py-0.5 rounded-full bg-[#F4EFE6] border border-[#E4DAC7] text-[#3A4620]">
+                  {spYear}
+                </span>
+              )}
+            </div>
+
+            <form onSubmit={handleSaveStudentProfile} className="space-y-3">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-xs font-semibold text-[#3A4620] mb-1">
+                    Name
+                  </label>
+                  <input
+                    type="text"
+                    value={spName}
+                    onChange={(e) => setSpName(e.target.value)}
+                    placeholder="Your name or nickname"
+                    className="w-full px-3 py-2 rounded-xl bg-[#F4EFE6]/80 border border-[#E4DAC7] text-sm text-[#1F2418]"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold text-[#3A4620] mb-1">
+                    Branch
+                  </label>
+                  <input
+                    type="text"
+                    value={spBranch}
+                    onChange={(e) => setSpBranch(e.target.value)}
+                    placeholder="e.g., CSE, ECE, AI & ML"
+                    className="w-full px-3 py-2 rounded-xl bg-[#F4EFE6]/80 border border-[#E4DAC7] text-sm text-[#1F2418]"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold text-[#3A4620] mb-1">
+                    Year
+                  </label>
+                  <select
+                    value={spYear}
+                    onChange={(e) => setSpYear(e.target.value)}
+                    className="w-full px-3 py-2 rounded-xl bg-[#F4EFE6]/80 border border-[#E4DAC7] text-sm text-[#1F2418]"
+                  >
+                    <option value="">Select Year</option>
+                    <option value="1st Year">1st Year</option>
+                    <option value="2nd Year">2nd Year</option>
+                    <option value="3rd Year">3rd Year</option>
+                    <option value="4th Year">4th Year</option>
+                  </select>
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold text-[#3A4620] mb-1">
+                    College
+                  </label>
+                  <input
+                    type="text"
+                    value={spCollege}
+                    onChange={(e) => setSpCollege(e.target.value)}
+                    placeholder="College name"
+                    className="w-full px-3 py-2 rounded-xl bg-[#F4EFE6]/80 border border-[#E4DAC7] text-sm text-[#1F2418]"
+                  />
+                </div>
+              </div>
+
+              <div className="flex justify-end">
+                <button
+                  type="submit"
+                  className="glass-jewel-olive min-h-[40px] px-4 py-2 rounded-full text-xs font-semibold cursor-pointer active:scale-[0.97] transition-transform"
+                >
+                  Save Profile
+                </button>
+              </div>
+            </form>
+
+            {isVnitFirstYearUser && (
+              <div className="pt-4 border-t border-[#E4DAC7]/80 space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <p className="text-xs font-semibold text-[#1F2418]">
+                      VNIT 1st-Year (S2027) Branch & Paired Batch
+                    </p>
+                    <p className="text-[11px] text-[#5C6152]">
+                      Switch your Branch or P/T Batch anytime; updates subjects & weekly timetable cleanly.
+                    </p>
+                  </div>
+                  {state.studentProfile?.section && state.studentProfile?.batch && (
+                    <span className="font-mono-num text-[11px] px-2.5 py-0.5 rounded-full bg-[#4F5D2F]/12 text-[#3A4620]">
+                      {state.studentProfile.branch} · {state.studentProfile.section} · P
+                      {state.studentProfile.batch}/T{state.studentProfile.batch}
+                    </span>
+                  )}
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                  <div>
+                    <label className="block text-[11px] font-semibold text-[#3A4620] mb-1">
+                      VNIT Branch
+                    </label>
+                    <select
+                      value={vnitEditBranch}
+                      onChange={(e) => {
+                        const nextBranch = e.target.value;
+                        setVnitEditBranch(nextBranch);
+                        const meta = getBranchMeta(nextBranch);
+                        if (meta && vnitEditBatch > meta.batchCount) {
+                          setVnitEditBatch(1);
+                        }
+                        setVnitConfirmSwitch(false);
+                      }}
+                      className="w-full px-3 py-2 rounded-xl bg-[#F4EFE6]/80 border border-[#E4DAC7] text-xs font-medium text-[#1F2418]"
+                    >
+                      {VNIT_S2027_BRANCHES.map((b) => (
+                        <option key={b.code} value={b.code}>
+                          {b.code} — {b.fullName}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+
+                  <div>
+                    <label className="block text-[11px] font-semibold text-[#3A4620] mb-1">
+                      Paired Batch
+                    </label>
+                    <select
+                      value={vnitEditBatch}
+                      onChange={(e) => {
+                        setVnitEditBatch(Number(e.target.value) || 1);
+                        setVnitConfirmSwitch(false);
+                      }}
+                      className="w-full px-3 py-2 rounded-xl bg-[#F4EFE6]/80 border border-[#E4DAC7] text-xs font-medium text-[#1F2418]"
+                    >
+                      {getBatchOptionsForBranch(vnitEditBranch).map((opt) => (
+                        <option key={opt.batch} value={opt.batch}>
+                          {opt.label}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                </div>
+
+                {getBranchMeta(vnitEditBranch)?.hasElective && (
+                  <div>
+                    <label className="block text-[11px] font-semibold text-[#3A4620] mb-1">
+                      Institute Elective Name (optional)
+                    </label>
+                    <input
+                      type="text"
+                      value={vnitEditElective}
+                      onChange={(e) => {
+                        setVnitEditElective(e.target.value);
+                        setVnitConfirmSwitch(false);
+                      }}
+                      placeholder="Leave blank for IE-XXX"
+                      className="w-full px-3 py-2 rounded-xl bg-[#F4EFE6]/80 border border-[#E4DAC7] text-xs text-[#1F2418]"
+                    />
+                  </div>
+                )}
+
+                {!vnitConfirmSwitch ? (
+                  <div className="flex justify-end">
+                    <button
+                      type="button"
+                      onClick={() => setVnitConfirmSwitch(true)}
+                      className="glass-liquid-pill min-h-[38px] px-4 py-1.5 rounded-full text-xs font-semibold text-[#3A4620] hover:border-[#4F5D2F] cursor-pointer"
+                    >
+                      Switch Branch / Batch…
+                    </button>
+                  </div>
+                ) : (
+                  <div className="p-3 rounded-2xl bg-[#C98A2E]/12 border border-[#C98A2E]/35 space-y-2.5">
+                    <p className="text-xs text-[#7A5114]">
+                      Update your timetable & subjects to{' '}
+                      <strong>
+                        {vnitEditBranch} · Batch {vnitEditBatch}
+                      </strong>
+                      ? Existing daily attendance logs stay untouched, while new batch subjects replace old preset courses.
+                    </p>
+                    <div className="flex items-center justify-end gap-2">
+                      <button
+                        type="button"
+                        onClick={() => setVnitConfirmSwitch(false)}
+                        className="px-3 py-1.5 rounded-full text-xs font-semibold text-[#5C6152] hover:text-[#1F2418] cursor-pointer"
+                      >
+                        Cancel
+                      </button>
+                      <button
+                        type="button"
+                        onClick={handleApplyVnitBranchBatchSwitch}
+                        className="glass-jewel-olive px-4 py-1.5 rounded-full text-xs font-semibold cursor-pointer"
+                      >
+                        Confirm Switch
+                      </button>
+                    </div>
+                  </div>
+                )}
+              </div>
+            )}
+          </section>
+
           {/* Account & Cloud Sync */}
           <section className="editorial-card rounded-3xl p-5 sm:p-6 space-y-4">
             <div className="flex items-center justify-between gap-2">
@@ -549,7 +883,7 @@ export default function SettingsPanel({
                       </span>
                     </div>
                     <p className="text-xs text-[#434A3B] mt-0.5">
-                      Toggle floating reactions, 2-way banter, daily full-log secrets, and missed-yesterday check-ins.
+                      Show your interactive companion across tabs with live attendance reactions and daily secrets.
                     </p>
                   </div>
                 </div>
@@ -564,7 +898,7 @@ export default function SettingsPanel({
                         : 'glass-liquid-pill text-[#2E3B18]'
                     }`}
                   >
-                    Flirty Companion
+                    Active Mode
                   </button>
                   <button
                     type="button"

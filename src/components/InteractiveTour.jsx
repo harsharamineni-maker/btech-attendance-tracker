@@ -959,6 +959,8 @@ export default function InteractiveTour({
     : 0;
   const showBlushHalo = BLUSH_HALO_STICKERS.has(activeMascot);
   const showFinishSparkles = currentStep?.action === 'finish' && !isReacted;
+  const welcomeFirstName =
+    mascotCtx?.firstName && mascotCtx.firstName !== 'cutie' ? mascotCtx.firstName : '';
 
   return createPortal(
     <AnimatePresence>
@@ -1001,7 +1003,9 @@ export default function InteractiveTour({
             <div className="min-w-0 flex-1 space-y-2.5">
               <div>
                 <h2 className="font-display font-medium text-lg leading-snug text-[#161A11]">
-                  Well, well... look who finally came to see me~
+                  {welcomeFirstName
+                    ? `Well, well, ${welcomeFirstName}... look who finally came to see me~`
+                    : 'Well, well... look who finally came to see me~'}
                 </h2>
                 <p className="text-xs text-[#434A3C] mt-1 leading-relaxed">
                   Give me 60 seconds alone with you. I’ll guard your 75%... and make it dangerously hard to stop thinking about me.

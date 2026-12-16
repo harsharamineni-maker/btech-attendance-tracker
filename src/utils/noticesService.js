@@ -40,11 +40,26 @@ export function isNoticeExpired(notice, todayIso = getTodayLocal()) {
   return todayIso > notice.expiresOn;
 }
 
-export function doesNoticeMatchBranch(notice, studentBranch = '', isAdmin = false) {
+export function doesNoticeMatchBranch(notice, studentBranchOrContext = '', isAdmin = false) {
   if (isAdmin) return true;
+  const ctx =
+    studentBranchOrContext && typeof studentBranchOrContext === 'object'
+      ? studentBranchOrContext
+      : { branch: studentBranchOrContext };
+
+  const audience = String(notice?.targetAudience || 'ALL').trim().toUpperCase();
+  const studentCollege = String(ctx.college || '').trim();
+  const isVnitStudent = Boolean(
+    ctx.isVnitS2027 === true || /vnit|visvesvaraya/i.test(studentCollege)
+  );
+
+  if (audience === 'VNIT' || audience === 'VNIT_BRANCH') {
+    if (!isVnitStudent) return false;
+  }
+
   const target = (notice?.targetBranch || 'ALL').trim();
   if (!target || target.toUpperCase() === 'ALL') return true;
-  const branch = (studentBranch || '').trim().toLowerCase();
+  const branch = String(ctx.branch || '').trim().toLowerCase();
   if (!branch) return false;
   const targetLower = target.toLowerCase();
   return branch.includes(targetLower) || targetLower.includes(branch);
@@ -88,6 +103,11 @@ function normalizeNoticeDoc(docSnap) {
       ? data.priority
       : 'info',
     category: NOTICE_CATEGORIES.includes(data.category) ? data.category : 'General',
+    targetAudience: ['ALL', 'VNIT', 'VNIT_BRANCH'].includes(
+      String(data.targetAudience || '').toUpperCase()
+    )
+      ? String(data.targetAudience).toUpperCase()
+      : 'ALL',
     targetBranch: String(data.targetBranch || 'ALL').trim() || 'ALL',
     pinned: Boolean(data.pinned),
     expiresOn:
@@ -150,6 +170,11 @@ export async function createNotice(payload) {
     category: NOTICE_CATEGORIES.includes(payload.category)
       ? payload.category
       : 'General',
+    targetAudience: ['ALL', 'VNIT', 'VNIT_BRANCH'].includes(
+      String(payload.targetAudience || '').toUpperCase()
+    )
+      ? String(payload.targetAudience).toUpperCase()
+      : 'ALL',
     targetBranch: String(payload.targetBranch || 'ALL').trim() || 'ALL',
     pinned: Boolean(payload.pinned),
     expiresOn: payload.expiresOn || null,

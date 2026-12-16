@@ -13,6 +13,7 @@ import AttendanceOrbCanvas from '../three/AttendanceOrbCanvas';
 import SubjectCard from './SubjectCard';
 import AlertsBanner from './AlertsBanner';
 import StatusPillGroup from '../ui/StatusPill';
+import ComponentTypeBadge from '../ui/ComponentTypeBadge';
 import { useMascot } from '../../context/MascotContext';
 import {
   diffDaysLocal,
@@ -250,6 +251,20 @@ export default function DashboardView({
   );
 
   const summaryMeta = STATUS_COLORS[subjectSummary.status] || STATUS_COLORS.unlogged;
+
+  const componentCounts = useMemo(() => {
+    let lectures = 0;
+    let labs = 0;
+    let tutorials = 0;
+    state.subjects.forEach((s) => {
+      const t = String(s.type || '').toLowerCase();
+      if (t === 'lab') labs += 1;
+      else if (t === 'tutorial') tutorials += 1;
+      else lectures += 1;
+    });
+    const distinctTypes = [lectures, labs, tutorials].filter((n) => n > 0).length;
+    return { lectures, labs, tutorials, distinctTypes };
+  }, [state.subjects]);
 
   const filteredSubjects = useMemo(() => {
     if (courseFilter === 'All') return state.subjects;
@@ -685,7 +700,9 @@ export default function DashboardView({
         ) : todayHoliday && todayExtraLogs.length === 0 ? (
           <div className="p-6 rounded-2xl bg-[#8E9B6E]/12 border border-dashed border-[#8E9B6E]/45 text-center space-y-2">
             <p className="text-sm font-medium text-[#3A4620]">
-              Holiday: {todayHoliday.label} — no regular classes counted today.
+              {todayHoliday.category === 'exam_break'
+                ? `Exam Break: ${todayHoliday.label} — regular classes paused during exams.`
+                : `Holiday: ${todayHoliday.label} — no regular classes counted today.`}
             </p>
             <p className="text-xs text-[#5C6152]">
               You can still log an Extra / Makeup class if a session was conducted.
@@ -725,9 +742,7 @@ export default function DashboardView({
                       <span className="font-mono-num text-[11px] font-semibold text-[#3F5023]">
                         {sub.code}
                       </span>
-                      <span className="glass-liquid-pill text-[10px] font-semibold px-1.5 py-0.5 rounded text-[#434A3B]">
-                        {sub.type === 'Lab' ? 'Lab' : sub.type === 'Tutorial' ? 'Tut' : 'Lec'}
-                      </span>
+                      <ComponentTypeBadge type={sub.type} compact />
                       <span className="font-mono-num text-[11px] font-semibold text-[#2E3B18] ml-auto">
                         {merged.label} · {weight}h
                       </span>
@@ -747,9 +762,7 @@ export default function DashboardView({
                         <span className="font-mono-num text-[11px] font-semibold text-[#3F5023]">
                           {sub.code}
                         </span>
-                        <span className="glass-liquid-pill text-[11px] px-1.5 py-0.5 rounded text-[#434A3B]">
-                          {sub.type}
-                        </span>
+                        <ComponentTypeBadge type={sub.type} />
                       </div>
                       <p className="text-sm font-semibold text-[#171C11] leading-snug sm:mt-0.5 line-clamp-2 break-words">
                         {sub.name}
@@ -820,32 +833,43 @@ export default function DashboardView({
           </span>
         </div>
 
-        {/* Mobile/Quick Course Filter Pill Row */}
-        {state.subjects.length > 0 && (
-          <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-1">
-            {['All', 'At Risk', 'Labs', 'Tutorials', 'Lectures'].map((tab) => {
-              const active = courseFilter === tab;
-              const label =
-                tab === 'At Risk' && subjectSummary.dangerCount > 0
-                  ? `At Risk (${subjectSummary.dangerCount})`
-                  : tab;
-              return (
-                <button
-                  key={tab}
-                  type="button"
-                  onClick={() => setCourseFilter(tab)}
-                  className={`shrink-0 min-h-[34px] px-3 py-1 rounded-full text-[11px] font-semibold border transition-all cursor-pointer whitespace-nowrap ${
-                    active
-                      ? 'glass-jewel-olive'
-                      : 'glass-liquid-pill text-[#3A4620] hover:border-[#4F5D2F]/55'
-                  }`}
-                >
-                  {label}
-                </button>
-              );
-            })}
-          </div>
-        )}
+        {/* Single-Row Segmented Component Filter Strip */}
+        {state.subjects.length > 0 &&
+          (componentCounts.distinctTypes > 1 || subjectSummary.dangerCount > 0) && (
+            <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-1">
+              {[
+                { id: 'All', label: `All (${state.subjects.length})` },
+                ...(componentCounts.lectures > 0
+                  ? [{ id: 'Lectures', label: `Lectures (${componentCounts.lectures})` }]
+                  : []),
+                ...(componentCounts.labs > 0
+                  ? [{ id: 'Labs', label: `Labs (${componentCounts.labs})` }]
+                  : []),
+                ...(componentCounts.tutorials > 0
+                  ? [{ id: 'Tutorials', label: `Tutorials (${componentCounts.tutorials})` }]
+                  : []),
+                ...(subjectSummary.dangerCount > 0
+                  ? [{ id: 'At Risk', label: `At Risk (${subjectSummary.dangerCount})` }]
+                  : []),
+              ].map((tab) => {
+                const active = courseFilter === tab.id;
+                return (
+                  <button
+                    key={tab.id}
+                    type="button"
+                    onClick={() => setCourseFilter(tab.id)}
+                    className={`shrink-0 min-h-[34px] px-3 py-1 rounded-full text-[11px] font-semibold border transition-all cursor-pointer whitespace-nowrap ${
+                      active
+                        ? 'glass-jewel-olive'
+                        : 'glass-liquid-pill text-[#3A4620] hover:border-[#4F5D2F]/55'
+                    }`}
+                  >
+                    {tab.label}
+                  </button>
+                );
+              })}
+            </div>
+          )}
 
         {filteredSubjects.length === 0 ? (
           <div className="glass-liquid-inset p-6 rounded-2xl text-center text-xs text-[#5C6152]">

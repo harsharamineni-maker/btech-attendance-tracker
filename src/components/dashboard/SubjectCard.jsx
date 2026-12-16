@@ -2,6 +2,7 @@ import { memo, useState } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { Check, X, ShieldAlert, Compass, RotateCcw } from 'lucide-react';
 import TiltCard from '../ui/TiltCard';
+import ComponentTypeBadge from '../ui/ComponentTypeBadge';
 import { STATUS_COLORS } from '../../utils/attendanceMath';
 
 function SubjectCard({
@@ -71,10 +72,8 @@ function SubjectCard({
             <span className="font-mono-num font-semibold text-[#3F4F24]">
               {subject.code}
             </span>
-            <span>·</span>
-            <span>
-              {subject.type} · {subject.weight}h
-            </span>
+            <ComponentTypeBadge type={subject.type} weight={subject.weight} />
+            <span>· {subject.weight}h</span>
           </div>
           <h3 className="font-display font-medium text-base sm:text-lg text-[#161A11] leading-snug line-clamp-2">
             {subject.name}

@@ -1,5 +1,5 @@
-const CACHE_NAME = 'attendance-pwa-v1';
-const OFFLINE_ASSETS = ['/offline.html', '/manifest.webmanifest', '/icons/icon-192.png'];
+const CACHE_NAME = 'bunkly-pwa-v1';
+const OFFLINE_ASSETS = ['/offline.html', '/manifest.webmanifest', '/icon-192.png'];
 
 self.addEventListener('install', (event) => {
   event.waitUntil(caches.open(CACHE_NAME).then((cache) => cache.addAll(OFFLINE_ASSETS)));

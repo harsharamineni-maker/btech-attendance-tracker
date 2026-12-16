@@ -1,5 +1,11 @@
 import { initializeApp, getApps } from 'firebase/app';
-import { getAuth, GoogleAuthProvider, signInWithPopup } from 'firebase/auth';
+import {
+  getAuth,
+  getRedirectResult,
+  GoogleAuthProvider,
+  signInWithPopup,
+  signInWithRedirect,
+} from 'firebase/auth';
 import { getFirestore, initializeFirestore } from 'firebase/firestore';
 
 const firebaseConfig = {
@@ -40,6 +46,18 @@ export async function signInWithGoogle() {
     throw new Error('Firebase Auth is not configured.');
   }
   return signInWithPopup(auth, googleProvider);
+}
+
+export async function signInWithGoogleRedirect() {
+  if (!isFirebaseConfigured || !auth || !googleProvider) {
+    throw new Error('Firebase Auth is not configured.');
+  }
+  return signInWithRedirect(auth, googleProvider);
+}
+
+export async function consumeGoogleRedirectResult() {
+  if (!isFirebaseConfigured || !auth) return null;
+  return getRedirectResult(auth);
 }
 
 export { app, auth, googleProvider, db };

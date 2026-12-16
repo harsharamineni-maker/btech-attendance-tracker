@@ -314,7 +314,7 @@ export const MASCOT_DIALOGUE_BANK = {
     {
       mascot: '/mascot/heart.png',
       title: 'Clean Sweep ♥',
-      copy: "Today's classes are wrapped up, {name}. Tap below—I saved a flirty little secret just for you!",
+      copy: "Today's classes are wrapped up, {name}. Tap below—I saved a playful little secret just for you!",
     },
     {
       mascot: '/mascot/blush_peek.png',
@@ -637,7 +637,7 @@ export const MASCOT_DIALOGUE_BANK = {
     {
       mascot: '/mascot/thinking.png',
       title: 'Handle With Care~',
-      copy: '{subject} is flirting with the 75% line. Show up next class just for me, okay, {name}?',
+      copy: '{subject} is hovering right on the 75% line. Show up next class just for me, okay, {name}?',
     },
     {
       mascot: '/mascot/pout.png',

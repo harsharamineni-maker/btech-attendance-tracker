@@ -31,6 +31,7 @@ import {
   STATUS_COLORS,
 } from '../../utils/attendanceMath';
 import StatusPillGroup from '../ui/StatusPill';
+import ComponentTypeBadge from '../ui/ComponentTypeBadge';
 
 const WEEKDAYS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
 
@@ -258,7 +259,9 @@ export default function CalendarHistory({
                     dayOverride
                       ? `Working Day · Follows ${dayOverride.followDay} (${dayOverride.label})`
                       : holiday
-                      ? `Holiday: ${holiday.label}`
+                      ? holiday.category === 'exam_break'
+                        ? `Exam Break: ${holiday.label}`
+                        : `Holiday: ${holiday.label}`
                       : cell.iso === semStart
                       ? 'Semester Start Date'
                       : cell.iso === semEnd
@@ -386,7 +389,13 @@ export default function CalendarHistory({
                     }`}
                   >
                     <Palmtree className="w-3.5 h-3.5" />
-                    <span>{selectedHoliday ? 'Holiday (Undo)' : 'Mark Holiday'}</span>
+                    <span>
+                      {selectedHoliday
+                        ? selectedHoliday.category === 'exam_break'
+                          ? 'Exam Break (Undo)'
+                          : 'Holiday (Undo)'
+                        : 'Mark Holiday'}
+                    </span>
                   </button>
                 )}
                 <button
@@ -420,7 +429,11 @@ export default function CalendarHistory({
 
             {selectedHoliday && (
               <div className="px-3.5 py-2.5 rounded-xl bg-[#C98A2E]/12 border border-[#C98A2E]/35 text-xs text-[#7A5114]">
-                <strong>Holiday: {selectedHoliday.label}</strong> — regular classes on this date are excluded from Conducted, Unmarked, and Remaining counts.
+                <strong>
+                  {selectedHoliday.category === 'exam_break' ? 'Exam Break' : 'Holiday'}:{' '}
+                  {selectedHoliday.label}
+                </strong>{' '}
+                — regular classes on this date are excluded from Conducted, Unmarked, and Remaining counts.
               </div>
             )}
 
@@ -457,9 +470,14 @@ export default function CalendarHistory({
                     >
                       <div className="flex items-center justify-between gap-2">
                         <div>
-                          <p className="text-xs font-semibold text-[#1F2418]">
-                            {sub.name}{' '}
-                            <span className="font-mono-num text-[#4F5D2F]">({sub.code})</span>
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <span className="font-mono-num text-[11px] font-semibold text-[#4F5D2F]">
+                              {sub.code}
+                            </span>
+                            <ComponentTypeBadge type={sub.type} weight={weight} />
+                          </div>
+                          <p className="text-xs font-semibold text-[#1F2418] mt-0.5">
+                            {sub.name}
                           </p>
                           <p className="text-[11px] text-[#5C6152] font-mono-num">
                             {merged.label} · {weight}h{sub.type === 'Lab' ? ' Lab' : ''}
@@ -557,6 +575,7 @@ export default function CalendarHistory({
                     <span className="font-mono-num font-semibold text-[#4F5D2F] shrink-0">
                       {sub.code}
                     </span>
+                    <ComponentTypeBadge type={sub.type} compact />
                     <span className="font-medium text-[#1F2418] truncate">{sub.name}</span>
                   </div>
                   <div className="hidden sm:flex items-center gap-3 shrink-0 font-mono-num">

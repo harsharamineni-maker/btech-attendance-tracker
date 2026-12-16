@@ -275,8 +275,12 @@ export function MascotProvider({
   bondLevelRef.current = bondInfo.level;
 
   const firstName = useMemo(
-    () => extractFirstName(state?.profile?.studentName, user?.displayName),
-    [state?.profile?.studentName, user?.displayName]
+    () =>
+      extractFirstName(
+        state?.studentProfile?.name || state?.profile?.studentName,
+        user?.displayName
+      ),
+    [state?.studentProfile?.name, state?.profile?.studentName, user?.displayName]
   );
 
   const [activeBubble, setActiveBubble] = useState(null);

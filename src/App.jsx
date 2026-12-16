@@ -16,9 +16,10 @@ import {
 } from 'lucide-react';
 import { onAuthStateChanged, signOut } from 'firebase/auth';
 import { doc, getDoc, serverTimestamp, setDoc } from 'firebase/firestore';
-import { auth, db, isFirebaseConfigured } from './firebase';
+import { auth, consumeGoogleRedirectResult, db, isFirebaseConfigured } from './firebase';
 import AmbientHeroCanvas from './components/three/AmbientHeroCanvas';
 import LoginScreen from './components/auth/LoginScreen';
+import MascotProfileOnboarding from './components/MascotProfileOnboarding';
 import OnboardingWizard from './components/onboarding/OnboardingWizard';
 import DashboardView from './components/dashboard/DashboardView';
 import ExtraClassModal from './components/dashboard/ExtraClassModal';
@@ -84,6 +85,8 @@ const REDUCED_GLASS_KEY = 'btech_reduced_glass_v1';
 export default function App() {
   const [user, setUser] = useState(null);
   const [authLoading, setAuthLoading] = useState(isFirebaseConfigured);
+  const [dataLoading, setDataLoading] = useState(false);
+  const [authError, setAuthError] = useState('');
   const [localPreviewMode, setLocalPreviewMode] = useState(false);
   const [syncStatus, setSyncStatus] = useState('idle');
   const [syncError, setSyncError] = useState('');
@@ -164,10 +167,31 @@ export default function App() {
   useEffect(() => {
     if (!isFirebaseConfigured || !auth) {
       setAuthLoading(false);
+      setDataLoading(false);
       return undefined;
     }
 
+    let isMounted = true;
+    let activeHydrationSeq = 0;
+
+    const withTimeout = (promise, ms = 5000, label = 'Cloud Firestore request') =>
+      Promise.race([
+        promise,
+        new Promise((_, reject) =>
+          setTimeout(() => reject(new Error(`${label} timed out after ${ms}ms`)), ms)
+        ),
+      ]);
+
+    consumeGoogleRedirectResult().catch((err) => {
+      if (!isMounted) return;
+      console.error('Google redirect Sign-In error:', err?.code, err?.message, err);
+      const code = err?.code || 'auth/redirect-error';
+      setAuthError(`[${code}] ${err?.message || 'Google Sign-In redirect failed.'}`);
+    });
+
     const unsubscribe = onAuthStateChanged(auth, async (firebaseUser) => {
+      const hydrationSeq = ++activeHydrationSeq;
+
       if (debounceTimerRef.current) {
         clearTimeout(debounceTimerRef.current);
         debounceTimerRef.current = null;
@@ -176,6 +200,7 @@ export default function App() {
       if (!firebaseUser) {
         cloudHydratedRef.current = false;
         setUser(null);
+        setDataLoading(false);
         setState(createInitialState());
         setActiveTab('dashboard');
         setSyncStatus('idle');
@@ -183,16 +208,44 @@ export default function App() {
         return;
       }
 
+      // Decouple Firebase Auth resolution from Firestore hydration immediately
       cloudHydratedRef.current = false;
+      setAuthError('');
       setUser(firebaseUser);
       setLocalPreviewMode(false);
-      setAuthLoading(true);
+      setAuthLoading(false);
+      setDataLoading(true);
 
-      const cachedState = loadTrackerState(firebaseUser.uid);
+      const rawCached = loadTrackerState(firebaseUser.uid);
+      const cachedState = normalizeTrackerState(rawCached);
+      const fallbackForUser = {
+        ...cachedState,
+        profile: {
+          ...cachedState.profile,
+          studentName: cachedState.profile?.studentName || firebaseUser.displayName || '',
+        },
+        studentProfile: {
+          branch: '',
+          year: '',
+          college: '',
+          completed: false,
+          ...(cachedState.studentProfile || {}),
+          name:
+            cachedState.studentProfile?.name ||
+            cachedState.profile?.studentName ||
+            firebaseUser.displayName ||
+            '',
+        },
+      };
 
       try {
+        if (!db) {
+          throw new Error('Cloud Firestore is not initialized.');
+        }
+
         const userRef = doc(db, 'users', firebaseUser.uid);
-        const snap = await getDoc(userRef);
+        const snap = await withTimeout(getDoc(userRef), 5000, 'Firestore profile read');
+        if (!isMounted || hydrationSeq !== activeHydrationSeq) return;
 
         if (snap.exists()) {
           const rawCloud = snap.data() || {};
@@ -203,85 +256,117 @@ export default function App() {
           if (!resolvedData.profile.studentName && firebaseUser.displayName) {
             resolvedData.profile.studentName = firebaseUser.displayName;
           }
+          resolvedData.studentProfile = {
+            name: '',
+            branch: '',
+            year: '',
+            college: '',
+            completed: false,
+            ...(resolvedData.studentProfile || {}),
+          };
+          if (!resolvedData.studentProfile.name && resolvedData.profile.studentName) {
+            resolvedData.studentProfile.name = resolvedData.profile.studentName;
+          }
+
           saveTrackerState(resolvedData, firebaseUser.uid);
           setState(resolvedData);
+          setSyncStatus('synced');
+          setSyncError('');
+
           if (shouldPushLocal || !rawCloud.email) {
-            await setDoc(
+            withTimeout(
+              setDoc(
+                userRef,
+                {
+                  profile: resolvedData.profile,
+                  studentProfile: resolvedData.studentProfile,
+                  subjects: resolvedData.subjects,
+                  timeSlots: resolvedData.timeSlots,
+                  timetable: resolvedData.timetable,
+                  logs: resolvedData.logs,
+                  holidays: resolvedData.holidays || [],
+                  dayOverrides: resolvedData.dayOverrides || {},
+                  calendarEvents: resolvedData.calendarEvents || [],
+                  readNoticeIds: resolvedData.readNoticeIds || [],
+                  dismissedPinnedIds: resolvedData.dismissedPinnedIds || [],
+                  mascotBond: resolvedData.mascotBond || {},
+                  notifications: resolvedData.notifications,
+                  email: firebaseUser.email || '',
+                  displayName:
+                    firebaseUser.displayName || resolvedData.profile.studentName || '',
+                  photoURL: firebaseUser.photoURL || '',
+                  lastUpdated: serverTimestamp(),
+                },
+                { merge: true }
+              ),
+              5000,
+              'Firestore profile backfill'
+            ).catch((writeErr) => {
+              console.warn('Firestore backfill failed; continuing with hydrated state:', writeErr);
+            });
+          }
+        } else {
+          saveTrackerState(fallbackForUser, firebaseUser.uid);
+          setState(fallbackForUser);
+          setSyncStatus('syncing');
+
+          withTimeout(
+            setDoc(
               userRef,
               {
-                profile: resolvedData.profile,
-                subjects: resolvedData.subjects,
-                timeSlots: resolvedData.timeSlots,
-                timetable: resolvedData.timetable,
-                logs: resolvedData.logs,
-                holidays: resolvedData.holidays || [],
-                dayOverrides: resolvedData.dayOverrides || {},
-                calendarEvents: resolvedData.calendarEvents || [],
-                readNoticeIds: resolvedData.readNoticeIds || [],
-                dismissedPinnedIds: resolvedData.dismissedPinnedIds || [],
-                mascotBond: resolvedData.mascotBond || {},
-                notifications: resolvedData.notifications,
+                profile: fallbackForUser.profile,
+                studentProfile: fallbackForUser.studentProfile,
+                subjects: fallbackForUser.subjects,
+                timeSlots: fallbackForUser.timeSlots,
+                timetable: fallbackForUser.timetable,
+                logs: fallbackForUser.logs,
+                holidays: fallbackForUser.holidays || [],
+                dayOverrides: fallbackForUser.dayOverrides || {},
+                calendarEvents: fallbackForUser.calendarEvents || [],
+                readNoticeIds: fallbackForUser.readNoticeIds || [],
+                dismissedPinnedIds: fallbackForUser.dismissedPinnedIds || [],
+                mascotBond: fallbackForUser.mascotBond || {},
+                notifications: fallbackForUser.notifications,
                 email: firebaseUser.email || '',
                 displayName:
-                  firebaseUser.displayName || resolvedData.profile.studentName || '',
+                  firebaseUser.displayName || fallbackForUser.profile.studentName || '',
                 photoURL: firebaseUser.photoURL || '',
                 lastUpdated: serverTimestamp(),
               },
               { merge: true }
-            );
-          }
-          setSyncStatus('synced');
-          setSyncError('');
-        } else {
-          const initialForUser = {
-            ...cachedState,
-            profile: {
-              ...cachedState.profile,
-              studentName:
-                cachedState.profile.studentName || firebaseUser.displayName || '',
-            },
-          };
-          saveTrackerState(initialForUser, firebaseUser.uid);
-          setState(initialForUser);
-          setSyncStatus('syncing');
-
-          await setDoc(
-            userRef,
-            {
-              profile: initialForUser.profile,
-              subjects: initialForUser.subjects,
-              timeSlots: initialForUser.timeSlots,
-              timetable: initialForUser.timetable,
-              logs: initialForUser.logs,
-              holidays: initialForUser.holidays || [],
-              dayOverrides: initialForUser.dayOverrides || {},
-              calendarEvents: initialForUser.calendarEvents || [],
-              readNoticeIds: initialForUser.readNoticeIds || [],
-              dismissedPinnedIds: initialForUser.dismissedPinnedIds || [],
-              mascotBond: initialForUser.mascotBond || {},
-              notifications: initialForUser.notifications,
-              email: firebaseUser.email || '',
-              displayName:
-                firebaseUser.displayName || initialForUser.profile.studentName || '',
-              photoURL: firebaseUser.photoURL || '',
-              lastUpdated: serverTimestamp(),
-            },
-            { merge: true }
-          );
-          setSyncStatus('synced');
-          setSyncError('');
+            ),
+            5000,
+            'Firestore initial create'
+          )
+            .then(() => {
+              if (!isMounted || hydrationSeq !== activeHydrationSeq) return;
+              setSyncStatus('synced');
+              setSyncError('');
+            })
+            .catch((writeErr) => {
+              console.warn('Firestore initial create failed; continuing offline:', writeErr);
+              if (!isMounted || hydrationSeq !== activeHydrationSeq) return;
+              setSyncStatus('offline');
+              setSyncError(writeErr?.message || 'Could not save initial profile to Cloud Firestore.');
+            });
         }
       } catch (err) {
-        setState(cachedState);
+        console.warn('Firestore hydration fallback to localStorage:', err);
+        if (!isMounted || hydrationSeq !== activeHydrationSeq) return;
+        saveTrackerState(fallbackForUser, firebaseUser.uid);
+        setState(fallbackForUser);
         setSyncStatus('offline');
         setSyncError(err?.message || 'Could not reach Cloud Firestore.');
       } finally {
-        cloudHydratedRef.current = true;
-        setAuthLoading(false);
+        if (isMounted && hydrationSeq === activeHydrationSeq) {
+          cloudHydratedRef.current = true;
+          setDataLoading(false);
+        }
       }
     });
 
     return () => {
+      isMounted = false;
       unsubscribe();
       if (debounceTimerRef.current) clearTimeout(debounceTimerRef.current);
     };
@@ -315,6 +400,7 @@ export default function App() {
             userRef,
             {
               profile: state.profile,
+              studentProfile: state.studentProfile,
               subjects: state.subjects,
               timeSlots: state.timeSlots,
               timetable: state.timetable,
@@ -972,10 +1058,22 @@ export default function App() {
       const isBrandNewCompletion =
         !prev.profile?.onboardingCompleted &&
         prev.profile?.tourStatus === undefined;
+      const mergedName =
+        prev.studentProfile?.name ||
+        prev.profile?.studentName ||
+        demoState.profile.studentName;
+      const mergedBranch =
+        prev.studentProfile?.branch ||
+        (prev.profile?.branch && prev.profile.branch !== 'B.Tech Computer Science'
+          ? prev.profile.branch
+          : demoState.profile.branch);
       return {
         ...demoState,
+        studentProfile: prev.studentProfile || demoState.studentProfile,
         profile: {
           ...demoState.profile,
+          studentName: mergedName,
+          branch: mergedBranch,
           ...(isBrandNewCompletion
             ? { tourStatus: 'pending' }
             : prev.profile?.tourStatus
@@ -1004,14 +1102,109 @@ export default function App() {
         <div className="grain-overlay" />
         <Loader2 className="relative z-10 w-7 h-7 text-[#3F4F24] animate-spin" />
         <p className="relative z-10 font-display text-lg font-medium text-[#161A11]">
-          Loading Attendance…
+          Loading Bunkly…
         </p>
       </div>
     );
   }
 
   if (!user && !localPreviewMode) {
-    return <LoginScreen onLocalPreview={handleEnterLocalPreview} />;
+    return <LoginScreen onLocalPreview={handleEnterLocalPreview} externalError={authError} />;
+  }
+
+  if (user && dataLoading) {
+    return (
+      <div className="relative min-h-[100dvh] flex flex-col items-center justify-center gap-3 overflow-hidden px-6 text-center">
+        <AmbientLightPools />
+        <div className="grain-overlay" />
+        <Loader2 className="relative z-10 w-7 h-7 text-[#3F4F24] animate-spin" />
+        <p className="relative z-10 font-display text-lg font-medium text-[#161A11]">
+          Loading your Bunkly workspace…
+        </p>
+        <p className="relative z-10 text-xs text-[#4A5042]">
+          Syncing your timetable, subjects & attendance ledger
+        </p>
+      </div>
+    );
+  }
+
+  const hasSavedTimetable = Boolean(
+    state.profile?.onboardingCompleted ||
+      (Array.isArray(state.subjects) &&
+        state.subjects.length > 0 &&
+        Object.values(state.timetable || {}).some(
+          (arr) => Array.isArray(arr) && arr.length > 0
+        ))
+  );
+
+  if (!hasSavedTimetable && !state.studentProfile?.completed) {
+    return (
+      <MascotProfileOnboarding
+        initialProfile={
+          state.studentProfile || {
+            name: '',
+            branch: '',
+            year: '',
+            college: '',
+            section: '',
+            batch: null,
+            isVnitS2027: false,
+            electiveName: '',
+            completed: false,
+          }
+        }
+        user={user}
+        onComplete={(completedResult) => {
+          const { presetScheduleState, ...completedStudentProfile } = completedResult || {};
+          if (presetScheduleState) {
+            setState((prev) => {
+              const isBrandNewCompletion =
+                !prev.profile?.onboardingCompleted &&
+                prev.profile?.tourStatus === undefined;
+              return {
+                ...prev,
+                profile: {
+                  ...prev.profile,
+                  ...presetScheduleState.profilePatch,
+                  studentName: completedStudentProfile.name || prev.profile.studentName,
+                  ...(isBrandNewCompletion
+                    ? { tourStatus: 'pending' }
+                    : prev.profile?.tourStatus
+                    ? { tourStatus: prev.profile.tourStatus }
+                    : {}),
+                },
+                studentProfile: {
+                  ...completedStudentProfile,
+                  completed: true,
+                },
+                subjects: presetScheduleState.subjects,
+                timeSlots: presetScheduleState.timeSlots,
+                timetable: presetScheduleState.timetable,
+                holidays: presetScheduleState.holidays,
+                dayOverrides: presetScheduleState.dayOverrides,
+                calendarEvents: presetScheduleState.calendarEvents,
+              };
+            });
+            setActiveTab('dashboard');
+            return;
+          }
+
+          setState((prev) => ({
+            ...prev,
+            profile: {
+              ...prev.profile,
+              studentName: completedStudentProfile.name || prev.profile.studentName,
+              branch: completedStudentProfile.branch || prev.profile.branch,
+            },
+            studentProfile: {
+              ...completedStudentProfile,
+              completed: true,
+            },
+          }));
+        }}
+        onSignOut={handleSignOut}
+      />
+    );
   }
 
   if (!state.profile.onboardingCompleted) {
@@ -1027,10 +1220,22 @@ export default function App() {
               const isBrandNewCompletion =
                 !prev.profile?.onboardingCompleted &&
                 prev.profile?.tourStatus === undefined;
+              const nextName =
+                completedState.profile?.studentName || prev.studentProfile?.name || '';
+              const nextBranch =
+                completedState.profile?.branch || prev.studentProfile?.branch || '';
               return {
                 ...completedState,
+                studentProfile: {
+                  ...(prev.studentProfile || {}),
+                  ...(completedState.studentProfile || {}),
+                  name: nextName || prev.studentProfile?.name || '',
+                  branch: nextBranch || prev.studentProfile?.branch || '',
+                },
                 profile: {
                   ...completedState.profile,
+                  studentName: nextName,
+                  branch: nextBranch || completedState.profile.branch,
                   ...(isBrandNewCompletion
                     ? { tourStatus: 'pending' }
                     : prev.profile?.tourStatus
@@ -1048,13 +1253,29 @@ export default function App() {
     );
   }
 
+  const spDisplayName =
+    state.studentProfile?.name || state.profile?.studentName || user?.displayName || '';
+  const spDisplayBranch = state.studentProfile?.branch || state.profile?.branch || '';
+  const spDisplayYear = state.studentProfile?.year || '';
+  const headerSubtitleParts = [spDisplayName, spDisplayBranch, spDisplayYear].filter(Boolean);
+  const headerSubtitle =
+    headerSubtitleParts.length > 0 ? headerSubtitleParts.join(' · ') : 'B.Tech Subject-Wise';
+
   const isAdmin = Boolean(user?.uid && ADMIN_UID && user.uid === ADMIN_UID);
   const visibleTabs = isAdmin
     ? [...BASE_TABS, { id: 'admin', label: 'Admin', mobileLabel: 'Admin', icon: ShieldCheck }]
     : BASE_TABS;
 
   const visibleNotices = allNotices.filter((n) =>
-    doesNoticeMatchBranch(n, state.profile.branch, isAdmin)
+    doesNoticeMatchBranch(
+      n,
+      {
+        branch: state.studentProfile?.branch || state.profile.branch,
+        college: state.studentProfile?.college || '',
+        isVnitS2027: Boolean(state.studentProfile?.isVnitS2027),
+      },
+      isAdmin
+    )
   );
   const readSet = new Set(state.readNoticeIds || []);
   const dismissedPinnedSet = new Set(state.dismissedPinnedIds || []);
@@ -1191,7 +1412,12 @@ export default function App() {
       state={state}
       subjectSummary={subjectSummary}
       user={user}
-      isAppReady={Boolean((user || localPreviewMode) && state.profile.onboardingCompleted && !authLoading)}
+      isAppReady={Boolean(
+        (user || localPreviewMode) &&
+          state.profile?.onboardingCompleted &&
+          !authLoading &&
+          !dataLoading
+      )}
       isTourActive={tourOpen}
       isBusyHidden={noticesOpen || Boolean(extraModalDate)}
       unreadNoticeCount={unreadActiveNotices.length}
@@ -1235,16 +1461,15 @@ export default function App() {
             <header className="hidden md:block fixed top-3 inset-x-4 max-w-6xl mx-auto z-50">
               <div className="glass-liquid-chrome rounded-full h-14 px-5 flex items-center justify-between gap-2.5">
                 <div className="flex items-center gap-2.5 min-w-0">
-                  <span
-                    className="w-5 h-5 rounded-full border border-[#3F4F24]/55 flex items-center justify-center shrink-0"
-                    aria-hidden="true"
-                  >
-                    <span className="w-2 h-2 rounded-full bg-[#3F4F24]" />
-                  </span>
+                  <img
+                    src="/icon-192.png"
+                    alt="Bunkly"
+                    className="w-7 h-7 rounded-full object-cover ring-1 ring-[#3F4F24]/25 shrink-0 select-none"
+                  />
                   <div className="min-w-0">
                     <div className="flex items-center gap-2">
                       <h1 className="font-display font-medium text-lg tracking-[-0.025em] text-[#161A11] leading-none truncate">
-                        Attendance
+                        Bunkly
                       </h1>
                       {user && (
                         <span
@@ -1254,12 +1479,8 @@ export default function App() {
                         />
                       )}
                     </div>
-                    <p className="text-[11px] text-[#4A5042] truncate max-w-[240px] leading-tight mt-0.5">
-                      {state.profile.studentName || user?.displayName
-                        ? `${state.profile.studentName || user?.displayName} · ${
-                            state.profile.branch || 'B.Tech'
-                          }`
-                        : state.profile.branch || 'B.Tech Subject-Wise'}
+                    <p className="text-[11px] text-[#4A5042] truncate max-w-[260px] leading-tight mt-0.5">
+                      {headerSubtitle}
                     </p>
                   </div>
                 </div>
@@ -1335,16 +1556,15 @@ export default function App() {
             <header className="md:hidden fixed top-[max(0.5rem,env(safe-area-inset-top))] inset-x-3 z-50">
               <div className="glass-liquid-chrome rounded-[22px] h-14 px-3.5 flex items-center justify-between gap-2.5">
                 <div className="flex items-center gap-2.5 min-w-0">
-                  <span
-                    className="w-5 h-5 rounded-full border border-[#3F4F24]/55 flex items-center justify-center shrink-0"
-                    aria-hidden="true"
-                  >
-                    <span className="w-2 h-2 rounded-full bg-[#3F4F24]" />
-                  </span>
+                  <img
+                    src="/icon-192.png"
+                    alt="Bunkly"
+                    className="w-7 h-7 rounded-full object-cover ring-1 ring-[#3F4F24]/25 shrink-0 select-none"
+                  />
                   <div className="min-w-0">
                     <div className="flex items-center gap-2">
                       <h1 className="font-display font-medium text-base tracking-[-0.025em] text-[#161A11] leading-none truncate">
-                        Attendance
+                        Bunkly
                       </h1>
                       {user && (
                         <span
@@ -1354,12 +1574,8 @@ export default function App() {
                         />
                       )}
                     </div>
-                    <p className="text-[11px] text-[#4A5042] truncate max-w-[160px] leading-tight mt-0.5">
-                      {state.profile.studentName || user?.displayName
-                        ? `${state.profile.studentName || user?.displayName} · ${
-                            state.profile.branch || 'B.Tech'
-                          }`
-                        : state.profile.branch || 'B.Tech Subject-Wise'}
+                    <p className="text-[11px] text-[#4A5042] truncate max-w-[180px] leading-tight mt-0.5">
+                      {headerSubtitle}
                     </p>
                   </div>
                 </div>

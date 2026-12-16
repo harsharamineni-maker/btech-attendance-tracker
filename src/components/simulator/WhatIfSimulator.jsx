@@ -9,6 +9,7 @@ import {
   CheckCircle2,
 } from 'lucide-react';
 import AttendanceOrbCanvas from '../three/AttendanceOrbCanvas';
+import ComponentTypeBadge from '../ui/ComponentTypeBadge';
 import { useMascot } from '../../context/MascotContext';
 import {
   getSubjectWiseSummary,
@@ -412,21 +413,11 @@ export default function WhatIfSimulator({ state, baselineSummary }) {
                 >
                   <div className="flex items-start justify-between gap-2">
                     <div className="min-w-0">
-                      <div className="flex items-center gap-1.5">
+                      <div className="flex flex-wrap items-center gap-1.5">
                         <span className="font-mono-num text-[10px] font-semibold text-[#4F5D2F]">
                           {sub.code}
                         </span>
-                        <span
-                          className={`text-[10px] font-semibold px-1.5 py-0.5 rounded-full border ${
-                            sub.type === 'Lab'
-                              ? 'bg-[#4F5D2F]/12 text-[#3A4620] border-[#4F5D2F]/25'
-                              : sub.type === 'Tutorial'
-                              ? 'bg-[#C98A2E]/14 text-[#8E5B12] border-[#C98A2E]/30'
-                              : 'bg-[#FAF7F0] text-[#5C6152] border-[#E4DAC7]'
-                          }`}
-                        >
-                          {shortType}
-                        </span>
+                        <ComponentTypeBadge type={sub.type} weight={sub.weight} />
                       </div>
                       <p className="text-xs font-semibold text-[#1F2418] truncate mt-0.5">
                         {sub.name}
@@ -550,8 +541,14 @@ export default function WhatIfSimulator({ state, baselineSummary }) {
                           className="flex items-center justify-between gap-2 px-2.5 py-2 rounded-xl bg-[#FAF7F0] border border-[#E4DAC7]/80"
                         >
                           <div className="min-w-0">
-                            <p className="text-xs font-semibold text-[#1F2418] truncate">
-                              {sub.code} · {sub.name}
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              <span className="font-mono-num text-[10px] font-semibold text-[#4F5D2F]">
+                                {sub.code}
+                              </span>
+                              <ComponentTypeBadge type={sub.type} compact />
+                            </div>
+                            <p className="text-xs font-semibold text-[#1F2418] truncate mt-0.5">
+                              {sub.name}
                             </p>
                             <p className="text-[10px] text-[#5C6152] font-mono-num">
                               {merged.label} · {weight}h{sub.type === 'Lab' ? ' Lab' : ''}
