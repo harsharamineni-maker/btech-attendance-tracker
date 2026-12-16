@@ -26,6 +26,16 @@ import FooterBadge from './components/ui/FooterBadge';
 import AmbientLightPools from './components/ui/AmbientLightPools';
 import NoticesDrawer from './components/notices/NoticesDrawer';
 import InteractiveTour from './components/InteractiveTour';
+import TourErrorBoundary from './components/TourErrorBoundary';
+import MascotCompanion from './components/MascotCompanion';
+import { MascotProvider, useMascot } from './context/MascotContext';
+import { getEffectiveDayInfo } from './utils/scheduleEngine';
+
+function MascotBridge({ apiRef }) {
+  const ctx = useMascot();
+  apiRef.current = ctx;
+  return null;
+}
 
 const WhatIfSimulator = lazy(() => import('./components/simulator/WhatIfSimulator'));
 const CalendarHistory = lazy(() => import('./components/calendar/CalendarHistory'));
@@ -112,8 +122,11 @@ export default function App() {
   const tourOpenRef = useRef(false);
   tourOpenRef.current = tourOpen;
   const lastTourAttendanceRevertRef = useRef(null);
+  const mascotApiRef = useRef(null);
   const stateRef = useRef(state);
   stateRef.current = state;
+  const activeTabRef = useRef(activeTab);
+  activeTabRef.current = activeTab;
 
   const showToast = useCallback((message, tone = 'info', actionLabel = null, onAction = null) => {
     if (toastTimerRef.current) {
@@ -206,6 +219,7 @@ export default function App() {
                 calendarEvents: resolvedData.calendarEvents || [],
                 readNoticeIds: resolvedData.readNoticeIds || [],
                 dismissedPinnedIds: resolvedData.dismissedPinnedIds || [],
+                mascotBond: resolvedData.mascotBond || {},
                 notifications: resolvedData.notifications,
                 email: firebaseUser.email || '',
                 displayName:
@@ -244,6 +258,7 @@ export default function App() {
               calendarEvents: initialForUser.calendarEvents || [],
               readNoticeIds: initialForUser.readNoticeIds || [],
               dismissedPinnedIds: initialForUser.dismissedPinnedIds || [],
+              mascotBond: initialForUser.mascotBond || {},
               notifications: initialForUser.notifications,
               email: firebaseUser.email || '',
               displayName:
@@ -309,6 +324,7 @@ export default function App() {
               calendarEvents: state.calendarEvents || [],
               readNoticeIds: state.readNoticeIds || [],
               dismissedPinnedIds: state.dismissedPinnedIds || [],
+              mascotBond: state.mascotBond || {},
               notifications: state.notifications,
               email: user.email || '',
               displayName: user.displayName || state.profile?.studentName || '',
@@ -485,6 +501,104 @@ export default function App() {
     showToast(`${title}: ${body}`);
   };
 
+  const triggerAttendanceMascot = useCallback(
+    ({ dateIso, subject, weight, newStatus, prevSnapshot = null, justMarkedEntry = null }) => {
+      if (tourOpenRef.current || !newStatus || !mascotApiRef.current) return;
+      const curr = stateRef.current;
+      const odCounts = curr.profile?.odCountsAsPresent !== false;
+      const targetPct = Number(curr.profile?.targetPercentage) || 75;
+
+      const isAtt = (st) => st === 'present' || (st === 'od' && odCounts);
+      const isCond = (st) => st === 'present' || st === 'absent' || (st === 'od' && odCounts);
+
+      const beforeStats = subjectSummary.subjectStatsMap?.[subject.id];
+      const prevW = prevSnapshot ? Number(prevSnapshot.weight || subject.weight || 1) : 0;
+      const prevAtt = prevSnapshot && isAtt(prevSnapshot.status) ? prevW : 0;
+      const prevCond = prevSnapshot && isCond(prevSnapshot.status) ? prevW : 0;
+      const nextAtt = isAtt(newStatus) ? Number(weight || 1) : 0;
+      const nextCond = isCond(newStatus) ? Number(weight || 1) : 0;
+
+      const afterAttended = Math.max(0, (beforeStats?.attended || 0) - prevAtt + nextAtt);
+      const afterTotal = Math.max(0, (beforeStats?.total || 0) - prevCond + nextCond);
+      const afterPct = afterTotal > 0 ? (afterAttended / afterTotal) * 100 : null;
+
+      const wasSulkingYesterday =
+        (mascotApiRef.current.missedSummary?.missedYesterdayCount || 0) > 0 &&
+        dateIso === mascotApiRef.current.missedSummary?.yesterdayIso;
+
+      if (wasSulkingYesterday && isCond(newStatus)) {
+        mascotApiRef.current.recordAttendanceEvent({
+          actionType: 'present',
+          dateIso,
+          subjectCode: subject.code,
+          afterPct,
+          wasSulkingYesterday: true,
+        });
+        return;
+      }
+
+      if (dateIso < todayIso && activeTabRef.current === 'calendar' && isCond(newStatus)) {
+        mascotApiRef.current.recordAttendanceEvent({
+          actionType: 'past_fix',
+          dateIso,
+          subjectCode: subject.code,
+          afterPct,
+        });
+        return;
+      }
+
+      if (isAtt(newStatus)) {
+        const justRecovered75 = Boolean(
+          beforeStats?.total > 0 &&
+            beforeStats.percentage + 1e-9 < targetPct &&
+            afterPct !== null &&
+            afterPct + 1e-9 >= targetPct
+        );
+
+        let allTodayDone = false;
+        if (dateIso === todayIso) {
+          const todaySlots = getEffectiveDayInfo(todayIso, curr).slots || [];
+          if (todaySlots.length > 0) {
+            const todayLogs = curr.logs?.[todayIso] || [];
+            allTodayDone = todaySlots.every((slot) => {
+              if (
+                justMarkedEntry &&
+                (slot.id === justMarkedEntry.id ||
+                  (slot.slotId === justMarkedEntry.slotId &&
+                    slot.subjectId === justMarkedEntry.subjectId))
+              ) {
+                return true;
+              }
+              return todayLogs.some(
+                (l) =>
+                  !l.isExtra &&
+                  (l.timetableEntryId === slot.id ||
+                    (l.slotId === slot.slotId && l.subjectId === slot.subjectId))
+              );
+            });
+          }
+        }
+
+        mascotApiRef.current.recordAttendanceEvent({
+          actionType: newStatus,
+          dateIso,
+          subjectCode: subject.code,
+          afterPct,
+          justRecovered75,
+          allTodayDone,
+        });
+      } else if (newStatus === 'absent') {
+        mascotApiRef.current.recordAttendanceEvent({
+          actionType: 'absent',
+          dateIso,
+          subjectCode: subject.code,
+          afterPct,
+        });
+      }
+    },
+    [todayIso, subjectSummary.subjectStatsMap]
+  );
+
   const handleLogScheduledClass = (dateIso, ttEntry, subject, weight, newStatus) => {
     const currDayLogs = stateRef.current.logs?.[dateIso] || [];
     const prevIdx = currDayLogs.findIndex(
@@ -550,6 +664,9 @@ export default function App() {
           };
         });
         setToast(null);
+        if (!tourOpenRef.current) {
+          mascotApiRef.current?.recordAttendanceEvent({ actionType: 'undo' });
+        }
       };
       lastTourAttendanceRevertRef.current = undoFn;
       const statusLabel =
@@ -566,6 +683,14 @@ export default function App() {
         '↺ Undo',
         undoFn
       );
+      triggerAttendanceMascot({
+        dateIso,
+        subject,
+        weight,
+        newStatus,
+        prevSnapshot,
+        justMarkedEntry: ttEntry,
+      });
     }
   };
 
@@ -654,6 +779,9 @@ export default function App() {
           },
         }));
         setToast(null);
+        if (!tourOpenRef.current) {
+          mascotApiRef.current?.recordAttendanceEvent({ actionType: 'undo' });
+        }
       };
       lastTourAttendanceRevertRef.current = undoFn;
       showToast(
@@ -662,8 +790,16 @@ export default function App() {
         '↺ Undo',
         undoFn
       );
+      triggerAttendanceMascot({
+        dateIso: todayIso,
+        subject,
+        weight: usedWeight,
+        newStatus: status,
+        prevSnapshot: null,
+        justMarkedEntry: targetSlot,
+      });
     },
-    [todayIso, showToast]
+    [todayIso, showToast, triggerAttendanceMascot]
   );
 
   const handleUndoSubjectLog = useCallback(
@@ -720,6 +856,9 @@ export default function App() {
           setToast(null);
         }
       );
+      if (!tourOpenRef.current) {
+        mascotApiRef.current?.recordAttendanceEvent({ actionType: 'undo' });
+      }
     },
     [showToast]
   );
@@ -775,10 +914,10 @@ export default function App() {
     }
   };
 
-  const handleJumpToCalendarDate = (dateIso) => {
-    setCalendarFocusDate(dateIso);
+  const handleJumpToCalendarDate = useCallback((dateIso) => {
+    setCalendarFocusDate({ date: dateIso, scrollInspector: true, seq: Date.now() });
     setActiveTab('calendar');
-  };
+  }, []);
 
   const handleDeleteExtraLog = (dateIso, logId) => {
     setOrbPulseKey((k) => k + 1);
@@ -1048,7 +1187,32 @@ export default function App() {
       : 'Cloud synced');
 
   return (
-    <div className="relative min-h-[100dvh] flex flex-col overflow-x-clip">
+    <MascotProvider
+      state={state}
+      subjectSummary={subjectSummary}
+      user={user}
+      isAppReady={Boolean((user || localPreviewMode) && state.profile.onboardingCompleted && !authLoading)}
+      isTourActive={tourOpen}
+      isBusyHidden={noticesOpen || Boolean(extraModalDate)}
+      unreadNoticeCount={unreadActiveNotices.length}
+      streak={streak}
+      onJumpToCalendarDate={handleJumpToCalendarDate}
+      onOpenNotices={() => setNoticesOpen(true)}
+      onSyncCompanionMode={(nextMode) =>
+        setState((prev) => ({
+          ...prev,
+          profile: { ...prev.profile, companionMode: nextMode },
+        }))
+      }
+      onSyncMascotBond={(nextBond) =>
+        setState((prev) => ({
+          ...prev,
+          mascotBond: nextBond,
+        }))
+      }
+    >
+      <MascotBridge apiRef={mascotApiRef} />
+      <div className="relative min-h-[100dvh] flex flex-col overflow-x-clip">
       <AmbientLightPools />
       <div className="grain-overlay" />
 
@@ -1547,49 +1711,52 @@ export default function App() {
       </AnimatePresence>
 
       {/* Student Interactive Anime Mascot Tour */}
-      <InteractiveTour
-        showWelcome={Boolean(
-          (user || localPreviewMode) &&
-            state.profile.onboardingCompleted &&
-            activeTab === 'dashboard' &&
-            state.profile.tourStatus === 'pending' &&
-            !tourOpen &&
-            !noticesOpen &&
-            !extraModalDate
-        )}
-        isOpen={tourOpen}
-        onStartTour={() => setTourOpen(true)}
-        onSkipTour={() => {
-          setTourOpen(false);
-          setTourStepId(null);
-          setState((prev) => ({
-            ...prev,
-            profile: {
-              ...prev.profile,
-              tourStatus:
-                prev.profile?.tourStatus === 'completed' ? 'completed' : 'skipped',
-            },
-          }));
-        }}
-        onCompleteTour={() => {
-          setTourOpen(false);
-          setTourStepId(null);
-          setState((prev) => ({
-            ...prev,
-            profile: {
-              ...prev.profile,
-              tourStatus: 'completed',
-            },
-          }));
-          showToast('Tour completed! Replay anytime from Settings.');
-        }}
-        onCloseNotices={() => setNoticesOpen(false)}
-        onRevertTourAttendance={() => {
-          lastTourAttendanceRevertRef.current?.();
-          lastTourAttendanceRevertRef.current = null;
-        }}
-        onStepChange={setTourStepId}
-      />
+      <TourErrorBoundary>
+        <InteractiveTour
+          showWelcome={Boolean(
+            (user || localPreviewMode) &&
+              state.profile.onboardingCompleted &&
+              activeTab === 'dashboard' &&
+              state.profile.tourStatus === 'pending' &&
+              !tourOpen &&
+              !noticesOpen &&
+              !extraModalDate
+          )}
+          isOpen={tourOpen}
+          onStartTour={() => setTourOpen(true)}
+          onSkipTour={() => {
+            setTourOpen(false);
+            setTourStepId(null);
+            setState((prev) => ({
+              ...prev,
+              profile: {
+                ...prev.profile,
+                tourStatus:
+                  prev.profile?.tourStatus === 'completed' ? 'completed' : 'skipped',
+              },
+            }));
+          }}
+          onCompleteTour={() => {
+            setTourOpen(false);
+            setTourStepId(null);
+            setActiveTab('dashboard');
+            setState((prev) => ({
+              ...prev,
+              profile: {
+                ...prev.profile,
+                tourStatus: 'completed',
+              },
+            }));
+            showToast('Tour completed! Replay anytime from Settings.');
+          }}
+          onCloseNotices={() => setNoticesOpen(false)}
+          onRevertTourAttendance={() => {
+            lastTourAttendanceRevertRef.current?.();
+            lastTourAttendanceRevertRef.current = null;
+          }}
+          onStepChange={setTourStepId}
+        />
+      </TourErrorBoundary>
 
       {/* 6-Second Floating Liquid Glass Undo / Redo Toast (portaled to document.body) */}
       {typeof document !== 'undefined' &&
@@ -1642,6 +1809,10 @@ export default function App() {
           </AnimatePresence>,
           document.body
         )}
+
+      {/* Site-Wide Floating Anime Mascot Companion */}
+      <MascotCompanion />
     </div>
+    </MascotProvider>
   );
 }

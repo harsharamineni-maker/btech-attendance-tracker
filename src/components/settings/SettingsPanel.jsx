@@ -1,4 +1,4 @@
-import { lazy, Suspense, useRef, useState } from 'react';
+import { lazy, Suspense, useEffect, useRef, useState } from 'react';
 import {
   Bell,
   BellRing,
@@ -30,6 +30,7 @@ import {
   getTodayLocal,
 } from '../../utils/dateUtils';
 import { validateImportedState } from '../../utils/storage';
+import { useMascot } from '../../context/MascotContext';
 
 export default function SettingsPanel({
   state,
@@ -46,11 +47,18 @@ export default function SettingsPanel({
   onReplayTour = null,
 }) {
   const fileInputRef = useRef(null);
+  const mascotCtx = useMascot();
   const [newSubName, setNewSubName] = useState('');
   const [newSubCode, setNewSubCode] = useState('');
   const [newSubType, setNewSubType] = useState('Lecture');
   const [newSubWeight, setNewSubWeight] = useState(1);
   const [showPdfDetector, setShowPdfDetector] = useState(false);
+
+  useEffect(() => {
+    if (!showPdfDetector || !mascotCtx?.registerBusyOverlay) return undefined;
+    mascotCtx.registerBusyOverlay(true);
+    return () => mascotCtx.registerBusyOverlay(false);
+  }, [showPdfDetector, mascotCtx]);
   const [holidayLabel, setHolidayLabel] = useState('');
   const [holidayStart, setHolidayStart] = useState(
     state.profile?.semesterStart || getTodayLocal()
@@ -515,6 +523,74 @@ export default function SettingsPanel({
               )}
             </div>
           </section>
+
+          {/* Mascot Companion Mode & Bond Card */}
+          {mascotCtx && (
+            <section
+              data-tour="settings-mascot-card"
+              className="editorial-card rounded-3xl p-5 sm:p-6 space-y-3.5"
+            >
+              <div className="flex flex-wrap items-start justify-between gap-3">
+                <div className="flex items-start gap-2.5 min-w-0">
+                  <div className="glass-liquid-pill p-1.5 rounded-xl shrink-0">
+                    <img
+                      src={mascotCtx.ambientPose || '/mascot/smile.png'}
+                      alt="Anime guide"
+                      className="w-7 h-7 object-contain"
+                    />
+                  </div>
+                  <div className="min-w-0">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <h2 className="font-display text-lg font-semibold text-[#171C11]">
+                        Mascot Companion
+                      </h2>
+                      <span className="font-mono-num text-[10px] font-semibold px-2 py-0.5 rounded-full bg-[#C76B7E]/15 text-[#9A4256] border border-[#C76B7E]/30">
+                        Lvl {mascotCtx.bondInfo.level} · {mascotCtx.bondInfo.title} · {mascotCtx.bondInfo.xp} XP
+                      </span>
+                    </div>
+                    <p className="text-xs text-[#434A3B] mt-0.5">
+                      Toggle floating reactions, 2-way banter, daily full-log secrets, and missed-yesterday check-ins.
+                    </p>
+                  </div>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+                  <button
+                    type="button"
+                    onClick={() => mascotCtx.setCompanionMode('flirty')}
+                    className={`px-3 py-2 min-h-[40px] rounded-full text-xs font-semibold border transition-all cursor-pointer ${
+                      mascotCtx.companionMode === 'flirty'
+                        ? 'glass-jewel-olive'
+                        : 'glass-liquid-pill text-[#2E3B18]'
+                    }`}
+                  >
+                    Flirty Companion
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => mascotCtx.setCompanionMode('quiet')}
+                    className={`px-3 py-2 min-h-[40px] rounded-full text-xs font-semibold border transition-all cursor-pointer ${
+                      mascotCtx.companionMode === 'quiet'
+                        ? 'glass-jewel-olive'
+                        : 'glass-liquid-pill text-[#434A3C]'
+                    }`}
+                  >
+                    Quiet Mode
+                  </button>
+                  {onReplayTour && (
+                    <button
+                      type="button"
+                      onClick={onReplayTour}
+                      className="px-3 py-2 min-h-[40px] rounded-full text-xs font-semibold glass-liquid-pill text-[#3A4620] hover:border-[#3F4F24]/55 inline-flex items-center gap-1.5 cursor-pointer"
+                    >
+                      <Sparkles className="w-3.5 h-3.5 text-[#3F4F24]" />
+                      <span>Replay Tour</span>
+                    </button>
+                  )}
+                </div>
+              </div>
+            </section>
+          )}
 
           {/* Visual Performance / Reduced Glass Toggle */}
           {onToggleReducedGlass && (

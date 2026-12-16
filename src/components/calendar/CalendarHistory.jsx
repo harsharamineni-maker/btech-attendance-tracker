@@ -48,13 +48,17 @@ export default function CalendarHistory({
   const todayIso = getTodayLocal();
   const semStart = state.profile?.semesterStart || '';
   const semEnd = state.profile?.semesterEnd || '';
+  const focusDateIso =
+    typeof initialFocusDate === 'string'
+      ? initialFocusDate
+      : initialFocusDate?.date || null;
 
   const defaultAnchorIso = useMemo(() => {
-    if (initialFocusDate) return initialFocusDate;
+    if (focusDateIso) return focusDateIso;
     if (semStart && todayIso < semStart) return semStart;
     if (semEnd && todayIso > semEnd) return semEnd;
     return todayIso;
-  }, [initialFocusDate, semStart, semEnd, todayIso]);
+  }, [focusDateIso, semStart, semEnd, todayIso]);
 
   const [selectedDate, setSelectedDate] = useState(defaultAnchorIso);
 
@@ -63,12 +67,21 @@ export default function CalendarHistory({
   const [viewMonth, setViewMonth] = useState(initialAnchorDate.getMonth());
 
   useEffect(() => {
-    if (!initialFocusDate) return;
-    const dt = parseLocalDate(initialFocusDate);
-    setSelectedDate(initialFocusDate);
+    if (!focusDateIso) return;
+    const dt = parseLocalDate(focusDateIso);
+    setSelectedDate(focusDateIso);
     setViewYear(dt.getFullYear());
     setViewMonth(dt.getMonth());
-  }, [initialFocusDate]);
+    if (typeof initialFocusDate === 'object' && initialFocusDate?.scrollInspector) {
+      const t = window.setTimeout(() => {
+        document
+          .querySelector('[data-tour="calendar-day-inspector"]')
+          ?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+      }, 140);
+      return () => clearTimeout(t);
+    }
+    return undefined;
+  }, [initialFocusDate, focusDateIso]);
 
   const subjectMap = useMemo(
     () => Object.fromEntries(state.subjects.map((s) => [s.id, s])),
@@ -330,7 +343,10 @@ export default function CalendarHistory({
         </div>
 
         {/* Selected Day Editor Panel */}
-        <div className="lg:col-span-5 editorial-card rounded-3xl p-5 sm:p-6 flex flex-col justify-between gap-4">
+        <div
+          data-tour="calendar-day-inspector"
+          className="lg:col-span-5 editorial-card rounded-3xl p-5 sm:p-6 flex flex-col justify-between gap-4"
+        >
           <div className="space-y-4">
             <div className="flex flex-wrap items-start justify-between gap-2">
               <div>

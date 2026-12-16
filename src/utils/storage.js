@@ -1,5 +1,6 @@
 import { formatLocalDate, DAYS_MON_SAT } from './dateUtils';
 import { normalizeDaySlots } from './scheduleEngine';
+import { getBondLevelInfo } from '../data/mascotBondData';
 
 export const STORAGE_KEY = 'btech_attendance_tracker_v1';
 
@@ -51,6 +52,18 @@ export function createInitialState() {
     calendarEvents: [],
     readNoticeIds: [],
     dismissedPinnedIds: [],
+    mascotBond: {
+      xp: 0,
+      level: 1,
+      streak: 0,
+      lastLoggedDay: null,
+      lastSecretClaimedDate: null,
+      lastHeadpatDate: null,
+      lastWinBackDate: null,
+      dailyBanterXpDate: null,
+      dailyBanterXpCount: 0,
+      seenBanterIds: [],
+    },
     notifications: {
       enabled: false,
       reminderTime: '18:30',
@@ -76,6 +89,7 @@ export function normalizeTrackerState(parsed) {
   });
 
   const rawTourStatus = parsed.profile?.tourStatus;
+  const rawCompanionMode = parsed.profile?.companionMode;
   const resolvedProfile = { ...base.profile, ...(parsed.profile || {}) };
   if (
     rawTourStatus !== 'pending' &&
@@ -83,6 +97,9 @@ export function normalizeTrackerState(parsed) {
     rawTourStatus !== 'skipped'
   ) {
     delete resolvedProfile.tourStatus;
+  }
+  if (rawCompanionMode !== 'flirty' && rawCompanionMode !== 'quiet') {
+    delete resolvedProfile.companionMode;
   }
 
   return {
@@ -103,6 +120,18 @@ export function normalizeTrackerState(parsed) {
     dismissedPinnedIds: Array.isArray(parsed.dismissedPinnedIds)
       ? parsed.dismissedPinnedIds
       : [],
+    mascotBond: (() => {
+      const merged =
+        parsed.mascotBond && typeof parsed.mascotBond === 'object'
+          ? { ...base.mascotBond, ...parsed.mascotBond }
+          : { ...base.mascotBond };
+      const xp = Math.max(0, Math.round(Number(merged.xp) || 0));
+      return {
+        ...merged,
+        xp,
+        level: getBondLevelInfo(xp).level,
+      };
+    })(),
   };
 }
 

@@ -427,9 +427,125 @@ html[data-reduced-glass="true"] .ambient-pool-b {
 
 @media (prefers-reduced-motion: reduce) {
   .ambient-pool-a,
-  .ambient-pool-b {
+  .ambient-pool-b,
+  .tour-mascot-float,
+  .tour-mascot-pop,
+    .tour-tap-bob,
+  .tour-sparkle-burst,
+  .tour-heart-particle {
     animation: none !important;
+    display: none;
   }
+  [data-tour-morph="true"],
+  .tour-card-glide {
+    transition-duration: 0.01ms !important;
+  }
+}
+
+/* =========================================================
+   ANIME MASCOT INTERACTIVE TOUR ANIMATIONS & MORPHING
+   ========================================================= */
+@keyframes mascotPop {
+  0% {
+    transform: scale(0.88) translateY(8px);
+  }
+  58% {
+    transform: scale(1.04) translateY(-2px);
+  }
+  100% {
+    transform: scale(1) translateY(0);
+  }
+}
+
+@keyframes mascotFloat {
+  0%, 100% {
+    transform: translateY(0px);
+  }
+  50% {
+    transform: translateY(-3.5px);
+  }
+}
+
+@keyframes tourTapBob {
+  0%, 100% {
+    transform: translateY(0px);
+  }
+  50% {
+    transform: translateY(-2.5px);
+  }
+}
+
+@keyframes tourSparklePop {
+  0% {
+    opacity: 0;
+    transform: scale(0.55) rotate(-12deg);
+  }
+  50% {
+    opacity: 1;
+    transform: scale(1.08) rotate(6deg);
+  }
+  100% {
+    opacity: 0.85;
+    transform: scale(1) rotate(0deg);
+  }
+}
+
+.tour-mascot-pop {
+  animation: mascotPop 340ms cubic-bezier(0.34, 1.56, 0.64, 1) both;
+}
+
+.tour-mascot-float {
+  animation: mascotFloat 3.2s ease-in-out infinite;
+}
+
+.tour-tap-bob {
+  animation: tourTapBob 1.3s ease-in-out infinite;
+}
+
+.tour-sparkle-burst {
+  animation: tourSparklePop 520ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+@keyframes heartFloatUp {
+  0% {
+    opacity: 0;
+    transform: translate3d(0, 8px, 0) scale(0.55) rotate(-8deg);
+  }
+  25% {
+    opacity: 1;
+    transform: translate3d(var(--hx, 8px), -10px, 0) scale(1.06) rotate(6deg);
+  }
+  100% {
+    opacity: 0;
+    transform: translate3d(var(--hx2, -6px), -48px, 0) scale(0.8) rotate(-10deg);
+  }
+}
+
+.tour-heart-particle {
+  animation: heartFloatUp 1150ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+[data-tour-morph="true"] {
+  transition:
+    x 360ms cubic-bezier(0.22, 1, 0.36, 1),
+    y 360ms cubic-bezier(0.22, 1, 0.36, 1),
+    width 360ms cubic-bezier(0.22, 1, 0.36, 1),
+    height 360ms cubic-bezier(0.22, 1, 0.36, 1),
+    top 360ms cubic-bezier(0.22, 1, 0.36, 1),
+    left 360ms cubic-bezier(0.22, 1, 0.36, 1),
+    opacity 220ms ease;
+}
+
+[data-tour-morph="false"] {
+  transition: none !important;
+}
+
+.tour-card-glide {
+  transition:
+    transform 320ms cubic-bezier(0.22, 1, 0.36, 1),
+    top 280ms cubic-bezier(0.22, 1, 0.36, 1),
+    bottom 280ms cubic-bezier(0.22, 1, 0.36, 1),
+    opacity 220ms ease;
 }
 
 /* Custom warm editorial scrollbars */

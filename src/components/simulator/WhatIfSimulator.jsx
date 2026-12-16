@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { motion } from 'framer-motion';
 import {
   Sliders,
@@ -9,6 +9,7 @@ import {
   CheckCircle2,
 } from 'lucide-react';
 import AttendanceOrbCanvas from '../three/AttendanceOrbCanvas';
+import { useMascot } from '../../context/MascotContext';
 import {
   getSubjectWiseSummary,
   getEntryWeight,
@@ -217,6 +218,21 @@ export default function WhatIfSimulator({ state, baselineSummary }) {
   );
 
   const simLowest = simulatedSummary.lowestSubject;
+  const mascotCtx = useMascot();
+  const prevSkippedCountRef = useRef(0);
+
+  useEffect(() => {
+    if (skippedCount > prevSkippedCountRef.current && mascotCtx) {
+      const targetSub =
+        newlyAtRiskSubjects[0] || simulatedSummary.dangerSubjects[0]?.subject;
+      if (targetSub) {
+        mascotCtx.triggerMascot('whatif_danger', { subjectName: targetSub.code });
+      } else {
+        mascotCtx.triggerMascot('whatif_safe');
+      }
+    }
+    prevSkippedCountRef.current = skippedCount;
+  }, [skippedCount, newlyAtRiskSubjects, simulatedSummary.dangerSubjects, mascotCtx]);
 
   const firstUpcomingSkipKey = useMemo(() => {
     for (const dayObj of upcomingDays) {
@@ -230,7 +246,7 @@ export default function WhatIfSimulator({ state, baselineSummary }) {
   }, [upcomingDays, subjectMap]);
 
   return (
-    <div className="flex flex-col gap-5 sm:gap-6">
+    <div data-tour="whatif-impact-zone" className="flex flex-col gap-5 sm:gap-6">
       {/* Top Subject-Wise Drop Warning / Safe Banner */}
       {skippedCount + attendedCount > 0 && (
         <div
@@ -275,7 +291,10 @@ export default function WhatIfSimulator({ state, baselineSummary }) {
       )}
 
       {/* Top Simulator Summary & 3D Projected Subject Astrolabe (below selector on mobile, top on lg+) */}
-      <div className="order-2 lg:order-1 grid grid-cols-1 lg:grid-cols-12 gap-4 sm:gap-5">
+      <div
+        data-tour="whatif-projected-summary"
+        className="order-2 lg:order-1 grid grid-cols-1 lg:grid-cols-12 gap-4 sm:gap-5"
+      >
         <div className="lg:col-span-5 editorial-card-elevated rounded-3xl p-4 sm:p-5 flex flex-col items-center justify-center">
           <AttendanceOrbCanvas
             percentage={simulatedSummary.eligibilityRatioPct}

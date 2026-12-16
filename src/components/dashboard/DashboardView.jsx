@@ -7,11 +7,13 @@ import {
   Trash2,
   CalendarDays,
   ChevronDown,
+  X,
 } from 'lucide-react';
 import AttendanceOrbCanvas from '../three/AttendanceOrbCanvas';
 import SubjectCard from './SubjectCard';
 import AlertsBanner from './AlertsBanner';
 import StatusPillGroup from '../ui/StatusPill';
+import { useMascot } from '../../context/MascotContext';
 import {
   diffDaysLocal,
   formatPrettyDate,
@@ -44,7 +46,9 @@ export default function DashboardView({
   const [inspectedSubjectId, setInspectedSubjectId] = useState(null);
   const [courseFilter, setCourseFilter] = useState('All');
   const [briefExpandedMobile, setBriefExpandedMobile] = useState(false);
+  const [comebackDismissed, setComebackDismissed] = useState(false);
   const orbSectionRef = useRef(null);
+  const mascotCtx = useMascot();
 
   const todayIso = getTodayLocal();
   const todayInfo = getEffectiveDayInfo(todayIso, state);
@@ -195,10 +199,55 @@ export default function DashboardView({
     ? `Lowest: ${lowest.subject.code} · ${lowest.stats.percentage.toFixed(1)}%`
     : `Target ≥ ${targetPct}%`;
 
-  const handleInspectSubject = useCallback((subId) => {
-    setInspectedSubjectId((curr) => (curr === subId ? null : subId));
-    orbSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
-  }, []);
+  const handleSelectSubjectInspect = useCallback(
+    (subId) => {
+      setInspectedSubjectId(subId);
+      if (subId && mascotCtx) {
+        const sub = subjectMap[subId];
+        const st = subjectSummary.subjectStatsMap[subId];
+        if (sub && st && st.total > 0) {
+          const cat =
+            st.status === 'danger'
+              ? 'astrolabe_danger'
+              : st.status === 'borderline'
+              ? 'astrolabe_edge'
+              : 'astrolabe_safe';
+          mascotCtx.triggerMascot(cat, {
+            subjectName: sub.code,
+            pct: st.percentage.toFixed(1),
+          });
+        }
+      }
+    },
+    [mascotCtx, subjectMap, subjectSummary.subjectStatsMap]
+  );
+
+  const handleInspectSubject = useCallback(
+    (subId) => {
+      setInspectedSubjectId((curr) => {
+        const nextId = curr === subId ? null : subId;
+        if (nextId && mascotCtx) {
+          const sub = subjectMap[nextId];
+          const st = subjectSummary.subjectStatsMap[nextId];
+          if (sub && st && st.total > 0) {
+            const cat =
+              st.status === 'danger'
+                ? 'astrolabe_danger'
+                : st.status === 'borderline'
+                ? 'astrolabe_edge'
+                : 'astrolabe_safe';
+            mascotCtx.triggerMascot(cat, {
+            subjectName: sub.code,
+            pct: st.percentage.toFixed(1),
+          });
+          }
+        }
+        return nextId;
+      });
+      orbSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+    },
+    [mascotCtx, subjectMap, subjectSummary.subjectStatsMap]
+  );
 
   const summaryMeta = STATUS_COLORS[subjectSummary.status] || STATUS_COLORS.unlogged;
 
@@ -226,6 +275,45 @@ export default function DashboardView({
         onResolveAllUnmarkedPresent={onResolveAllUnmarkedPresent}
       />
 
+      {/* Missed-Yesterday Mascot Comeback Strip */}
+      {!comebackDismissed &&
+        mascotCtx?.companionMode === 'flirty' &&
+        (mascotCtx?.missedSummary?.missedYesterdayCount || 0) > 0 && (
+          <div className="glass-liquid-card rounded-2xl px-3.5 py-2.5 border-l-4 border-[#B5741A] flex items-center justify-between gap-3">
+            <div className="flex items-center gap-3 min-w-0">
+              <img
+                src="/mascot/pout.png"
+                alt="Missed yesterday reminder"
+                className="w-11 h-11 object-contain shrink-0 select-none"
+              />
+              <p className="text-xs text-[#161A11] leading-snug">
+                <span className="font-semibold">I missed you soo much yesterday...</span>{' '}
+                <span className="text-[#434A3C]">
+                  {mascotCtx.missedSummary.missedYesterdayCount} class
+                  {mascotCtx.missedSummary.missedYesterdayCount === 1 ? '' : 'es'} left unlogged!
+                </span>
+              </p>
+            </div>
+            <div className="flex items-center gap-1.5 shrink-0">
+              <button
+                type="button"
+                onClick={() => onJumpToCalendarDate?.(mascotCtx.missedSummary.yesterdayIso)}
+                className="glass-jewel-olive px-3 py-1.5 rounded-full text-[11px] font-semibold cursor-pointer whitespace-nowrap"
+              >
+                Fix Yesterday
+              </button>
+              <button
+                type="button"
+                onClick={() => setComebackDismissed(true)}
+                aria-label="Dismiss missed yesterday nudge"
+                className="p-1.5 rounded-full text-[#5C6152] hover:text-[#161A11] cursor-pointer"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            </div>
+          </div>
+        )}
+
       {/* Hero Row: 8-col Horological Astrolabe + Editorial Ledger | 4-col Semester Brief / Critical Subject */}
       <div ref={orbSectionRef} className="grid grid-cols-1 lg:grid-cols-12 gap-4 sm:gap-5">
         <motion.div
@@ -234,7 +322,7 @@ export default function DashboardView({
           className="lg:col-span-8 editorial-card-elevated rounded-[22px] p-4 sm:p-6 flex flex-col justify-between gap-4"
         >
           <div className="flex flex-col sm:flex-row items-center gap-5">
-            <div className="w-full sm:w-[56%] shrink-0">
+            <div data-tour="astrolabe-hero" className="w-full sm:w-[56%] shrink-0">
               <AttendanceOrbCanvas
                 percentage={orbPercentage}
                 status={orbStatus}
@@ -247,7 +335,7 @@ export default function DashboardView({
                 pulseKey={orbPulseKey}
                 showSelector
                 selectedSubjectId={inspectedSubjectId}
-                onSelectSubject={setInspectedSubjectId}
+                onSelectSubject={handleSelectSubjectInspect}
               />
             </div>
 
@@ -628,6 +716,7 @@ export default function DashboardView({
               return (
                 <div
                   key={ttEntry.id}
+                  data-tour={ttEntry.id === firstUnmarkedTodayId ? 'today-first-card' : undefined}
                   className="glass-liquid-inset p-3.5 sm:p-4 rounded-2xl flex flex-col md:flex-row md:items-center justify-between gap-3"
                 >
                   <div className="flex flex-col sm:flex-row sm:items-center gap-2 sm:gap-3 min-w-0">

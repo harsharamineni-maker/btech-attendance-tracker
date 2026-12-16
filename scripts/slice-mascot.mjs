@@ -10,6 +10,7 @@ import path from 'node:path';
 import zlib from 'node:zlib';
 
 const SHEET_PATH = path.resolve('public/mascot/sheet.png');
+const SHEET2_PATH = path.resolve('public/mascot/sheet2.png');
 const OUT_DIR = path.resolve('public/mascot');
 
 // ---------------------------------------------------------------------------
@@ -628,14 +629,27 @@ const POSES = [
   },
 ];
 
-function run() {
-  console.log(`Decoding ${SHEET_PATH}...`);
-  const sheet = decodePng(SHEET_PATH);
+const POSES_SHEET2 = [
+  { name: 'kiss.png', box: [60, 40, 710, 735], keepColorAccents: true, maskRects: [] },
+  { name: 'heart.png', box: [720, 40, 1360, 735], keepColorAccents: false, maskRects: [] },
+  { name: 'smirk.png', box: [1380, 40, 2030, 718], keepColorAccents: false, maskRects: [] },
+  { name: 'blush_peek.png', box: [2040, 40, 2680, 735], keepColorAccents: false, maskRects: [] },
+  { name: 'secret.png', box: [60, 765, 710, 1495], keepColorAccents: false, maskRects: [] },
+  { name: 'jealous.png', box: [720, 765, 1360, 1495], keepColorAccents: false, maskRects: [] },
+  { name: 'starry.png', box: [1380, 765, 2030, 1495], keepColorAccents: false, maskRects: [] },
+  { name: 'beckon.png', box: [2040, 765, 2680, 1495], keepColorAccents: false, maskRects: [] },
+];
+
+function processSheet(sheetPath, poses) {
+  if (!fs.existsSync(sheetPath)) {
+    console.warn(`Skipping missing sheet: ${sheetPath}`);
+    return;
+  }
+  console.log(`Decoding ${sheetPath}...`);
+  const sheet = decodePng(sheetPath);
   console.log(`Loaded sheet: ${sheet.width}x${sheet.height}`);
 
-  fs.mkdirSync(OUT_DIR, { recursive: true });
-
-  for (const pose of POSES) {
+  for (const pose of poses) {
     const [x0, y0, x1, y1] = pose.box;
     let patch = cropImage(sheet, x0, y0, x1, y1);
     for (const r of pose.maskRects) {
@@ -651,9 +665,15 @@ function run() {
     const encoded = encodePngIndexed(patch.width, patch.height, patch.data);
     fs.writeFileSync(outPath, encoded);
     console.log(
-      `  ✓ ${pose.name.padEnd(14)} ${patch.width}x${patch.height}  (${(encoded.length / 1024).toFixed(1)} KB)`
+      `  ✓ ${pose.name.padEnd(16)} ${patch.width}x${patch.height}  (${(encoded.length / 1024).toFixed(1)} KB)`
     );
   }
+}
+
+function run() {
+  fs.mkdirSync(OUT_DIR, { recursive: true });
+  processSheet(SHEET_PATH, POSES);
+  processSheet(SHEET2_PATH, POSES_SHEET2);
 }
 
 run();

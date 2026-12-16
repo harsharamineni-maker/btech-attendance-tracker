@@ -232,6 +232,7 @@ function SubjectCard({
           {hasUndoHistory && onUndoLast && (
             <motion.button
               type="button"
+              data-tour="undo-action"
               whileTap={{ scale: 0.94 }}
               onClick={(e) => {
                 e.stopPropagation();
@@ -265,7 +266,6 @@ function SubjectCard({
           </motion.button>
           <motion.button
             type="button"
-            data-tour={isFirstCard ? 'subject-card-present-btn' : undefined}
             whileTap={{ scale: 0.94 }}
             whileHover={{ y: -1 }}
             transition={{ type: 'spring', stiffness: 420, damping: 22 }}
