@@ -26,6 +26,8 @@
   }
 
   body {
+    margin: 0;
+    min-height: 100dvh;
     font-family: var(--font-sans);
     font-variant-numeric: tabular-nums;
     background-color: #EDE6D9;
@@ -36,7 +38,19 @@
       linear-gradient(165deg, #FFFBF3 0%, #EDE6D9 54%, #E3D8C5 100%);
     color: #14190E;
     overflow-x: clip;
+    transform: none !important;
+    filter: none !important;
+    backdrop-filter: none !important;
+    perspective: none !important;
+    contain: none !important;
     -webkit-tap-highlight-color: transparent;
+  }
+
+  #root {
+    transform: none;
+    filter: none;
+    backdrop-filter: none;
+    will-change: auto;
   }
 
   @media (min-width: 1024px) {
@@ -85,9 +99,9 @@
 
 /* =========================================================
    3-TIER PHYSICAL 3D BEVELED LIQUID GLASS SYSTEM
-   (Cross-browser specular caustics; zero nested blur)
+   (Wrapped in @layer components so Tailwind fixed/sticky utilities win)
    ========================================================= */
-
+@layer components {
 /* Tier 1 — Floating 3D Liquid Chrome (nav bars, floating dock, modals, drawer, Sign-In CTAs) */
 .glass-liquid-chrome {
   position: relative;
@@ -206,6 +220,7 @@
     inset 0 -2px 5px rgba(255, 252, 244, 0.42),
     0 20px 42px -14px rgba(28, 34, 20, 0.16),
     0 4px 10px rgba(28, 34, 20, 0.06);
+}
 }
 
 @media (max-width: 1023px), (hover: none), (pointer: coarse) {

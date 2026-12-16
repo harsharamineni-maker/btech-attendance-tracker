@@ -1288,7 +1288,7 @@ export default function App() {
         )}
 
       {/* Main Content Container */}
-      <main className="relative z-10 flex-1 w-full max-w-7xl mx-auto px-3.5 sm:px-6 pt-20 md:pt-24 pb-28 md:pb-12">
+      <main className="relative z-10 flex-1 w-full max-w-7xl mx-auto px-3.5 sm:px-6 pt-20 md:pt-24 pb-[calc(6.5rem+env(safe-area-inset-bottom,0px))] md:pb-12">
         {/* Pinned Notice Hairline Strip (only active, undismissed pinned notices) */}
         {pinnedActiveNotices.length > 0 && (
           <div className="mb-5 space-y-2">
@@ -1483,7 +1483,14 @@ export default function App() {
         createPortal(
           <nav
             aria-label="Mobile Navigation"
-            className="fixed bottom-[max(0.75rem,env(safe-area-inset-bottom))] inset-x-3 z-50 md:hidden rounded-[26px] px-1.5 py-1.5 glass-liquid-chrome"
+            style={{
+              position: 'fixed',
+              left: 12,
+              right: 12,
+              bottom: 'calc(12px + env(safe-area-inset-bottom, 0px))',
+              zIndex: 60,
+            }}
+            className="md:hidden mx-auto max-w-md rounded-[26px] px-1.5 py-1.5 glass-liquid-chrome"
           >
             <div
               className="relative grid items-center gap-1"
@@ -1595,7 +1602,7 @@ export default function App() {
                 animate={{ opacity: 1, y: 0, scale: 1 }}
                 exit={{ opacity: 0, y: 12, scale: 0.95 }}
                 transition={{ type: 'spring', stiffness: 360, damping: 26 }}
-                className={`fixed bottom-[calc(5.25rem+env(safe-area-inset-bottom))] md:bottom-6 inset-x-3 md:inset-x-auto md:left-1/2 md:-translate-x-1/2 z-[60] sm:w-auto sm:min-w-[300px] sm:max-w-md px-4 py-3 rounded-2xl glass-liquid-chrome flex items-center justify-between gap-3 text-xs font-semibold ${
+                className={`fixed bottom-[calc(5.5rem+env(safe-area-inset-bottom,0px))] md:bottom-6 inset-x-3 md:inset-x-auto md:left-1/2 md:-translate-x-1/2 z-[70] sm:w-auto sm:min-w-[300px] sm:max-w-md px-4 py-3 rounded-2xl glass-liquid-chrome flex items-center justify-between gap-3 text-xs font-semibold ${
                   toast.tone === 'error' ? 'text-[#872E1B]' : 'text-[#14190E]'
                 }`}
               >
