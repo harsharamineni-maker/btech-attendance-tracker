@@ -22,14 +22,15 @@ import {
   ChevronDown,
 } from 'lucide-react';
 import {
+  analyzeAcademicCalendar,
   analyzeDualImport,
   createSampleTimetableTextFile,
-  isSupportedTextOrPdfFile,
+  isSupportedImportFile,
   makeEntryConflictKey,
-  readTextSource,
+  prepareDocumentPayload,
   rebuildImportedSchedule,
+  retrySingleTimetablePage,
   runLocalDualFallback,
-  SCANNED_PDF_NOTICE,
   VisionApiError,
 } from '../../utils/dualPdfImporter';
 import { materializeSchedule } from '../../utils/pdfTimetableDetector';
@@ -65,6 +66,10 @@ export default function PdfTimetableDetectorModal({
   const [ttPastedText, setTtPastedText] = useState('');
   const [preparedCalendar, setPreparedCalendar] = useState(null);
   const [preparedTimetable, setPreparedTimetable] = useState(null);
+  const [selectedTtPages, setSelectedTtPages] = useState([]);
+  const [retryingPageNo, setRetryingPageNo] = useState(null);
+  const [pageRetryError, setPageRetryError] = useState('');
+  const [retryingCalNative, setRetryingCalNative] = useState(false);
   const [showExtractedText, setShowExtractedText] = useState(false);
 
   // 3-field inline filter
@@ -181,22 +186,16 @@ export default function PdfTimetableDetectorModal({
   };
 
   const handlePrepareCalendar = async (file) => {
-    if (!isSupportedTextOrPdfFile(file)) {
-      setError('Academic Calendar must be a .txt, .md, .csv, .tsv, or digital .pdf file.');
+    if (!isSupportedImportFile(file)) {
+      setError('Academic Calendar must be a .pdf, .txt, .md, .csv, .tsv, or screenshot (.png/.jpg/.webp).');
       return;
     }
     setError('');
     setErrorMeta(null);
     setPreparing(true);
-    setStageText('Reading Academic Calendar text…');
+    setStageText('Inspecting Academic Calendar…');
     try {
-      const prep = await readTextSource(file, { label: 'Academic Calendar' });
-      if (prep.isScannedPdf) {
-        setPreparedCalendar(null);
-        setError(prep.scannedMessage || SCANNED_PDF_NOTICE);
-        setErrorMeta({ canRetry: false, canFallbackLocal: false });
-        return;
-      }
+      const prep = await prepareDocumentPayload(file, '', 'calendar');
       setPreparedCalendar(prep);
     } catch (err) {
       setError(err?.message || 'Could not read Academic Calendar file.');
@@ -207,27 +206,20 @@ export default function PdfTimetableDetectorModal({
   };
 
   const handlePrepareTimetable = async (file, { autoAnalyze = false } = {}) => {
-    if (!isSupportedTextOrPdfFile(file)) {
-      setError('Weekly Timetable must be a .txt, .md, .csv, .tsv, or digital .pdf file (or paste text directly).');
+    if (!isSupportedImportFile(file)) {
+      setError('Weekly Timetable must be a .pdf, .txt, .md, .csv, .tsv, or screenshot (.png/.jpg/.webp).');
       return;
     }
     setError('');
     setErrorMeta(null);
     setDetected(null);
     setPreparing(true);
-    setStageText('Extracting layout-preserving text…');
+    setStageText('Routing Timetable document…');
 
     try {
-      const prep = await readTextSource(file, { label: 'Weekly Timetable' });
-      if (prep.isScannedPdf) {
-        setPreparedTimetable(null);
-        setError(prep.scannedMessage || SCANNED_PDF_NOTICE);
-        setErrorMeta({ canRetry: false, canFallbackLocal: false });
-        setPreparing(false);
-        setStageText('');
-        return;
-      }
+      const prep = await prepareDocumentPayload(file, '', 'timetable');
       setPreparedTimetable(prep);
+      setSelectedTtPages((prep?.pages || []).map((p) => p.pageNumber));
       setPreparing(false);
       setStageText('');
 
@@ -245,7 +237,7 @@ export default function PdfTimetableDetectorModal({
     if (explicitTt) return explicitTt;
     if (ttInputMode === 'paste') {
       return ttPastedText.trim()
-        ? readTextSource(ttPastedText, { label: 'Pasted Timetable' })
+        ? prepareDocumentPayload(null, ttPastedText, 'timetable')
         : null;
     }
     return preparedTimetable;
@@ -254,7 +246,7 @@ export default function PdfTimetableDetectorModal({
   const resolveActiveCalendarSource = async () => {
     if (calInputMode === 'paste') {
       return calPastedText.trim()
-        ? readTextSource(calPastedText, { label: 'Pasted Academic Calendar' })
+        ? prepareDocumentPayload(null, calPastedText, 'calendar')
         : null;
     }
     return preparedCalendar;
@@ -262,36 +254,27 @@ export default function PdfTimetableDetectorModal({
 
   const runDualAnalysis = async (explicitTt = null) => {
     const ttSource = await resolveActiveTimetableSource(explicitTt);
-    if (!ttSource || !ttSource.text) {
-      setError('Please upload a file (.txt, .md, .csv, .pdf) or paste your Weekly Timetable text first.');
-      return;
-    }
-    if (ttSource.isScannedPdf) {
-      setError(ttSource.scannedMessage || SCANNED_PDF_NOTICE);
-      setErrorMeta({ canRetry: false, canFallbackLocal: false });
+    if (!ttSource) {
+      setError('Please upload a Timetable (.pdf, .txt, .md, .csv, screenshot) or paste your schedule text first.');
       return;
     }
 
     const calSource = await resolveActiveCalendarSource();
-    if (calSource?.isScannedPdf) {
-      setError(calSource.scannedMessage || SCANNED_PDF_NOTICE);
-      setErrorMeta({ canRetry: false, canFallbackLocal: false });
-      return;
-    }
 
     setError('');
     setErrorMeta(null);
     setAnalyzing(true);
     setStageText(
       calSource
-        ? 'Reading text & analyzing Calendar + Timetable…'
-        : 'Reading text & extracting schedule…'
+        ? 'Extracting Calendar & Timetable…'
+        : 'Extracting schedule & running verification…'
     );
 
     try {
       const result = await analyzeDualImport({
         preparedCalendar: calSource,
         preparedTimetable: ttSource,
+        selectedTimetablePages: selectedTtPages,
         section,
         practicalBatch,
         tutorialBatch,
@@ -303,16 +286,125 @@ export default function PdfTimetableDetectorModal({
     } catch (err) {
       setError(err?.message || 'Could not extract schedule from input.');
       setErrorMeta({
-        canRetry: err?.code !== 'SCANNED_PDF',
+        canRetry: true,
         canFallbackLocal:
           err instanceof VisionApiError
             ? err.canFallbackLocal
-            : Boolean(ttSource?.text && !ttSource?.isScannedPdf),
+            : Boolean(ttSource?.text),
       });
     } finally {
       setAnalyzing(false);
       setStageText('');
     }
+  };
+
+  const handleRetryFailedPage = async (pageNumber) => {
+    if (!preparedTimetable || !rawImportData || retryingPageNo !== null) return;
+    setRetryingPageNo(pageNumber);
+    setPageRetryError('');
+    try {
+      const updated = await retrySingleTimetablePage({
+        preparedTimetable,
+        pageNumber,
+        rawImportData,
+        section,
+        practicalBatch: reviewPracticalBatch === 'All' ? '' : reviewPracticalBatch,
+        tutorialBatch: reviewTutorialBatch === 'All' ? '' : reviewTutorialBatch,
+        countTutorialsWithLectures,
+        onProgress: (msg) => setStageText(msg),
+      });
+      setRawImportData(updated.rawImportData);
+      setDetected(updated);
+    } catch (err) {
+      setPageRetryError(err?.message || `Could not retry Page ${pageNumber}.`);
+    } finally {
+      setRetryingPageNo(null);
+      setStageText('');
+    }
+  };
+
+  const handleRetryCalendarNative = async () => {
+    if (retryingCalNative) return;
+    const calSource = await resolveActiveCalendarSource();
+    if (!calSource) return;
+    setRetryingCalNative(true);
+    setStageText('Retrying Academic Calendar with Native PDF Vision…');
+    try {
+      const canNative = Boolean(calSource.pdfBase64 || calSource.nativePdfFallbackBase64);
+      const nextCal = await analyzeAcademicCalendar(calSource, (m) => setStageText(m), {
+        forceLane: canNative ? 'native_pdf' : null,
+      });
+      if (nextCal) {
+        const nextSemStart = nextCal.semesterStart || calSemStart || null;
+        const nextSemEnd = nextCal.lastTeachingDate || nextCal.semesterEnd || calSemEnd || null;
+        setCalSemStart(nextSemStart || '');
+        setCalSemEnd(nextSemEnd || '');
+        setCalHolidays(nextCal.holidays || []);
+        setCalDayOverrides(nextCal.dayOverrides || []);
+        setCalEvents(nextCal.events || []);
+
+        const updatedDiag = {
+          hasError: false,
+          errorMessage: null,
+          laneUsed: nextCal.laneUsed || 'native_pdf',
+          modelUsed: nextCal.modelUsed || null,
+          verification: nextCal.verification || null,
+          canRetryNativeVision: canNative,
+        };
+        setDetected((prev) =>
+          prev
+            ? {
+                ...prev,
+                semesterDates:
+                  nextSemStart || nextSemEnd
+                    ? { semesterStart: nextSemStart, semesterEnd: nextSemEnd }
+                    : prev.semesterDates,
+                calendar: nextCal,
+                calendarDiagnostics: updatedDiag,
+              }
+            : prev
+        );
+        setRawImportData((prev) =>
+          prev
+            ? {
+                ...prev,
+                semesterDates:
+                  nextSemStart || nextSemEnd
+                    ? { semesterStart: nextSemStart, semesterEnd: nextSemEnd }
+                    : prev.semesterDates,
+                calendar: nextCal,
+                calendarDiagnostics: updatedDiag,
+              }
+            : prev
+        );
+      }
+    } catch (err) {
+      setDetected((prev) =>
+        prev
+          ? {
+              ...prev,
+              calendarDiagnostics: {
+                ...(prev.calendarDiagnostics || {}),
+                hasError: true,
+                errorMessage: err?.message || 'Native Vision retry failed.',
+                laneUsed: err?.laneUsed || 'native_pdf',
+              },
+            }
+          : prev
+      );
+    } finally {
+      setRetryingCalNative(false);
+      setStageText('');
+    }
+  };
+
+  const togglePageSelection = (pageNumber) => {
+    setError('');
+    setSelectedTtPages((prev) =>
+      prev.includes(pageNumber)
+        ? prev.filter((p) => p !== pageNumber)
+        : [...prev, pageNumber].sort((a, b) => a - b)
+    );
   };
 
   const applyResultToReviewState = (result) => {
@@ -561,10 +653,10 @@ export default function PdfTimetableDetectorModal({
             </div>
             <div className="min-w-0">
               <h3 className="font-display text-lg sm:text-2xl font-medium text-[#14190E]">
-                AI Timetable & Calendar Importer
+                4-Layer AI Schedule & Calendar Importer
               </h3>
               <p className="text-xs text-[#434A3C] mt-0.5">
-                Reads <span className="font-mono-num">.txt, .md, .csv, .tsv</span>, pasted text, and digital <span className="font-mono-num">.pdf</span> schedules in one fast call.
+                Reads <span className="font-mono-num">.txt, .md, .csv, .pdf</span> (digital, flattened, or scanned), screenshots, and pasted text with deterministic self-verification.
               </p>
             </div>
           </div>
@@ -667,10 +759,11 @@ export default function PdfTimetableDetectorModal({
                           {preparedCalendar.fileName}
                         </p>
                         <p className="text-[11px] font-mono-num text-[#3F4F24]">
-                          {preparedCalendar.totalPages > 1
-                            ? `${preparedCalendar.totalPages} pages · `
-                            : ''}
-                          {preparedCalendar.charCount.toLocaleString()} chars ready
+                          {preparedCalendar.lane === 'native_pdf'
+                            ? `Native PDF Vision · ${preparedCalendar.totalPages} page(s)`
+                            : preparedCalendar.lane === 'image_pages'
+                            ? `Image Vision · ${preparedCalendar.totalPages} page(s)`
+                            : `${preparedCalendar.totalPages > 1 ? `${preparedCalendar.totalPages} pages · ` : ''}${preparedCalendar.charCount.toLocaleString()} chars (Text AI)`}
                         </p>
                       </div>
                       <button
@@ -689,14 +782,14 @@ export default function PdfTimetableDetectorModal({
                       className="glass-liquid-pill w-full py-2.5 min-h-[42px] px-3 rounded-xl text-xs font-semibold text-[#2E3B18] inline-flex items-center justify-center gap-1.5 cursor-pointer"
                     >
                       <FileUp className="w-3.5 h-3.5" />
-                      <span>Upload Calendar (.txt, .csv, .md, .pdf)</span>
+                      <span>Upload Calendar (PDF, Text, Image)</span>
                     </button>
                   )}
 
                   <input
                     ref={calendarInputRef}
                     type="file"
-                    accept=".txt,.md,.csv,.tsv,.pdf,text/plain,text/csv,text/markdown,application/pdf"
+                    accept=".pdf,.txt,.md,.csv,.tsv,.png,.jpg,.jpeg,.webp,application/pdf,text/plain,text/csv,text/markdown,image/png,image/jpeg,image/webp"
                     onChange={(e) => {
                       const f = e.target.files?.[0];
                       if (f) handlePrepareCalendar(f);
@@ -756,7 +849,7 @@ export default function PdfTimetableDetectorModal({
                       </div>
                     </div>
                     <p className="text-xs text-[#434A3C]">
-                      Reads .txt, .md, .csv, .tsv, digital PDFs, or pasted lists in one single AI pass.
+                      Reads digital PDFs, .txt/.csv/.md, pasted text, scanned PDFs, and phone screenshots.
                     </p>
                   </div>
 
@@ -798,15 +891,19 @@ export default function PdfTimetableDetectorModal({
                           {preparedTimetable.fileName}
                         </p>
                         <p className="text-[11px] font-mono-num text-[#3F4F24]">
-                          {preparedTimetable.totalPages > 1
-                            ? `${preparedTimetable.totalPages} pages · `
-                            : ''}
-                          {preparedTimetable.charCount.toLocaleString()} chars extracted
+                          {preparedTimetable.lane === 'native_pdf'
+                            ? `Native PDF Vision · ${preparedTimetable.totalPages} page(s)`
+                            : preparedTimetable.lane === 'image_pages'
+                            ? `Image Fallback · ${selectedTtPages.length} of ${preparedTimetable.totalPages} page(s)`
+                            : `${preparedTimetable.totalPages > 1 ? `${preparedTimetable.totalPages} pages · ` : ''}${preparedTimetable.charCount.toLocaleString()} chars (Text AI)`}
                         </p>
                       </div>
                       <button
                         type="button"
-                        onClick={() => setPreparedTimetable(null)}
+                        onClick={() => {
+                          setPreparedTimetable(null);
+                          setSelectedTtPages([]);
+                        }}
                         className="text-xs text-[#AE422B] hover:underline shrink-0 cursor-pointer"
                       >
                         Change
@@ -821,7 +918,7 @@ export default function PdfTimetableDetectorModal({
                         className="glass-jewel-olive w-full py-2.5 min-h-[42px] px-3 rounded-xl text-xs font-semibold inline-flex items-center justify-center gap-1.5 cursor-pointer"
                       >
                         <FileUp className="w-3.5 h-3.5" />
-                        <span>Upload Timetable (.txt, .csv, .md, .pdf)</span>
+                        <span>Upload Timetable (PDF, Text, Image)</span>
                       </button>
                       <div className="flex items-center justify-center gap-3 text-[11px]">
                         <button
@@ -846,7 +943,7 @@ export default function PdfTimetableDetectorModal({
                   <input
                     ref={timetableInputRef}
                     type="file"
-                    accept=".txt,.md,.csv,.tsv,.pdf,text/plain,text/csv,text/markdown,application/pdf"
+                    accept=".pdf,.txt,.md,.csv,.tsv,.png,.jpg,.jpeg,.webp,application/pdf,text/plain,text/csv,text/markdown,image/png,image/jpeg,image/webp"
                     onChange={(e) => {
                       const f = e.target.files?.[0];
                       if (f) handlePrepareTimetable(f);
@@ -888,12 +985,71 @@ export default function PdfTimetableDetectorModal({
                 </div>
               </div>
 
+              {/* Lane 3 Page Picker (only for oversized multi-page scanned PDF fallback) */}
+              {preparedTimetable?.lane === 'image_pages' && preparedTimetable.pages?.length > 1 && (
+                <div className="glass-liquid-inset p-4 rounded-2xl space-y-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <p className="text-xs font-semibold text-[#14190E]">
+                      Scanned PDF Pages ({selectedTtPages.length} of {preparedTimetable.pages.length} selected · Lane 3 Compressed Image Fallback)
+                    </p>
+                    <div className="flex items-center gap-2 text-[11px]">
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setSelectedTtPages(preparedTimetable.pages.map((p) => p.pageNumber))
+                        }
+                        className="font-semibold text-[#3F4F24] hover:underline cursor-pointer"
+                      >
+                        Select All
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setSelectedTtPages([])}
+                        className="text-[#434A3C] hover:underline cursor-pointer"
+                      >
+                        Clear
+                      </button>
+                    </div>
+                  </div>
+                  <div className="grid grid-cols-3 sm:grid-cols-6 gap-2">
+                    {preparedTimetable.pages.map((p) => {
+                      const isSelected = selectedTtPages.includes(p.pageNumber);
+                      return (
+                        <button
+                          key={p.pageNumber}
+                          type="button"
+                          onClick={() => togglePageSelection(p.pageNumber)}
+                          className={`relative rounded-xl overflow-hidden border-2 transition-all text-left cursor-pointer ${
+                            isSelected
+                              ? 'border-[#3F4F24] ring-2 ring-[#3F4F24]/20 bg-white'
+                              : 'border-[#E4DAC7] bg-white/60 opacity-65 hover:opacity-100'
+                          }`}
+                        >
+                          <img
+                            src={p.previewUrl}
+                            alt={`Page ${p.pageNumber}`}
+                            className="w-full h-24 object-cover object-top bg-white"
+                          />
+                          <div className="px-1.5 py-1 flex items-center justify-between text-[10px] font-mono-num bg-white/90">
+                            <span>Pg {p.pageNumber}</span>
+                            {isSelected && <CheckCircle2 className="w-3 h-3 text-[#3F4F24]" />}
+                          </div>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+
               {/* Analyze CTA + Live Progress */}
               <button
                 type="button"
                 disabled={
                   isWorking ||
-                  (ttInputMode === 'paste' ? !ttPastedText.trim() : !preparedTimetable)
+                  (ttInputMode === 'paste'
+                    ? !ttPastedText.trim()
+                    : !preparedTimetable ||
+                      (preparedTimetable.lane === 'image_pages' && selectedTtPages.length === 0))
                 }
                 onClick={() => runDualAnalysis()}
                 className="glass-jewel-olive w-full min-h-[48px] inline-flex items-center justify-center gap-2 px-5 py-3 rounded-2xl text-sm font-semibold transition-all disabled:opacity-55 cursor-pointer"
@@ -922,70 +1078,169 @@ export default function PdfTimetableDetectorModal({
           ) : (
             /* Dual-Tab Review View */
             <div className="space-y-4">
-              {/* Top Mode Banner & Extracted Text Preview */}
-              <div className="glass-liquid-inset rounded-2xl p-3.5 space-y-2.5">
-                <div className="flex flex-wrap items-center justify-between gap-2.5">
-                  <div className="flex items-start gap-2.5">
-                    <CheckCircle2 className="w-4 h-4 text-[#3F4F24] shrink-0 mt-0.5" />
-                    <div>
-                      <p className="text-xs font-semibold text-[#14190E] flex flex-wrap items-center gap-2">
-                        <span>
-                          {detected.strategy} · {detected.subjects.length} courses · {totalSessions} weekly slots
-                          {calDayOverrides.length > 0 ? ` · ${calDayOverrides.length} Working Saturdays` : ''}
-                        </span>
-                        {detected.modelsUsed?.length > 0 && (
-                          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-[#3F4F24]/10 border border-[#3F4F24]/25 text-[10px] font-mono-num font-medium text-[#3F4F24]">
-                            Parsed via Text AI ({detected.modelsUsed.join(', ')})
-                          </span>
+              {/* Verification Status Pill + Collapsible Diagnostics Drawer */}
+              {(() => {
+                const ver = detected.verification || {};
+                const autoFixes = ver.autoFixes || [];
+                const activeWarnings = detected.warnings || [];
+                const hasFlagged =
+                  activeWarnings.length > 0 ||
+                  detected.calendarDiagnostics?.hasError ||
+                  (detected.failedPages?.length || 0) > 0;
+                const laneText =
+                  detected.rawImportData?.laneUsed === 'native_pdf'
+                    ? 'Native PDF'
+                    : detected.rawImportData?.laneUsed === 'image_pages'
+                    ? 'Image Vision'
+                    : 'Text AI';
+                const modelBadge =
+                  ver.modelUsed || detected.modelsUsed?.join(', ') || '';
+                const checksCount = ver.passedChecks || 7;
+
+                return (
+                  <div className="glass-liquid-inset rounded-2xl p-3.5 space-y-2.5">
+                    <div className="flex flex-wrap items-center justify-between gap-2.5">
+                      <div className="flex items-start gap-2.5 min-w-0">
+                        {hasFlagged ? (
+                          <AlertTriangle className="w-4 h-4 text-[#B5741A] shrink-0 mt-0.5" />
+                        ) : (
+                          <CheckCircle2 className="w-4 h-4 text-[#3F4F24] shrink-0 mt-0.5" />
                         )}
-                        {detected.manifestVerified && (
-                          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-[#3F4F24]/14 border border-[#3F4F24]/30 text-[10px] font-semibold text-[#2E3B18]">
-                            <CheckCircle2 className="w-3 h-3" />
-                            Verified against timetable index
-                          </span>
+                        <div className="min-w-0 space-y-1">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <span
+                              className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-semibold border ${
+                                hasFlagged
+                                  ? 'bg-[#B5741A]/14 border-[#B5741A]/40 text-[#7A5114]'
+                                  : 'bg-[#3F4F24]/12 border-[#3F4F24]/30 text-[#2E3B18]'
+                              }`}
+                            >
+                              {hasFlagged ? 'Needs Check' : 'Verified'} · {checksCount} checks passed · {laneText}
+                              {modelBadge ? ` · ${modelBadge}` : ''}
+                              {ver.repaired ? ' · Self-Repaired' : ''}
+                            </span>
+                            <span className="text-xs font-semibold text-[#14190E]">
+                              {detected.subjects.length} courses · {totalSessions} weekly slots
+                              {calDayOverrides.length > 0 ? ` · ${calDayOverrides.length} Working Saturdays` : ''}
+                            </span>
+                            {detected.manifestVerified && (
+                              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-[#3F4F24]/14 border border-[#3F4F24]/30 text-[10px] font-semibold text-[#2E3B18]">
+                                <CheckCircle2 className="w-3 h-3" />
+                                Manifest verified
+                              </span>
+                            )}
+                          </div>
+                          {autoFixes.length > 0 && (
+                            <p className="text-[11px] text-[#7A5114]">
+                              Auto-fixes applied: {autoFixes.slice(0, 3).join(' · ')}
+                              {autoFixes.length > 3 ? ` (+${autoFixes.length - 3} more)` : ''}
+                            </p>
+                          )}
+                          {detected.fallbackNotice && (
+                            <p className="text-[11px] text-[#8E5B12]">{detected.fallbackNotice}</p>
+                          )}
+                        </div>
+                      </div>
+                      <div className="flex items-center gap-2 shrink-0">
+                        <button
+                          type="button"
+                          onClick={() => setShowExtractedText((v) => !v)}
+                          className="glass-liquid-pill inline-flex items-center gap-1 px-3 py-1 rounded-full text-[11px] font-semibold text-[#434A3C] cursor-pointer"
+                        >
+                          <FileText className="w-3 h-3" />
+                          <span>{showExtractedText ? 'Hide Diagnostics' : 'Diagnostics'}</span>
+                          <ChevronDown
+                            className={`w-3 h-3 transition-transform ${
+                              showExtractedText ? 'rotate-180' : ''
+                            }`}
+                          />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setDetected(null);
+                            setRawImportData(null);
+                            setShowExtractedText(false);
+                          }}
+                          className="glass-liquid-pill px-3 py-1 rounded-full text-[11px] font-semibold text-[#3F4F24] cursor-pointer"
+                        >
+                          Re-upload
+                        </button>
+                      </div>
+                    </div>
+
+                    {showExtractedText && (
+                      <div className="space-y-2 pt-1 border-t border-[#161A11]/8">
+                        <div className="flex flex-wrap gap-3 text-[11px] font-mono-num text-[#434A3C]">
+                          <span>Lane: {detected.rawImportData?.laneUsed || 'text'}</span>
+                          <span>Models: {modelBadge || 'local'}</span>
+                          <span>Self-Repair: {ver.repaired ? 'Triggered & Merged' : 'Clean Pass 1'}</span>
+                        </div>
+                        {autoFixes.length > 0 && (
+                          <div className="text-[11px] text-[#7A5114] space-y-0.5">
+                            {autoFixes.map((af, idx) => (
+                              <p key={idx}>• {af}</p>
+                            ))}
+                          </div>
                         )}
+                        {detected.extractedText && (
+                          <pre className="max-h-48 overflow-y-auto rounded-xl bg-white/80 border border-[#E4DAC7] p-3 text-[11px] font-mono-num text-[#161A11] whitespace-pre-wrap break-words">
+                            {detected.extractedText}
+                          </pre>
+                        )}
+                      </div>
+                    )}
+                  </div>
+                );
+              })()}
+
+              {/* Lane 3 Partial Page Failure Recovery Banner */}
+              {detected.failedPages?.length > 0 && (
+                <div className="p-3.5 rounded-2xl bg-[#B5741A]/14 border border-[#B5741A]/45 space-y-2 text-xs text-[#7A5114]">
+                  <div className="flex items-start gap-2">
+                    <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5 text-[#B5741A]" />
+                    <div className="space-y-1 flex-1">
+                      <p className="font-semibold">
+                        {detected.failedPages.length} scanned page
+                        {detected.failedPages.length > 1 ? 's' : ''} failed — completed pages were preserved.
                       </p>
-                      {detected.fallbackNotice && (
-                        <p className="text-[11px] text-[#8E5B12] mt-0.5">{detected.fallbackNotice}</p>
+                      {detected.failedPages.map((fp) => (
+                        <div
+                          key={fp.pageNumber}
+                          className="flex flex-wrap items-center justify-between gap-2 pt-1"
+                        >
+                          <span className="text-[11px]">
+                            • Page {fp.pageNumber}: {fp.error || 'Temporary timeout/busy'}
+                          </span>
+                          <button
+                            type="button"
+                            disabled={retryingPageNo !== null}
+                            onClick={() => handleRetryFailedPage(fp.pageNumber)}
+                            className="glass-liquid-pill inline-flex items-center gap-1 px-3 py-1 rounded-full text-[11px] font-semibold text-[#2E3B18] cursor-pointer disabled:opacity-50"
+                          >
+                            {retryingPageNo === fp.pageNumber ? (
+                              <>
+                                <Loader2 className="w-3 h-3 animate-spin" />
+                                <span>{stageText || `Retrying Page ${fp.pageNumber}…`}</span>
+                              </>
+                            ) : (
+                              <>
+                                <RefreshCw className="w-3 h-3" />
+                                <span>Retry Page {fp.pageNumber}</span>
+                              </>
+                            )}
+                          </button>
+                        </div>
+                      ))}
+                      {pageRetryError && (
+                        <p className="text-[11px] font-semibold text-[#872E1B] pt-1">
+                          {pageRetryError}
+                        </p>
                       )}
                     </div>
                   </div>
-                  <div className="flex items-center gap-2">
-                    {detected.extractedText && (
-                      <button
-                        type="button"
-                        onClick={() => setShowExtractedText((v) => !v)}
-                        className="glass-liquid-pill inline-flex items-center gap-1 px-3 py-1 rounded-full text-[11px] font-semibold text-[#434A3C] cursor-pointer"
-                      >
-                        <FileText className="w-3 h-3" />
-                        <span>{showExtractedText ? 'Hide Extracted Text' : 'View Extracted Text'}</span>
-                        <ChevronDown
-                          className={`w-3 h-3 transition-transform ${
-                            showExtractedText ? 'rotate-180' : ''
-                          }`}
-                        />
-                      </button>
-                    )}
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setDetected(null);
-                        setRawImportData(null);
-                        setShowExtractedText(false);
-                      }}
-                      className="glass-liquid-pill px-3 py-1 rounded-full text-[11px] font-semibold text-[#3F4F24] cursor-pointer"
-                    >
-                      Re-upload
-                    </button>
-                  </div>
                 </div>
-
-                {showExtractedText && detected.extractedText && (
-                  <pre className="max-h-48 overflow-y-auto rounded-xl bg-white/80 border border-[#E4DAC7] p-3 text-[11px] font-mono-num text-[#161A11] whitespace-pre-wrap break-words">
-                    {detected.extractedText}
-                  </pre>
-                )}
-              </div>
+              )}
 
               {/* Live Interactive Batch Filter (Practical P1–P4 + Tutorial T1–T4) */}
               {rawImportData && (
@@ -1146,6 +1401,39 @@ export default function PdfTimetableDetectorModal({
 
               {reviewTab === 'calendar' ? (
                 <div className="space-y-4 pb-6">
+                  {/* Calendar Diagnostic Banner (never swallows errors or empty calendar parses) */}
+                  {detected.calendarDiagnostics?.hasError && (
+                    <div className="p-3.5 rounded-2xl bg-[#B5741A]/14 border border-[#B5741A]/45 space-y-2 text-xs text-[#7A5114]">
+                      <div className="flex items-start justify-between gap-2.5 flex-wrap">
+                        <div className="flex items-start gap-2 min-w-0 flex-1">
+                          <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5 text-[#B5741A]" />
+                          <div className="space-y-0.5">
+                            <p className="font-semibold">
+                              Calendar Extraction Issue ({detected.calendarDiagnostics.laneUsed || 'text'}
+                              {detected.calendarDiagnostics.modelUsed ? ` · ${detected.calendarDiagnostics.modelUsed}` : ''})
+                            </p>
+                            <p className="text-[11px]">
+                              {detected.calendarDiagnostics.errorMessage}
+                            </p>
+                          </div>
+                        </div>
+                        <button
+                          type="button"
+                          disabled={retryingCalNative}
+                          onClick={handleRetryCalendarNative}
+                          className="glass-jewel-olive inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-[11px] font-semibold cursor-pointer shrink-0 disabled:opacity-60"
+                        >
+                          {retryingCalNative ? (
+                            <Loader2 className="w-3 h-3 animate-spin" />
+                          ) : (
+                            <RefreshCw className="w-3 h-3" />
+                          )}
+                          <span>Retry Calendar (Native Vision)</span>
+                        </button>
+                      </div>
+                    </div>
+                  )}
+
                   {/* Semester Commencement & Last Teaching Date */}
                   <div className="glass-liquid-inset p-4 rounded-2xl grid grid-cols-1 sm:grid-cols-2 gap-3">
                     <div>

@@ -1,13 +1,18 @@
 import {
   detectTimetableFromPages,
+  encodeSelectedPagesForVision,
   normalizeVisionResponse,
   prepareTimetableUpload,
 } from './pdfTimetableDetector';
 import {
+  createSampleTimetableTextFile,
+  IMAGE_FALLBACK_MAX_DIM,
+  IMAGE_FALLBACK_QUALITY,
+  isSupportedImportFile,
+  isSupportedTextOrPdfFile,
+  prepareDocumentPayload,
   readTextSource,
   SCANNED_PDF_NOTICE,
-  isSupportedTextOrPdfFile,
-  createSampleTimetableTextFile,
 } from './textDocumentReader';
 import {
   alignEntriesToCanonicalHourlySlots,
@@ -19,8 +24,10 @@ import {
 
 export {
   prepareTimetableUpload,
+  prepareDocumentPayload,
   readTextSource,
   SCANNED_PDF_NOTICE,
+  isSupportedImportFile,
   isSupportedTextOrPdfFile,
   createSampleTimetableTextFile,
   alignEntriesToCanonicalHourlySlots,
@@ -29,18 +36,30 @@ export {
 };
 
 const CLIENT_RETRY_DELAY_MS = 1000;
+const LANE3_CONCURRENCY = 2;
 
 function sleepClient(ms) {
   return ms > 0 ? new Promise((resolve) => setTimeout(resolve, ms)) : Promise.resolve();
 }
 
 export class VisionApiError extends Error {
-  constructor(message, { status = 500, code = 'TEXT_AI_ERROR', canFallbackLocal = false } = {}) {
+  constructor(
+    message,
+    {
+      status = 500,
+      code = 'EXTRACTION_ERROR',
+      canFallbackLocal = false,
+      laneUsed = 'text',
+      modelUsed = null,
+    } = {}
+  ) {
     super(message);
     this.name = 'VisionApiError';
     this.status = status;
     this.code = code;
     this.canFallbackLocal = canFallbackLocal;
+    this.laneUsed = laneUsed;
+    this.modelUsed = modelUsed;
   }
 }
 
@@ -69,10 +88,6 @@ export function normalizeBatchTokens(rawBatches) {
   return tokens;
 }
 
-/**
- * Deterministic JS safety net expanding slash-paired multi-batch cells
- * without dropping or overwriting batches at identical slots.
- */
 export function expandCompoundBatchEntries(entries = []) {
   const expanded = [];
   const dedupe = new Set();
@@ -161,9 +176,6 @@ export function expandCompoundBatchEntries(entries = []) {
 const VALID_DAYS_ORDER = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
 const CONF_RANK_CLIENT = { high: 3, medium: 2, low: 1 };
 
-/**
- * Deterministic JS Interval-Overlap, Lunch-Boundary & Chronological Reconciler.
- */
 export function reconcileAndDedupeEntries(entries = [], lunchWindow = null) {
   const expanded = expandCompoundBatchEntries(entries);
   if (expanded.length === 0) return [];
@@ -599,9 +611,6 @@ function enrichCatalogAndManifestNames(subjects = [], entries = [], catalog = []
   return { enrichedSubjects, enrichedEntries };
 }
 
-/**
- * Rebuild materialized schedule + audit status instantaneously from cached rawImportData.
- */
 export function rebuildImportedSchedule(
   rawImportData,
   {
@@ -648,7 +657,10 @@ export function rebuildImportedSchedule(
       auditWarnings: audit.auditWarnings,
       manifestVerified: false,
       manifestStats: { matched: audit.matchedCount, total: audit.totalExpected },
+      failedPages: Array.isArray(rawImportData.failedPages) ? rawImportData.failedPages : [],
       modelsUsed: Array.isArray(rawImportData.modelsUsed) ? rawImportData.modelsUsed : [],
+      verification: rawImportData.verification || null,
+      calendarDiagnostics: rawImportData.calendarDiagnostics || null,
       extractedText: rawImportData.extractedText || '',
       calendarExtractedText: rawImportData.calendarExtractedText || '',
       calendar: rawImportData.calendar || null,
@@ -700,8 +712,10 @@ export function rebuildImportedSchedule(
     auditWarnings: audit.auditWarnings,
     manifestVerified: audit.manifestVerified,
     manifestStats: { matched: audit.matchedCount, total: audit.totalExpected },
-    failedPages: [],
+    failedPages: Array.isArray(rawImportData.failedPages) ? rawImportData.failedPages : [],
     modelsUsed: Array.isArray(rawImportData.modelsUsed) ? rawImportData.modelsUsed : [],
+    verification: rawImportData.verification || null,
+    calendarDiagnostics: rawImportData.calendarDiagnostics || null,
     extractedText: rawImportData.extractedText || '',
     calendarExtractedText: rawImportData.calendarExtractedText || '',
     calendar: rawImportData.calendar || null,
@@ -709,12 +723,12 @@ export function rebuildImportedSchedule(
   };
 }
 
-function formatTextAiErrorMessage(scope, status, rawMsg, code) {
+function formatAiErrorMessage(scope, status, rawMsg, code) {
   const clean = (rawMsg || '').trim();
   if (status === 429 || /rate limit|quota|resource exhausted/i.test(clean)) {
-    return `Text AI ${scope} error (429): Rate limit exceeded — wait a moment and retry.`;
+    return `${scope} error (429): Rate limit exceeded — wait a moment and retry.`;
   }
-  return `Text AI ${scope} error (${status || code || '500'}): ${clean || 'Request failed.'}`;
+  return `${scope} error (${status || code || '500'}): ${clean || 'Request failed.'}`;
 }
 
 function buildFallbackCalendarFromText(preparedCalendar) {
@@ -726,253 +740,616 @@ function buildFallbackCalendarFromText(preparedCalendar) {
   const isoMatches = fullText.match(/\b20\d{2}-\d{2}-\d{2}\b/g) || [];
   return {
     mode: 'local_fallback',
+    laneUsed: 'text',
     academicTerm: null,
     semesterStart: isoMatches[0] || null,
     lastTeachingDate: isoMatches[1] || null,
+    semesterEnd: isoMatches[1] || null,
     attendanceDisplayDate: null,
     holidays: [],
     dayOverrides: [],
     examSlots: [],
     events: [],
     warnings: [
-      'Server Text AI key not configured — extracted basic dates from local text. Verify holidays & Working Saturdays.',
+      'Server AI key not configured — extracted basic dates from local text. Verify holidays & Working Saturdays.',
     ],
   };
 }
 
-/**
- * Normalize an Academic Calendar input (file or pasted text) cleanly.
- */
-async function resolveTextDocument(input, label) {
+function normalizeCalendarResponsePayload(data, fallbackLane = 'text') {
+  const semStart = /^\d{4}-\d{2}-\d{2}$/.test(data?.semesterStart || '')
+    ? data.semesterStart
+    : null;
+  const lastTeachingDate = /^\d{4}-\d{2}-\d{2}$/.test(data?.lastTeachingDate || '')
+    ? data.lastTeachingDate
+    : /^\d{4}-\d{2}-\d{2}$/.test(data?.semesterEnd || '')
+    ? data.semesterEnd
+    : null;
+
+  return {
+    mode: data?.laneUsed === 'native_pdf' || data?.laneUsed === 'image' ? 'vision_ai' : 'text_ai',
+    laneUsed: data?.laneUsed || fallbackLane,
+    modelUsed: data?.modelUsed || null,
+    verification: data?.verification || null,
+    academicTerm: data?.academicTerm || null,
+    semesterStart: semStart,
+    lastTeachingDate,
+    semesterEnd: lastTeachingDate,
+    attendanceDisplayDate: /^\d{4}-\d{2}-\d{2}$/.test(data?.attendanceDisplayDate || '')
+      ? data.attendanceDisplayDate
+      : null,
+    holidays: Array.isArray(data?.holidays)
+      ? data.holidays
+          .filter((h) => h?.startDate)
+          .map((h, i) => ({
+            id: `cal_hol_${i + 1}_${Date.now()}`,
+            label: (h.label || 'Holiday').trim(),
+            startDate: h.startDate,
+            endDate: h.endDate && h.endDate >= h.startDate ? h.endDate : h.startDate,
+            kind: h.kind === 'exam_break' ? 'exam_break' : 'public_holiday',
+          }))
+      : [],
+    dayOverrides: Array.isArray(data?.dayOverrides)
+      ? data.dayOverrides
+          .filter(
+            (o) =>
+              /^\d{4}-\d{2}-\d{2}$/.test(o?.date || '') &&
+              ['Mon', 'Tue', 'Wed', 'Thu', 'Fri'].includes(o?.followDay)
+          )
+          .map((o, i) => ({
+            id: `cal_ovr_${i + 1}_${o.date}`,
+            date: o.date,
+            followDay: o.followDay,
+            label: (o.label || `Instruction Day (${o.followDay} Timetable)`).trim(),
+            confidence: ['high', 'medium', 'low'].includes(o.confidence)
+              ? o.confidence
+              : 'high',
+            reason: o.reason || null,
+          }))
+      : [],
+    examSlots: Array.isArray(data?.examSlots) ? data.examSlots : [],
+    events: Array.isArray(data?.events)
+      ? data.events
+          .filter((e) => e?.startDate)
+          .map((e, i) => ({
+            id: `cal_ev_${i + 1}_${Date.now()}`,
+            label: (e.label || 'Academic Event').trim(),
+            startDate: e.startDate,
+            endDate: e.endDate && e.endDate >= e.startDate ? e.endDate : e.startDate,
+            kind: e.kind || 'activity',
+          }))
+      : [],
+    warnings: Array.isArray(data?.warnings) ? data.warnings.filter(Boolean) : [],
+  };
+}
+
+async function resolveNormalizedPayload(input, label, kind) {
   if (!input) return null;
   if (typeof input === 'string') {
-    return readTextSource(input, { label });
+    return prepareDocumentPayload(null, input, kind);
   }
-  if (typeof input.text === 'string' && typeof input.isScannedPdf === 'boolean') {
+  if (input.lane && (input.text || input.pdfBase64 || input.encodedPages?.length)) {
     return input;
   }
   if (input instanceof File || typeof input.text === 'function') {
-    return readTextSource(input, { label });
+    return prepareDocumentPayload(input, '', kind);
   }
-  if (Array.isArray(input.pages)) {
-    const joined = input.pages
-      .map((p) => `--- PAGE ${p.pageNumber || 1} ---\n${p.text || p.extractedText || ''}`)
-      .join('\n\n')
-      .trim();
+  if (typeof input.text === 'string' && input.text.trim()) {
     return {
+      lane: 'text',
+      documentKind: kind,
       kind: input.kind || 'text',
       fileName: input.fileName || label,
-      text: joined,
-      totalPages: input.pages.length || 1,
-      pages: input.pages,
-      isScannedPdf: Boolean(input.isScannedPdf),
-      scannedMessage: input.isScannedPdf ? SCANNED_PDF_NOTICE : null,
-      charCount: joined.length,
+      text: input.text,
+      totalPages: input.totalPages || 1,
+      pages: input.pages || [{ pageNumber: 1, text: input.text }],
+      nativePdfFallbackBase64: input.nativePdfFallbackBase64 || null,
     };
   }
   return null;
 }
 
-/**
- * Single-call Text Academic Calendar Analyzer via /api/parse-calendar.
- */
-export async function analyzeAcademicCalendar(
-  calendarInput,
-  onProgress = null,
-  { retryDelayMs = CLIENT_RETRY_DELAY_MS } = {}
-) {
-  const prepared = await resolveTextDocument(calendarInput, 'Academic Calendar');
-  if (!prepared || !prepared.text) return null;
-  if (prepared.isScannedPdf) {
-    throw new VisionApiError(prepared.scannedMessage || SCANNED_PDF_NOTICE, {
-      status: 422,
-      code: 'SCANNED_PDF',
-      canFallbackLocal: false,
-    });
-  }
-
-  onProgress?.('Extracting Academic Calendar dates, holidays & Working Saturdays…');
-
+async function postJsonWithRetry(url, bodyObj, scope, onProgress, retryDelayMs) {
   let res;
   let data = {};
   for (let attempt = 0; attempt < 2; attempt += 1) {
     try {
-      res = await fetch('/api/parse-calendar', {
+      res = await fetch(url, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          text: prepared.text,
-          fileName: prepared.fileName,
-        }),
+        body: JSON.stringify(bodyObj),
       });
       data = await res.json().catch(() => ({}));
-      if (res.ok || (res.status === 503 && data?.code === 'MISSING_API_KEY')) break;
+      if (res.ok || (res.status === 503 && data?.code === 'MISSING_API_KEY')) {
+        return { ok: res.ok, status: res.status, data };
+      }
       if (attempt === 0 && (res.status === 429 || res.status === 503 || res.status === 504)) {
-        onProgress?.('Calendar parser busy — retrying with backup model…');
+        onProgress?.(`${scope} busy — retrying with backup model…`);
         await sleepClient(retryDelayMs);
         continue;
       }
-      break;
+      return { ok: false, status: res.status, data };
     } catch (networkErr) {
       if (attempt === 0) {
-        onProgress?.('Calendar request timed out — retrying…');
+        onProgress?.(`${scope} request timed out — retrying…`);
         await sleepClient(retryDelayMs);
         continue;
       }
       throw new VisionApiError(
-        `Text AI Calendar network error: ${networkErr?.message || 'Request failed or timed out.'}`,
-        { status: 0, code: 'NETWORK_ERROR', canFallbackLocal: false }
+        `${scope} network error: ${networkErr?.message || 'Request failed or timed out.'}`,
+        {
+          status: 0,
+          code: 'NETWORK_ERROR',
+          laneUsed: bodyObj?.lane || 'text',
+        }
       );
     }
   }
-
-  if (res.ok) {
-    return {
-      mode: 'text_ai',
-      modelUsed: data.modelUsed || null,
-      academicTerm: data.academicTerm || null,
-      semesterStart: /^\d{4}-\d{2}-\d{2}$/.test(data.semesterStart || '')
-        ? data.semesterStart
-        : null,
-      lastTeachingDate: /^\d{4}-\d{2}-\d{2}$/.test(data.lastTeachingDate || '')
-        ? data.lastTeachingDate
-        : null,
-      attendanceDisplayDate: /^\d{4}-\d{2}-\d{2}$/.test(data.attendanceDisplayDate || '')
-        ? data.attendanceDisplayDate
-        : null,
-      holidays: Array.isArray(data.holidays)
-        ? data.holidays
-            .filter((h) => h?.startDate)
-            .map((h, i) => ({
-              id: `cal_hol_${i + 1}_${Date.now()}`,
-              label: (h.label || 'Holiday').trim(),
-              startDate: h.startDate,
-              endDate: h.endDate && h.endDate >= h.startDate ? h.endDate : h.startDate,
-              kind: h.kind === 'exam_break' ? 'exam_break' : 'public_holiday',
-            }))
-        : [],
-      dayOverrides: Array.isArray(data.dayOverrides)
-        ? data.dayOverrides
-            .filter(
-              (o) =>
-                /^\d{4}-\d{2}-\d{2}$/.test(o?.date || '') &&
-                ['Mon', 'Tue', 'Wed', 'Thu', 'Fri'].includes(o?.followDay)
-            )
-            .map((o, i) => ({
-              id: `cal_ovr_${i + 1}_${o.date}`,
-              date: o.date,
-              followDay: o.followDay,
-              label: (o.label || `Instruction Day (${o.followDay} Timetable)`).trim(),
-              confidence: ['high', 'medium', 'low'].includes(o.confidence)
-                ? o.confidence
-                : 'high',
-              reason: o.reason || null,
-            }))
-        : [],
-      examSlots: Array.isArray(data.examSlots) ? data.examSlots : [],
-      events: Array.isArray(data.events)
-        ? data.events
-            .filter((e) => e?.startDate)
-            .map((e, i) => ({
-              id: `cal_ev_${i + 1}_${Date.now()}`,
-              label: (e.label || 'Academic Event').trim(),
-              startDate: e.startDate,
-              endDate: e.endDate && e.endDate >= e.startDate ? e.endDate : e.startDate,
-              kind: e.kind || 'activity',
-            }))
-        : [],
-      warnings: Array.isArray(data.warnings) ? data.warnings.filter(Boolean) : [],
-    };
-  }
-
-  if (res.status === 503 && data?.code === 'MISSING_API_KEY') {
-    return buildFallbackCalendarFromText(prepared);
-  }
-
-  throw new VisionApiError(
-    formatTextAiErrorMessage('Calendar', res.status, data?.error, data?.code),
-    {
-      status: res.status,
-      code: data?.code || 'GEMINI_API_ERROR',
-      canFallbackLocal: false,
-    }
-  );
+  return { ok: Boolean(res?.ok), status: res?.status || 502, data };
 }
 
 /**
- * Single-call Text Timetable request via /api/parse-timetable.
+ * 3-Lane Academic Calendar Analyzer (Text, Native PDF, or Image Fallback)
+ * with automatic Lane 2 Native PDF retry when Lane 1 text misses dates/Working Saturdays.
  */
-async function analyzeTimetableTextSinglePass({
+export async function analyzeAcademicCalendar(
+  calendarInput,
+  onProgress = null,
+  { retryDelayMs = CLIENT_RETRY_DELAY_MS, forceLane = null } = {}
+) {
+  const prepared = await resolveNormalizedPayload(
+    calendarInput,
+    'Academic Calendar',
+    'calendar'
+  );
+  if (!prepared) return null;
+
+  const laneToUse = forceLane || prepared.lane;
+  onProgress?.(
+    laneToUse === 'native_pdf'
+      ? 'Analyzing Academic Calendar PDF (Native Vision)…'
+      : laneToUse === 'image_pages'
+      ? 'Analyzing Academic Calendar image…'
+      : 'Extracting Academic Calendar dates, holidays & Working Saturdays…'
+  );
+
+  let reqPayload;
+  if (laneToUse === 'native_pdf') {
+    const pdfBase64 = prepared.pdfBase64 || prepared.nativePdfFallbackBase64;
+    if (!pdfBase64) {
+      throw new VisionApiError('Native PDF data unavailable for calendar retry (file > 3 MB).', {
+        status: 400,
+        code: 'NO_NATIVE_PDF',
+        laneUsed: 'native_pdf',
+      });
+    }
+    reqPayload = {
+      lane: 'native_pdf',
+      fileName: prepared.fileName,
+      pdfBase64,
+      mimeType: 'application/pdf',
+      text: prepared.text || '',
+    };
+  } else if (laneToUse === 'image_pages') {
+    reqPayload = {
+      lane: 'image_pages',
+      fileName: prepared.fileName,
+      pages: (prepared.encodedPages || []).slice(0, 3),
+    };
+  } else {
+    reqPayload = {
+      lane: 'text',
+      fileName: prepared.fileName,
+      text: prepared.text,
+    };
+  }
+
+  let outcome = await postJsonWithRetry(
+    '/api/parse-calendar',
+    reqPayload,
+    'Calendar',
+    onProgress,
+    retryDelayMs
+  );
+
+  if (!outcome.ok && outcome.status === 503 && outcome.data?.code === 'MISSING_API_KEY') {
+    return buildFallbackCalendarFromText(prepared);
+  }
+
+  if (!outcome.ok) {
+    throw new VisionApiError(
+      formatAiErrorMessage('Calendar', outcome.status, outcome.data?.error, outcome.data?.code),
+      {
+        status: outcome.status,
+        code: outcome.data?.code || 'GEMINI_API_ERROR',
+        laneUsed: laneToUse,
+      }
+    );
+  }
+
+  let normalized = normalizeCalendarResponsePayload(outcome.data, laneToUse);
+
+  // Automatic upgrade to Lane 2 Native PDF if Lane 1 text missed semester dates or Working Saturdays
+  const needsVisualCalendarRetry =
+    laneToUse === 'text' &&
+    Boolean(prepared.nativePdfFallbackBase64) &&
+    (!normalized.semesterStart ||
+      !normalized.lastTeachingDate ||
+      normalized.dayOverrides.length === 0);
+
+  if (needsVisualCalendarRetry) {
+    onProgress?.('Retrying Academic Calendar with Native PDF Vision for visual grid & Working Saturdays…');
+    try {
+      const nativeOutcome = await postJsonWithRetry(
+        '/api/parse-calendar',
+        {
+          lane: 'native_pdf',
+          fileName: prepared.fileName,
+          pdfBase64: prepared.nativePdfFallbackBase64,
+          mimeType: 'application/pdf',
+          text: prepared.text || '',
+        },
+        'Calendar (Native PDF)',
+        onProgress,
+        retryDelayMs
+      );
+      if (nativeOutcome.ok) {
+        const nativeNorm = normalizeCalendarResponsePayload(nativeOutcome.data, 'native_pdf');
+        const origRichness =
+          (normalized.semesterStart ? 1 : 0) +
+          (normalized.lastTeachingDate ? 1 : 0) +
+          normalized.holidays.length +
+          normalized.dayOverrides.length * 2;
+        const nativeRichness =
+          (nativeNorm.semesterStart ? 1 : 0) +
+          (nativeNorm.lastTeachingDate ? 1 : 0) +
+          nativeNorm.holidays.length +
+          nativeNorm.dayOverrides.length * 2;
+        if (nativeRichness >= origRichness) {
+          normalized = nativeNorm;
+        }
+      }
+    } catch {
+      // Keep original Lane 1 calendar result cleanly if retry encounters transient error
+    }
+  }
+
+  return normalized;
+}
+
+/**
+ * Execute Timetable extraction across Lane 1 ('text'), Lane 2 ('native_pdf'), or Lane 3 ('image_pages').
+ */
+async function analyzeTimetablePayload({
   preparedTimetable,
+  selectedTimetablePages = null,
   section = '',
   practicalBatch = '',
   tutorialBatch = '',
   onProgress = null,
   retryDelayMs = CLIENT_RETRY_DELAY_MS,
 }) {
-  let res;
-  let data = {};
+  const lane = preparedTimetable.lane || 'text';
 
-  for (let attempt = 0; attempt < 2; attempt += 1) {
-    try {
-      res = await fetch('/api/parse-timetable', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          text: preparedTimetable.text,
-          fileName: preparedTimetable.fileName,
-          section: section.trim(),
-          practicalBatch: practicalBatch.trim(),
-          tutorialBatch: tutorialBatch.trim(),
-        }),
-      });
-      data = await res.json().catch(() => ({}));
-      if (res.ok || (res.status === 503 && data?.code === 'MISSING_API_KEY')) break;
-      if (attempt === 0 && (res.status === 429 || res.status === 503 || res.status === 504)) {
-        onProgress?.('Timetable parser busy — retrying with backup model…');
-        await sleepClient(retryDelayMs);
-        continue;
-      }
-      break;
-    } catch (networkErr) {
-      if (attempt === 0) {
-        onProgress?.('Timetable request timed out — retrying…');
-        await sleepClient(retryDelayMs);
-        continue;
-      }
+  // Lane 1 (Text-First: untouched fast single API call) & Lane 2 (Native PDF single API call)
+  if (lane === 'text' || lane === 'native_pdf') {
+    const reqBody =
+      lane === 'native_pdf'
+        ? {
+            lane: 'native_pdf',
+            fileName: preparedTimetable.fileName,
+            pdfBase64: preparedTimetable.pdfBase64,
+            mimeType: 'application/pdf',
+            text: preparedTimetable.text || '',
+            section: section.trim(),
+            practicalBatch: practicalBatch.trim(),
+            tutorialBatch: tutorialBatch.trim(),
+          }
+        : {
+            lane: 'text',
+            fileName: preparedTimetable.fileName,
+            text: preparedTimetable.text,
+            section: section.trim(),
+            practicalBatch: practicalBatch.trim(),
+            tutorialBatch: tutorialBatch.trim(),
+          };
+
+    const outcome = await postJsonWithRetry(
+      '/api/parse-timetable',
+      reqBody,
+      'Timetable',
+      onProgress,
+      retryDelayMs
+    );
+
+    if (!outcome.ok && outcome.status === 503 && outcome.data?.code === 'MISSING_API_KEY') {
+      return { missingKey: true };
+    }
+    if (!outcome.ok) {
       throw new VisionApiError(
-        `Text AI Timetable network error: ${networkErr?.message || 'Request failed or timed out.'}`,
-        { status: 0, code: 'NETWORK_ERROR', canFallbackLocal: Boolean(preparedTimetable.text) }
+        formatAiErrorMessage('Timetable', outcome.status, outcome.data?.error, outcome.data?.code),
+        {
+          status: outcome.status,
+          code: outcome.data?.code || 'GEMINI_API_ERROR',
+          canFallbackLocal: Boolean(preparedTimetable.text),
+          laneUsed: lane,
+        }
       );
     }
+
+    return { missingKey: false, laneUsed: lane, data: outcome.data, failedPages: [] };
   }
 
-  if (res.status === 503 && data?.code === 'MISSING_API_KEY') {
+  // Lane 3 (Compressed Image Fallback: screenshots or oversized scanned PDFs with concurrency=2)
+  const allEncoded = preparedTimetable.encodedPages || [];
+  const chosenPages =
+    selectedTimetablePages && selectedTimetablePages.length > 0
+      ? allEncoded.filter((p) => selectedTimetablePages.includes(p.pageNumber))
+      : allEncoded;
+
+  if (chosenPages.length === 0) {
+    throw new Error('Select at least 1 timetable page to analyze.');
+  }
+
+  const pageResults = [];
+  const failedPages = [];
+  let cursor = 0;
+  let abortedMissingKey = false;
+  let completed = 0;
+
+  onProgress?.(`Analyzing ${chosenPages.length} image page(s)…`);
+
+  const runWorker = async () => {
+    while (cursor < chosenPages.length && !abortedMissingKey) {
+      const idx = cursor;
+      cursor += 1;
+      const p = chosenPages[idx];
+      try {
+        const outcome = await postJsonWithRetry(
+          '/api/parse-timetable',
+          {
+            lane: 'image',
+            fileName: preparedTimetable.fileName,
+            pages: [p],
+            section: section.trim(),
+            practicalBatch: practicalBatch.trim(),
+            tutorialBatch: tutorialBatch.trim(),
+          },
+          `Page ${p.pageNumber}`,
+          onProgress,
+          retryDelayMs
+        );
+        if (!outcome.ok && outcome.status === 503 && outcome.data?.code === 'MISSING_API_KEY') {
+          abortedMissingKey = true;
+          return;
+        }
+        if (outcome.ok) {
+          pageResults.push({ pageNumber: p.pageNumber, data: outcome.data });
+          completed += 1;
+          onProgress?.(`Analyzed ${completed} of ${chosenPages.length} pages…`);
+        } else {
+          failedPages.push({
+            pageNumber: p.pageNumber,
+            error: formatAiErrorMessage(
+              `Page ${p.pageNumber}`,
+              outcome.status,
+              outcome.data?.error,
+              outcome.data?.code
+            ),
+            status: outcome.status,
+            code: outcome.data?.code,
+          });
+        }
+      } catch (err) {
+        failedPages.push({
+          pageNumber: p.pageNumber,
+          error: err?.message || `Failed to scan Page ${p.pageNumber}`,
+          status: err?.status || 0,
+          code: err?.code || 'NETWORK_ERROR',
+        });
+      }
+    }
+  };
+
+  const workers = Math.max(1, Math.min(LANE3_CONCURRENCY, chosenPages.length));
+  await Promise.all(Array.from({ length: workers }, () => runWorker()));
+
+  if (abortedMissingKey) {
     return { missingKey: true };
   }
 
-  if (!res.ok) {
-    throw new VisionApiError(
-      formatTextAiErrorMessage('Timetable', res.status, data?.error, data?.code),
-      {
-        status: res.status,
-        code: data?.code || 'GEMINI_API_ERROR',
-        canFallbackLocal: Boolean(preparedTimetable.text),
-      }
-    );
+  if (pageResults.length === 0 && failedPages.length > 0) {
+    throw new VisionApiError(failedPages[0].error, {
+      status: failedPages[0].status,
+      code: failedPages[0].code,
+      canFallbackLocal: Boolean(preparedTimetable.text),
+      laneUsed: 'image_pages',
+    });
   }
 
-  return { missingKey: false, data };
+  // Merge multi-page image results cleanly
+  const merged = {
+    detectedFormat: 'screenshot',
+    semesterStart: null,
+    semesterEnd: null,
+    lunchWindow: null,
+    detectedBatchesOrSections: [],
+    subjects: [],
+    courseCatalog: [],
+    expectedManifest: [],
+    entries: [],
+    warnings: [],
+    modelUsed: null,
+    verification: {
+      passedChecks: 0,
+      autoFixes: [],
+      warnings: [],
+      repaired: false,
+      laneUsed: 'image_pages',
+      modelUsed: null,
+    },
+  };
+  const models = new Set();
+  const autoFixes = new Set();
+
+  pageResults.forEach(({ data }) => {
+    if (!data) return;
+    if (data.modelUsed) models.add(data.modelUsed);
+    if (!merged.semesterStart && data.semesterStart) merged.semesterStart = data.semesterStart;
+    if (!merged.semesterEnd && data.semesterEnd) merged.semesterEnd = data.semesterEnd;
+    if (!merged.lunchWindow && data.lunchWindow) merged.lunchWindow = data.lunchWindow;
+    if (Array.isArray(data.detectedBatchesOrSections)) {
+      merged.detectedBatchesOrSections.push(...data.detectedBatchesOrSections);
+    }
+    if (Array.isArray(data.subjects)) merged.subjects.push(...data.subjects);
+    if (Array.isArray(data.courseCatalog)) merged.courseCatalog.push(...data.courseCatalog);
+    if (Array.isArray(data.expectedManifest)) merged.expectedManifest.push(...data.expectedManifest);
+    if (Array.isArray(data.entries)) merged.entries.push(...data.entries);
+    if (Array.isArray(data.warnings)) merged.warnings.push(...data.warnings);
+    if (data.verification) {
+      merged.verification.passedChecks = Math.max(
+        merged.verification.passedChecks,
+        data.verification.passedChecks || 0
+      );
+      if (data.verification.repaired) merged.verification.repaired = true;
+      (data.verification.autoFixes || []).forEach((f) => autoFixes.add(f));
+    }
+  });
+
+  merged.detectedBatchesOrSections = Array.from(new Set(merged.detectedBatchesOrSections));
+  merged.modelUsed = [...models].join(', ');
+  merged.verification.autoFixes = [...autoFixes];
+  merged.verification.modelUsed = merged.modelUsed;
+
+  return { missingKey: false, laneUsed: 'image_pages', data: merged, failedPages };
 }
 
 /**
- * Minimal local plain-text line fallback when GEMINI_API_KEY is not configured.
+ * One-click Lane 3 partial failure page retry.
  */
+export async function retrySingleTimetablePage({
+  preparedTimetable,
+  pageNumber,
+  rawImportData,
+  section = '',
+  practicalBatch = '',
+  tutorialBatch = '',
+  countTutorialsWithLectures = false,
+  onProgress = null,
+  retryDelayMs = CLIENT_RETRY_DELAY_MS,
+}) {
+  if (!preparedTimetable || !rawImportData) {
+    throw new Error('Missing prepared timetable or cached import state.');
+  }
+  let targetPage = preparedTimetable.encodedPages?.find((p) => p.pageNumber === pageNumber);
+  if (!targetPage && preparedTimetable.preparedUpload) {
+    const [encoded] = await encodeSelectedPagesForVision(
+      preparedTimetable.preparedUpload,
+      [pageNumber],
+      { maxDim: IMAGE_FALLBACK_MAX_DIM, quality: IMAGE_FALLBACK_QUALITY, maxPages: 1 }
+    );
+    targetPage = encoded;
+  }
+  if (!targetPage) {
+    throw new Error(`Could not locate image for Page ${pageNumber}.`);
+  }
+
+  onProgress?.(`Retrying Page ${pageNumber}…`);
+  const outcome = await postJsonWithRetry(
+    '/api/parse-timetable',
+    {
+      lane: 'image',
+      fileName: preparedTimetable.fileName,
+      pages: [targetPage],
+      section: section.trim(),
+      practicalBatch: practicalBatch.trim(),
+      tutorialBatch: tutorialBatch.trim(),
+    },
+    `Page ${pageNumber}`,
+    onProgress,
+    retryDelayMs
+  );
+
+  if (!outcome.ok) {
+    throw new VisionApiError(
+      formatAiErrorMessage(`Page ${pageNumber}`, outcome.status, outcome.data?.error, outcome.data?.code),
+      { status: outcome.status, code: outcome.data?.code }
+    );
+  }
+
+  const data = outcome.data || {};
+  const nextLunchWindow =
+    rawImportData.lunchWindow ||
+    (data.lunchWindow?.startTime && data.lunchWindow?.endTime ? data.lunchWindow : null);
+  const nextCatalog = [
+    ...(rawImportData.courseCatalog || []),
+    ...(Array.isArray(data.courseCatalog) ? data.courseCatalog : []),
+  ];
+  const nextManifest = deduplicateManifestItems([
+    ...(rawImportData.expectedManifest || []),
+    ...(Array.isArray(data.expectedManifest) ? data.expectedManifest : []),
+  ]);
+  const nextSubjects = [
+    ...(rawImportData.subjects || []),
+    ...(Array.isArray(data.subjects) ? data.subjects : []),
+  ];
+  const mergedEntries = reconcileAndDedupeEntries(
+    [
+      ...(rawImportData.allEntries || []),
+      ...(Array.isArray(data.entries) ? data.entries : []),
+    ],
+    nextLunchWindow
+  );
+
+  const { enrichedSubjects, enrichedEntries } = enrichCatalogAndManifestNames(
+    nextSubjects,
+    mergedEntries,
+    nextCatalog,
+    nextManifest
+  );
+
+  const nextBatches = Array.from(
+    new Set([
+      ...(rawImportData.detectedBatchesOrSections || []),
+      ...(Array.isArray(data.detectedBatchesOrSections)
+        ? data.detectedBatchesOrSections
+        : []),
+    ])
+  ).filter(Boolean);
+
+  const nextModels = Array.from(
+    new Set([
+      ...(rawImportData.modelsUsed || []),
+      ...(data.modelUsed ? [data.modelUsed] : []),
+    ])
+  );
+
+  const nextRawImportData = {
+    ...rawImportData,
+    lunchWindow: nextLunchWindow,
+    subjects: enrichedSubjects,
+    courseCatalog: nextCatalog,
+    expectedManifest: nextManifest,
+    allEntries: enrichedEntries,
+    detectedBatchesOrSections: nextBatches,
+    modelsUsed: nextModels,
+    failedPages: (rawImportData.failedPages || []).filter(
+      (fp) => fp.pageNumber !== pageNumber
+    ),
+  };
+
+  return rebuildImportedSchedule(nextRawImportData, {
+    practicalBatch,
+    tutorialBatch,
+    countTutorialsWithLectures,
+  });
+}
+
 export function runLocalDualFallback({
   preparedCalendar = null,
   preparedTimetable,
   countTutorialsWithLectures = false,
-  note = 'Used local plain-text fallback parser (configure the server Gemini key for full AI extraction).',
+  note = 'Used local plain-text fallback parser (configure the server AI key for full extraction).',
 }) {
   if (preparedTimetable?.rawPdfPages?.some((p) => p.tokens?.length > 0)) {
     const localResult = detectTimetableFromPages(preparedTimetable.rawPdfPages, {
@@ -1024,7 +1401,7 @@ export function runLocalDualFallback({
 
   if (parsedEntries.length === 0) {
     throw new Error(
-      'Local text fallback could not parse lines without a server API key configured. Format lines as "Mon | 09:00-09:55 | CSLA102 Lecture" or configure the server key.'
+      'Local text fallback could not parse lines without a server Gemini API key configured. Format lines as "Mon | 09:00-09:55 | CSLA102 Lecture".'
     );
   }
 
@@ -1050,12 +1427,15 @@ export function runLocalDualFallback({
 }
 
 /**
- * Single-Pass Text-First Dual Importer:
- * Runs 1 call for Timetable text + (optional) 1 concurrent call for Academic Calendar text.
+ * Orchestrates the 4-Layer Self-Verifying Extraction Pipeline across Text, Native PDF, and Image lanes.
+ * Calendar errors or empty extractions are captured in `calendarDiagnostics` (never swallowed silently).
  */
 export async function analyzeDualImport({
   preparedCalendar = null,
-  preparedTimetable,
+  calendarPastedText = '',
+  preparedTimetable = null,
+  timetablePastedText = '',
+  selectedTimetablePages = null,
   section = '',
   practicalBatch = '',
   tutorialBatch = '',
@@ -1063,41 +1443,65 @@ export async function analyzeDualImport({
   onProgress = null,
   retryDelayMs = CLIENT_RETRY_DELAY_MS,
 }) {
-  const resolvedTimetable = await resolveTextDocument(preparedTimetable, 'Weekly Timetable');
-  if (!resolvedTimetable || !resolvedTimetable.text) {
-    throw new Error('Please upload a file (.txt, .md, .csv, .pdf) or paste your Weekly Timetable text.');
-  }
-  if (resolvedTimetable.isScannedPdf) {
-    throw new VisionApiError(resolvedTimetable.scannedMessage || SCANNED_PDF_NOTICE, {
-      status: 422,
-      code: 'SCANNED_PDF',
-      canFallbackLocal: false,
-    });
+  const resolvedTimetable = await resolveNormalizedPayload(
+    preparedTimetable || timetablePastedText,
+    'Weekly Timetable',
+    'timetable'
+  );
+  if (!resolvedTimetable) {
+    throw new Error(
+      'Please upload a Timetable (.pdf, .txt, .md, .csv, screenshot) or paste your schedule text.'
+    );
   }
 
-  const resolvedCalendar = preparedCalendar
-    ? await resolveTextDocument(preparedCalendar, 'Academic Calendar')
-    : null;
-  if (resolvedCalendar?.isScannedPdf) {
-    throw new VisionApiError(resolvedCalendar.scannedMessage || SCANNED_PDF_NOTICE, {
-      status: 422,
-      code: 'SCANNED_PDF',
-      canFallbackLocal: false,
-    });
-  }
+  const resolvedCalendar =
+    preparedCalendar || calendarPastedText?.trim()
+      ? await resolveNormalizedPayload(
+          preparedCalendar || calendarPastedText,
+          'Academic Calendar',
+          'calendar'
+        )
+      : null;
 
   onProgress?.(
     resolvedCalendar
-      ? 'Extracting Academic Calendar & Timetable schedule…'
-      : 'Extracting schedule & verifying batches…'
+      ? `Running ${resolvedCalendar.lane === 'native_pdf' ? 'Native PDF' : 'Text'} Calendar + ${
+          resolvedTimetable.lane === 'native_pdf'
+            ? 'Native PDF'
+            : resolvedTimetable.lane === 'image_pages'
+            ? 'Vision Image'
+            : 'Text AI'
+        } Timetable…`
+      : `Extracting schedule via ${
+          resolvedTimetable.lane === 'native_pdf'
+            ? 'Native PDF Vision'
+            : resolvedTimetable.lane === 'image_pages'
+            ? 'Compressed Image Vision'
+            : 'Single-Pass Text AI'
+        }…`
   );
 
+  let calendarDiagnostics = null;
+  const calendarPromise = resolvedCalendar
+    ? analyzeAcademicCalendar(resolvedCalendar, null, { retryDelayMs }).catch((err) => {
+        calendarDiagnostics = {
+          hasError: true,
+          errorMessage: err?.message || 'Academic Calendar extraction failed.',
+          laneUsed: err?.laneUsed || resolvedCalendar.lane,
+          modelUsed: err?.modelUsed || null,
+          canRetryNativeVision: Boolean(
+            resolvedCalendar.pdfBase64 || resolvedCalendar.nativePdfFallbackBase64
+          ),
+        };
+        return null;
+      })
+    : Promise.resolve(null);
+
   const [calendarResult, timetableOutcome] = await Promise.all([
-    resolvedCalendar
-      ? analyzeAcademicCalendar(resolvedCalendar, null, { retryDelayMs })
-      : Promise.resolve(null),
-    analyzeTimetableTextSinglePass({
+    calendarPromise,
+    analyzeTimetablePayload({
       preparedTimetable: resolvedTimetable,
+      selectedTimetablePages,
       section,
       practicalBatch,
       tutorialBatch,
@@ -1114,18 +1518,52 @@ export async function analyzeDualImport({
     });
   }
 
+  // Flag empty calendar extraction cleanly instead of silently ignoring
+  if (
+    resolvedCalendar &&
+    calendarResult &&
+    !calendarDiagnostics &&
+    !calendarResult.semesterStart &&
+    !calendarResult.lastTeachingDate &&
+    (calendarResult.holidays?.length || 0) === 0 &&
+    (calendarResult.dayOverrides?.length || 0) === 0
+  ) {
+    calendarDiagnostics = {
+      hasError: true,
+      errorMessage:
+        'Calendar was processed, but 0 semester dates, holidays, or Working Saturdays were detected.',
+      laneUsed: calendarResult.laneUsed || resolvedCalendar.lane,
+      modelUsed: calendarResult.modelUsed || null,
+      canRetryNativeVision: Boolean(
+        resolvedCalendar.pdfBase64 || resolvedCalendar.nativePdfFallbackBase64
+      ),
+    };
+  } else if (calendarResult) {
+    calendarDiagnostics = {
+      hasError: false,
+      errorMessage: null,
+      laneUsed: calendarResult.laneUsed || resolvedCalendar?.lane || 'text',
+      modelUsed: calendarResult.modelUsed || null,
+      verification: calendarResult.verification || null,
+      canRetryNativeVision: Boolean(
+        resolvedCalendar?.pdfBase64 || resolvedCalendar?.nativePdfFallbackBase64
+      ),
+    };
+  }
+
   const data = timetableOutcome.data || {};
   const lunchWindow = data.lunchWindow?.startTime && data.lunchWindow?.endTime ? data.lunchWindow : null;
   const dedupedManifest = deduplicateManifestItems(data.expectedManifest || []);
   const allExpandedEntries = reconcileAndDedupeEntries(data.entries || [], lunchWindow);
 
-  if (allExpandedEntries.length === 0) {
+  if (allExpandedEntries.length === 0 && (!timetableOutcome.failedPages || timetableOutcome.failedPages.length === 0)) {
     throw new VisionApiError(
-      'Text AI scanned your document but found 0 Mon–Sat timetable sessions matching your section. Check your Section filter or extracted text and retry.',
+      'AI scanned your document but found 0 Mon–Sat timetable sessions matching your section. Check your Section filter or extracted text and retry.',
       {
         status: 200,
         code: 'NO_ENTRIES_MATCHED',
         canFallbackLocal: Boolean(resolvedTimetable.text),
+        laneUsed: timetableOutcome.laneUsed,
       }
     );
   }
@@ -1138,7 +1576,7 @@ export async function analyzeDualImport({
   );
 
   const semStart = calendarResult?.semesterStart || data.semesterStart || null;
-  const semEnd = calendarResult?.lastTeachingDate || data.semesterEnd || null;
+  const semEnd = calendarResult?.lastTeachingDate || calendarResult?.semesterEnd || data.semesterEnd || null;
 
   const examEvents = [];
   if (calendarResult?.examSlots?.length) {
@@ -1172,10 +1610,18 @@ export async function analyzeDualImport({
     new Set([data.modelUsed, calendarResult?.modelUsed].filter(Boolean))
   );
 
+  const laneLabel =
+    timetableOutcome.laneUsed === 'native_pdf'
+      ? 'Native PDF Vision'
+      : timetableOutcome.laneUsed === 'image_pages'
+      ? 'Vision Image'
+      : 'Text AI (Single-Pass)';
+
   const rawImportData = {
-    mode: 'text_ai',
-    strategy: 'Text AI (Single-Pass)',
-    detectedFormat: data.detectedFormat || 'text',
+    mode: timetableOutcome.laneUsed === 'text' ? 'text_ai' : 'vision_ai',
+    strategy: laneLabel,
+    laneUsed: timetableOutcome.laneUsed,
+    detectedFormat: data.detectedFormat || (timetableOutcome.laneUsed === 'text' ? 'text' : 'grid'),
     detectedBatchesOrSections: Array.isArray(data.detectedBatchesOrSections)
       ? data.detectedBatchesOrSections
       : [],
@@ -1186,9 +1632,11 @@ export async function analyzeDualImport({
     expectedManifest: dedupedManifest,
     allEntries: enrichedEntries,
     warnings: Array.from(new Set((data.warnings || []).filter(Boolean))),
-    failedPages: [],
+    failedPages: timetableOutcome.failedPages || [],
     modelsUsed,
-    extractedText: resolvedTimetable.text,
+    verification: data.verification || null,
+    calendarDiagnostics,
+    extractedText: resolvedTimetable.text || '',
     calendarExtractedText: resolvedCalendar?.text || '',
     calendar: calendarResult
       ? {

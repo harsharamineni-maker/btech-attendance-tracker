@@ -285,7 +285,7 @@ export default function OnboardingWizard({
                       Want to explore immediately?
                     </p>
                     <p className="text-xs text-[#4A5042] mt-1">
-                      Pre-load realistic B.Tech CSE courses or auto-extract your schedule from text, CSV, or a digital PDF.
+                      Pre-load realistic B.Tech CSE courses or auto-extract your schedule from PDFs, screenshots, text, or CSV.
                     </p>
                   </div>
                   <div className="flex flex-wrap items-center gap-2 shrink-0">
@@ -434,7 +434,7 @@ export default function OnboardingWizard({
               >
                 <div className="flex flex-wrap items-center justify-between gap-2 p-3.5 rounded-2xl bg-[#4F5D2F]/8 border border-[#4F5D2F]/20">
                   <p className="text-xs text-[#3A4620]">
-                    Have your timetable as text, CSV, or digital PDF? Auto-extract courses and weekly slots in one fast AI pass.
+                    Have a timetable or academic calendar as PDF, screenshot, text, or CSV? Auto-extract courses, holidays, and working Saturdays with AI verification.
                   </p>
                   <button
                     type="button"

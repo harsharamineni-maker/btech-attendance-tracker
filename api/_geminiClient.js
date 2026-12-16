@@ -1,24 +1,34 @@
 const DEFAULT_FAILOVER_CHAIN = [
   'gemini-3.8-flash',
-  'gemini-3.5-flash-lite',
   'gemini-4-hydrogen',
+  'gemini-3.5-flash-lite',
 ];
 
-const ATTEMPT_TIMEOUT_MS = 15000;
-const FAILOVER_DELAY_MS = 350;
+const TEXT_OR_IMAGE_TIMEOUT_MS = 16000;
+const NATIVE_PDF_TIMEOUT_MS = 24000;
+const FAILOVER_DELAY_MS = 500;
 const FINAL_RETRY_DELAY_MS = 900;
 
 function sleep(ms) {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
-export function getModelPriorityChain(preferredModel = process.env.GEMINI_MODEL) {
+export function getModelPriorityChain(
+  preferredModel = process.env.GEMINI_MODEL,
+  { preferOverride = null } = {}
+) {
+  const cleanOverride = String(preferOverride || '')
+    .trim()
+    .replace(/^["']|["']$/g, '');
   const cleanPref = String(preferredModel || '')
     .trim()
     .replace(/^["']|["']$/g, '');
-  const raw = cleanPref
-    ? [cleanPref, ...DEFAULT_FAILOVER_CHAIN]
-    : [...DEFAULT_FAILOVER_CHAIN];
+
+  const raw = [
+    ...(cleanOverride ? [cleanOverride] : []),
+    ...(cleanPref ? [cleanPref] : []),
+    ...DEFAULT_FAILOVER_CHAIN,
+  ];
   const deduped = [];
   raw.forEach((m) => {
     if (m && !deduped.includes(m)) deduped.push(m);
@@ -43,6 +53,38 @@ export function buildGenerationConfig(
     cfg.thinkingConfig = { thinkingLevel: 'low' };
   }
   return cfg;
+}
+
+/**
+ * Place inline_data (PDF or image) BEFORE text prompt per Gemini document best practices.
+ */
+export function buildDocumentUserParts({
+  inlineData = null,
+  inlineDataList = null,
+  textPrompt = '',
+} = {}) {
+  const parts = [];
+  const items = Array.isArray(inlineDataList)
+    ? inlineDataList
+    : inlineData
+    ? [inlineData]
+    : [];
+
+  items.forEach((item) => {
+    if (item?.data && item?.mimeType) {
+      parts.push({
+        inline_data: {
+          mime_type: item.mimeType,
+          data: item.data,
+        },
+      });
+    }
+  });
+
+  if (textPrompt) {
+    parts.push({ text: textPrompt });
+  }
+  return parts;
 }
 
 export function safeParseGeminiJson(text) {
@@ -128,9 +170,11 @@ async function attemptSingleModel({
 }
 
 /**
- * Call Gemini REST API with low-latency thinking, optional responseSchema (auto-falling back
- * once to JSON-only mode if schema triggers HTTP 400), per-attempt 15s timeout, immediate
- * abort on 401/403 key errors, and automatic failover across the model priority chain.
+ * Hardened Gemini REST caller:
+ * - Failover chain: GEMINI_MODEL || gemini-3.8-flash -> gemini-4-hydrogen -> gemini-3.5-flash-lite
+ * - Automatic 400 responseSchema fallback to JSON-only mode on the same model
+ * - Per-attempt AbortController timeout (16s text/image, 24s native PDF)
+ * - Short jitter backoff (500ms) on 429/500/502/503/504/timeout + immediate abort on 401/403
  */
 export async function callGeminiWithFailover({
   apiKey,
@@ -138,12 +182,16 @@ export async function callGeminiWithFailover({
   systemInstruction,
   maxOutputTokens = 16384,
   responseSchema = null,
+  preferModel = null,
+  isNativePdf = false,
   logTag = 'gemini',
-  timeoutMs = ATTEMPT_TIMEOUT_MS,
+  timeoutMs = isNativePdf ? NATIVE_PDF_TIMEOUT_MS : TEXT_OR_IMAGE_TIMEOUT_MS,
   failoverDelayMs = FAILOVER_DELAY_MS,
   finalRetryDelayMs = FINAL_RETRY_DELAY_MS,
 }) {
-  const chain = getModelPriorityChain();
+  const chain = getModelPriorityChain(process.env.GEMINI_MODEL, {
+    preferOverride: preferModel,
+  });
   let lastResult = null;
   let sawRetryableOutage = false;
 
@@ -200,7 +248,7 @@ export async function callGeminiWithFailover({
         `[${logTag}] ${modelName} returned ${result.status}; failing over to ${chain[i + 1]}…`
       );
       if (failoverDelayMs > 0) {
-        const jitter = Math.floor(Math.random() * 120);
+        const jitter = Math.floor(Math.random() * 140);
         await sleep(failoverDelayMs + jitter);
       }
     }

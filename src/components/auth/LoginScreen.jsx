@@ -27,8 +27,8 @@ const FEATURES = [
   },
   {
     icon: FileUp,
-    title: 'Fast Text & Digital-PDF Timetable Importer',
-    desc: 'Reads .txt, .csv, .md, pasted text, and digital PDF timetables + Academic Calendars in one pass.',
+    title: 'Self-Verifying AI Timetable & Calendar Importer',
+    desc: 'Reads digital PDFs, flattened Academic Calendars, scanned PDFs, screenshots, and .txt/.csv/pasted text with deterministic validation.',
   },
   {
     icon: CalendarClock,

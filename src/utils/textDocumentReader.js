@@ -1,32 +1,59 @@
 import * as pdfjsLib from 'pdfjs-dist';
 import pdfWorkerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url';
+import {
+  encodeSelectedPagesForVision,
+  prepareTimetableUpload,
+} from './pdfTimetableDetector';
 
 pdfjsLib.GlobalWorkerOptions.workerSrc = pdfWorkerUrl;
 
 export const SCANNED_PDF_NOTICE =
-  'This PDF appears to be a scanned image without selectable text. Right now the importer is tuned for text files (.txt, .csv, .md), pasted text, or digital PDFs — copy/paste the text or upload a text-based file.';
+  'This PDF appears to be a scanned or flattened document without selectable text. Routing through Native PDF / Vision pipeline automatically.';
 
 const TEXT_EXTENSIONS = /\.(txt|md|csv|tsv|json)$/i;
+const IMAGE_EXTENSIONS = /\.(png|jpe?g|webp)$/i;
 const PDF_EXTENSION = /\.pdf$/i;
 
+const DEFAULT_NATIVE_PDF_LIMIT = 3.0 * 1024 * 1024;
+const LARGE_NATIVE_PDF_LIMIT = 12.0 * 1024 * 1024;
+
+export const IMAGE_FALLBACK_MAX_DIM = 1450;
+export const IMAGE_FALLBACK_QUALITY = 0.78;
+
+export function getNativePdfSizeLimit() {
+  const isLarge =
+    typeof import.meta !== 'undefined' &&
+    import.meta.env?.VITE_VERCEL_LARGE_BODY === 'true';
+  return isLarge ? LARGE_NATIVE_PDF_LIMIT : DEFAULT_NATIVE_PDF_LIMIT;
+}
+
 export function isSupportedTextOrPdfFile(file) {
+  return isSupportedImportFile(file);
+}
+
+export function isSupportedImportFile(file) {
   if (!file) return false;
   const name = String(file.name || '').toLowerCase();
   const type = String(file.type || '').toLowerCase();
   return (
     type === 'application/pdf' ||
     type.startsWith('text/') ||
+    type.startsWith('image/') ||
     type === 'application/json' ||
     type === 'application/csv' ||
     PDF_EXTENSION.test(name) ||
-    TEXT_EXTENSIONS.test(name)
+    TEXT_EXTENSIONS.test(name) ||
+    IMAGE_EXTENSIONS.test(name)
   );
 }
 
-/**
- * Normalize raw UTF-8 text: convert CRLF/CR to LF and collapse excessive blank lines
- * while preserving tabs, pipes, commas, and spacing within lines.
- */
+export function isImageFile(file) {
+  if (!file) return false;
+  const name = String(file.name || '').toLowerCase();
+  const type = String(file.type || '').toLowerCase();
+  return type.startsWith('image/') || IMAGE_EXTENSIONS.test(name);
+}
+
 export function normalizePlainText(raw) {
   return String(raw || '')
     .replace(/\uFEFF/g, '')
@@ -59,7 +86,6 @@ export function reconstructRowsFromPdfItems(
 
   if (positioned.length === 0) return [];
 
-  // Sort top-to-bottom (descending Y), then left-to-right (ascending X)
   positioned.sort((a, b) => {
     if (Math.abs(b.y - a.y) > yTolerance) return b.y - a.y;
     return a.x - b.x;
@@ -85,7 +111,6 @@ export function reconstructRowsFromPdfItems(
     }
   }
 
-  // Re-sort rows strictly descending by final avgY
   rows.sort((a, b) => b.avgY - a.avgY);
 
   return rows.map((row) => {
@@ -113,16 +138,12 @@ function countMeaningfulChars(text) {
   return String(text || '').replace(/\s+/g, '').length;
 }
 
-/**
- * Evaluate whether extracted PDF pages lack a real selectable text layer (scanned PDF).
- */
 export function evaluateScannedPdf(pages = []) {
   if (!Array.isArray(pages) || pages.length === 0) return true;
   const totalMeaningful = pages.reduce((sum, p) => sum + (p.meaningfulChars || 0), 0);
   const avgPerPage = totalMeaningful / pages.length;
   if (avgPerPage < 40) return true;
 
-  // Guard against CamScanner-only watermark pages or single-character garbage
   const combined = pages.map((p) => p.text || '').join('\n');
   const strippedScanner = combined
     .replace(/scanned\s+(?:with|by)\s+camscanner/gi, '')
@@ -133,9 +154,30 @@ export function evaluateScannedPdf(pages = []) {
   return usablePages === 0;
 }
 
-async function readPdfFileAsStructuredText(file) {
-  const arrayBuffer = await file.arrayBuffer();
-  const pdf = await pdfjsLib.getDocument({ data: arrayBuffer }).promise;
+export function hasCalendarStructure(text = '') {
+  const s = String(text || '');
+  const hasMonth =
+    /\b(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|jul(?:y)?|aug(?:ust)?|sep(?:t|tember)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\b/i.test(
+      s
+    );
+  const hasCalendarTerms =
+    /\b(?:holiday|commencement|teaching|instruction|semester|mid-?sem|end-?sem|saturday|academic\s*calendar)\b/i.test(
+      s
+    );
+  return hasMonth && hasCalendarTerms;
+}
+
+export function bytesToBase64(uint8) {
+  let binary = '';
+  const chunkSize = 0x8000;
+  for (let i = 0; i < uint8.length; i += chunkSize) {
+    binary += String.fromCharCode(...uint8.subarray(i, i + chunkSize));
+  }
+  return btoa(binary);
+}
+
+async function readPdfStructuredPages(uint8Bytes) {
+  const pdf = await pdfjsLib.getDocument({ data: uint8Bytes.slice() }).promise;
   const totalPages = pdf.numPages || 0;
   const pages = [];
   const pageBlocks = [];
@@ -157,75 +199,257 @@ async function readPdfFileAsStructuredText(file) {
   }
 
   const fullText = pageBlocks.join('\n\n').trim();
-  const isScannedPdf = evaluateScannedPdf(pages);
+  const totalMeaningful = pages.reduce((sum, p) => sum + (p.meaningfulChars || 0), 0);
+  const avgCharsPerPage = totalPages > 0 ? Math.round(totalMeaningful / totalPages) : 0;
 
   return {
-    kind: 'pdf',
-    fileName: file.name || 'document.pdf',
-    text: fullText,
     totalPages,
     pages,
-    isScannedPdf,
-    scannedMessage: isScannedPdf ? SCANNED_PDF_NOTICE : null,
+    text: fullText,
     charCount: fullText.length,
-    meaningfulChars: countMeaningfulChars(fullText),
+    meaningfulChars: totalMeaningful,
+    avgCharsPerPage,
+    isScannedPdf: evaluateScannedPdf(pages),
   };
 }
 
 /**
- * Universal Text & Digital-PDF Document Reader.
- * Handles pasted strings, .txt, .md, .csv, .tsv, .json, and text-selectable .pdf files.
+ * Layer 1 — Smart 3-Lane Client Document Router.
+ * Routes any input (pasted string, .txt/.md/.csv/.tsv, digital .pdf, flattened/scanned .pdf, or image)
+ * into Lane 1 ('text'), Lane 2 ('native_pdf'), or Lane 3 ('image_pages').
+ *
+ * GUARDRAIL: Timetable PDFs with avgCharsPerPage >= 40 and text files stay strictly on Lane 1 ('text').
  */
-export async function readTextSource(fileOrString, { label = 'Pasted Text' } = {}) {
-  if (typeof fileOrString === 'string') {
-    const text = normalizePlainText(fileOrString);
-    const meaningfulChars = countMeaningfulChars(text);
-    return {
-      kind: 'pasted',
-      fileName: label,
-      text,
-      totalPages: 1,
-      pages: [{ pageNumber: 1, text, meaningfulChars }],
-      isScannedPdf: false,
-      scannedMessage: null,
-      charCount: text.length,
-      meaningfulChars,
-    };
+export async function prepareDocumentPayload(
+  file = null,
+  pastedText = '',
+  kind = 'timetable',
+  { nativePdfMaxBytes = getNativePdfSizeLimit() } = {}
+) {
+  const cleanPasted = normalizePlainText(pastedText || '');
+  if (!file && !cleanPasted) {
+    return null;
   }
 
-  const file = fileOrString;
-  if (!file || typeof file.text !== 'function') {
-    throw new Error('Unsupported document input. Provide a file or pasted text.');
+  // Direct pasted text -> Lane 1 ('text')
+  if (!file && cleanPasted) {
+    const meaningfulChars = countMeaningfulChars(cleanPasted);
+    return {
+      lane: 'text',
+      documentKind: kind,
+      kind: 'pasted',
+      fileName: kind === 'calendar' ? 'Pasted Academic Calendar' : 'Pasted Timetable',
+      text: cleanPasted,
+      totalPages: 1,
+      pages: [{ pageNumber: 1, text: cleanPasted, meaningfulChars }],
+      avgCharsPerPage: meaningfulChars,
+      charCount: cleanPasted.length,
+      meaningfulChars,
+      isScannedPdf: false,
+      rawSizeBytes: cleanPasted.length,
+    };
   }
 
   const name = String(file.name || '').toLowerCase();
   const type = String(file.type || '').toLowerCase();
 
-  if (type === 'application/pdf' || PDF_EXTENSION.test(name)) {
-    return readPdfFileAsStructuredText(file);
-  }
-
-  if (!isSupportedTextOrPdfFile(file)) {
+  if (!isSupportedImportFile(file)) {
     throw new Error(
-      'Unsupported file format. Upload a .txt, .md, .csv, .tsv, or digital .pdf file, or paste your schedule text directly.'
+      'Unsupported format. Use .pdf, .txt, .md, .csv, .tsv, .png, .jpg, or .webp — or paste text directly.'
     );
   }
 
-  const rawText = await file.text();
-  const text = normalizePlainText(rawText);
-  const meaningfulChars = countMeaningfulChars(text);
+  // Uploaded image screenshot -> Lane 3 ('image_pages')
+  if (isImageFile(file)) {
+    const preparedImg = await prepareTimetableUpload(file);
+    const encodedPages = await encodeSelectedPagesForVision(preparedImg, [1], {
+      maxDim: IMAGE_FALLBACK_MAX_DIM,
+      quality: IMAGE_FALLBACK_QUALITY,
+      maxPages: 1,
+    });
+    return {
+      lane: 'image_pages',
+      documentKind: kind,
+      kind: 'image',
+      fileName: file.name || `${kind}-screenshot.jpg`,
+      totalPages: 1,
+      pages: preparedImg.pages,
+      encodedPages,
+      avgCharsPerPage: 0,
+      charCount: 0,
+      meaningfulChars: 0,
+      isScannedPdf: true,
+      rawSizeBytes: file.size || 0,
+      preparedUpload: preparedImg,
+    };
+  }
+
+  // Plain text files (.txt, .md, .csv, .tsv, .json) -> Lane 1 ('text')
+  if (type.startsWith('text/') || TEXT_EXTENSIONS.test(name) || type === 'application/json' || type === 'application/csv') {
+    const rawText = await file.text();
+    const text = normalizePlainText(rawText);
+    const meaningfulChars = countMeaningfulChars(text);
+    return {
+      lane: 'text',
+      documentKind: kind,
+      kind: 'text',
+      fileName: file.name || 'schedule.txt',
+      text,
+      totalPages: 1,
+      pages: [{ pageNumber: 1, text, meaningfulChars }],
+      avgCharsPerPage: meaningfulChars,
+      charCount: text.length,
+      meaningfulChars,
+      isScannedPdf: false,
+      rawSizeBytes: file.size || text.length,
+    };
+  }
+
+  // PDF input: inspect selectable text metrics + file size budget
+  const buffer = await file.arrayBuffer();
+  const pdfBytes = new Uint8Array(buffer);
+  const rawSizeBytes = pdfBytes.byteLength;
+  const pdfStats = await readPdfStructuredPages(pdfBytes);
+  const fitsNativePdfBudget = rawSizeBytes <= nativePdfMaxBytes;
+
+  // Lane 1 Guardrail for Timetable: avgCharsPerPage >= 40 stays strictly on Text-First path!
+  if (kind === 'timetable' && pdfStats.avgCharsPerPage >= 40) {
+    const base64Fallback = fitsNativePdfBudget ? bytesToBase64(pdfBytes) : null;
+    return {
+      lane: 'text',
+      documentKind: kind,
+      kind: 'pdf',
+      fileName: file.name || 'timetable.pdf',
+      text: pdfStats.text,
+      totalPages: pdfStats.totalPages,
+      pages: pdfStats.pages,
+      avgCharsPerPage: pdfStats.avgCharsPerPage,
+      charCount: pdfStats.charCount,
+      meaningfulChars: pdfStats.meaningfulChars,
+      isScannedPdf: false,
+      rawSizeBytes,
+      nativePdfFallbackBase64: base64Fallback,
+    };
+  }
+
+  // Calendar PDFs:
+  // If >= 80 chars/page AND clear month/date/holiday structure (and not a 1-2 page color-coded calendar grid needing shaded SAT inspection),
+  // use Lane 1 Text with automatic Lane 2 Native PDF retry fallback if dates/overrides are missing!
+  if (kind === 'calendar') {
+    const isShortGridCalendar = pdfStats.totalPages <= 2 && fitsNativePdfBudget;
+    const textLooksComplete =
+      pdfStats.avgCharsPerPage >= 80 && hasCalendarStructure(pdfStats.text);
+
+    if (textLooksComplete && !isShortGridCalendar) {
+      return {
+        lane: 'text',
+        documentKind: kind,
+        kind: 'pdf',
+        fileName: file.name || 'calendar.pdf',
+        text: pdfStats.text,
+        totalPages: pdfStats.totalPages,
+        pages: pdfStats.pages,
+        avgCharsPerPage: pdfStats.avgCharsPerPage,
+        charCount: pdfStats.charCount,
+        meaningfulChars: pdfStats.meaningfulChars,
+        isScannedPdf: false,
+        rawSizeBytes,
+        nativePdfFallbackBase64: fitsNativePdfBudget ? bytesToBase64(pdfBytes) : null,
+      };
+    }
+
+    if (fitsNativePdfBudget) {
+      return {
+        lane: 'native_pdf',
+        documentKind: kind,
+        kind: 'pdf',
+        fileName: file.name || 'calendar.pdf',
+        pdfBase64: bytesToBase64(pdfBytes),
+        mimeType: 'application/pdf',
+        text: pdfStats.avgCharsPerPage >= 40 ? pdfStats.text : '',
+        totalPages: pdfStats.totalPages,
+        pages: pdfStats.pages,
+        avgCharsPerPage: pdfStats.avgCharsPerPage,
+        charCount: pdfStats.charCount,
+        meaningfulChars: pdfStats.meaningfulChars,
+        isScannedPdf: pdfStats.isScannedPdf,
+        rawSizeBytes,
+      };
+    }
+  }
+
+  // Scanned / flattened Timetable PDF (< 40 chars/page) within native PDF size limit -> Lane 2 ('native_pdf')
+  if (fitsNativePdfBudget) {
+    return {
+      lane: 'native_pdf',
+      documentKind: kind,
+      kind: 'pdf',
+      fileName: file.name || `${kind}.pdf`,
+      pdfBase64: bytesToBase64(pdfBytes),
+      mimeType: 'application/pdf',
+      text: pdfStats.avgCharsPerPage >= 25 ? pdfStats.text : '',
+      totalPages: pdfStats.totalPages,
+      pages: pdfStats.pages,
+      avgCharsPerPage: pdfStats.avgCharsPerPage,
+      charCount: pdfStats.charCount,
+      meaningfulChars: pdfStats.meaningfulChars,
+      isScannedPdf: pdfStats.isScannedPdf,
+      rawSizeBytes,
+    };
+  }
+
+  // Oversized scanned PDF (> nativePdfMaxBytes) -> Lane 3 ('image_pages') compressed JPEG fallback
+  const preparedUpload = await prepareTimetableUpload(file);
+  const allPageNums = preparedUpload.pages.map((p) => p.pageNumber);
+  const encodedPages = await encodeSelectedPagesForVision(preparedUpload, allPageNums, {
+    maxDim: IMAGE_FALLBACK_MAX_DIM,
+    quality: IMAGE_FALLBACK_QUALITY,
+    maxPages: allPageNums.length,
+  });
 
   return {
-    kind: 'text',
-    fileName: file.name || 'schedule.txt',
-    text,
-    totalPages: 1,
-    pages: [{ pageNumber: 1, text, meaningfulChars }],
-    isScannedPdf: false,
-    scannedMessage: null,
-    charCount: text.length,
-    meaningfulChars,
+    lane: 'image_pages',
+    documentKind: kind,
+    kind: 'pdf',
+    fileName: file.name || `${kind}.pdf`,
+    text: pdfStats.text,
+    totalPages: preparedUpload.totalPages,
+    pages: preparedUpload.pages,
+    encodedPages,
+    avgCharsPerPage: pdfStats.avgCharsPerPage,
+    charCount: pdfStats.charCount,
+    meaningfulChars: pdfStats.meaningfulChars,
+    isScannedPdf: true,
+    rawSizeBytes,
+    preparedUpload,
   };
+}
+
+/**
+ * Legacy-compatible helper wrapping prepareDocumentPayload.
+ */
+export async function readTextSource(
+  fileOrString,
+  { label = 'Pasted Text', kind = 'timetable' } = {}
+) {
+  if (typeof fileOrString === 'string') {
+    const res = await prepareDocumentPayload(null, fileOrString, kind);
+    return res
+      ? { ...res, fileName: label }
+      : {
+          lane: 'text',
+          kind: 'pasted',
+          fileName: label,
+          text: '',
+          totalPages: 1,
+          pages: [{ pageNumber: 1, text: '', meaningfulChars: 0 }],
+          avgCharsPerPage: 0,
+          charCount: 0,
+          meaningfulChars: 0,
+          isScannedPdf: false,
+        };
+  }
+  return prepareDocumentPayload(fileOrString, '', kind);
 }
 
 export function createSampleTimetableTextFile() {
