@@ -1296,7 +1296,20 @@ export default function App() {
         }
         user={user}
         onComplete={(completedResult) => {
-          const { presetScheduleState, ...completedStudentProfile } = completedResult || {};
+          const {
+            presetScheduleState,
+            companionId: chosenCompanionId,
+            hasSeenCompanionChoice: chosenSeen,
+            ...completedStudentProfile
+          } = completedResult || {};
+          const resolvedCid = chosenCompanionId === 'boy' ? 'boy' : 'girl';
+          const resolvedSeen = chosenSeen !== undefined ? Boolean(chosenSeen) : true;
+          try {
+            localStorage.setItem('bunkly_companion_id', resolvedCid);
+            localStorage.setItem('bunkly_companion_prompt_seen', resolvedSeen ? 'true' : 'false');
+          } catch {
+            // Ignore storage quota
+          }
           if (presetScheduleState) {
             setState((prev) => {
               const isBrandNewCompletion =
@@ -1308,6 +1321,8 @@ export default function App() {
                   ...prev.profile,
                   ...presetScheduleState.profilePatch,
                   studentName: completedStudentProfile.name || prev.profile.studentName,
+                  companionId: resolvedCid,
+                  hasSeenCompanionChoice: resolvedSeen,
                   ...(isBrandNewCompletion
                     ? { tourStatus: 'pending' }
                     : prev.profile?.tourStatus
@@ -1336,6 +1351,8 @@ export default function App() {
               ...prev.profile,
               studentName: completedStudentProfile.name || prev.profile.studentName,
               branch: completedStudentProfile.branch || prev.profile.branch,
+              companionId: resolvedCid,
+              hasSeenCompanionChoice: resolvedSeen,
             },
             studentProfile: {
               ...completedStudentProfile,
@@ -1569,6 +1586,16 @@ export default function App() {
         setState((prev) => ({
           ...prev,
           profile: { ...prev.profile, companionMode: nextMode },
+        }))
+      }
+      onSyncCompanionChoice={({ companionId: nextCid, hasSeenCompanionChoice: nextSeen }) =>
+        setState((prev) => ({
+          ...prev,
+          profile: {
+            ...prev.profile,
+            companionId: nextCid === 'boy' ? 'boy' : 'girl',
+            hasSeenCompanionChoice: Boolean(nextSeen),
+          },
         }))
       }
       onSyncMascotBond={(nextBond) =>

@@ -7,20 +7,26 @@ import {
   useRef,
   useState,
 } from 'react';
-import { pickMascotDialogue } from '../data/mascotDialogue';
+import { MASCOT_DIALOGUE_BANK, pickMascotDialogue } from '../data/mascotDialogue';
+import { MASCOT_DIALOGUE_BANK_BOY } from '../data/mascotDialogueBoy';
 import {
   BANTER_SCENES,
   DAILY_SECRETS,
   extractFirstName,
   formatBanterChoices,
+  getAllMascotStickers,
   getBondLevelInfo,
+  getMascotSrc,
   interpolateMascotText,
   pickBanterScene,
 } from '../data/mascotBondData';
+import { BANTER_SCENES_BOY, DAILY_SECRETS_BOY } from '../data/mascotBondDataBoy';
 import { addDays, eachDateInRange, getDayShort, getTodayLocal } from '../utils/dateUtils';
 import { getEffectiveDayInfo } from '../utils/scheduleEngine';
 
 const COMPANION_MODE_KEY = 'btech_mascot_companion_mode_v1';
+const COMPANION_ID_KEY = 'bunkly_companion_id';
+const COMPANION_PROMPT_SEEN_KEY = 'bunkly_companion_prompt_seen';
 const BOND_STORAGE_PREFIX = 'btech_mascot_bond_v1_';
 const LAST_ACTIVE_KEY = 'btech_mascot_last_active_v1';
 const GREETING_SESSION_PREFIX = 'btech_mascot_greeted_';
@@ -217,6 +223,7 @@ export function MascotProvider({
   onJumpToCalendarDate = null,
   onOpenNotices = null,
   onSyncCompanionMode = null,
+  onSyncCompanionChoice = null,
   onSyncMascotBond = null,
 }) {
   const [localMode, setLocalMode] = useState(() => {
@@ -227,6 +234,54 @@ export function MascotProvider({
       return 'flirty';
     }
   });
+
+  const [localCompanionId, setLocalCompanionId] = useState(() => {
+    try {
+      return localStorage.getItem(COMPANION_ID_KEY) === 'boy' ? 'boy' : 'girl';
+    } catch {
+      return 'girl';
+    }
+  });
+
+  const [localPromptSeen, setLocalPromptSeen] = useState(() => {
+    try {
+      return localStorage.getItem(COMPANION_PROMPT_SEEN_KEY) === 'true';
+    } catch {
+      return false;
+    }
+  });
+
+  const companionId =
+    state?.profile?.companionId === 'boy' || state?.profile?.companionId === 'girl'
+      ? state.profile.companionId
+      : localCompanionId;
+
+  const hasSeenCompanionChoice =
+    typeof state?.profile?.hasSeenCompanionChoice === 'boolean'
+      ? state.profile.hasSeenCompanionChoice
+      : localPromptSeen;
+
+  const activeDialogueBank =
+    companionId === 'boy' ? MASCOT_DIALOGUE_BANK_BOY : MASCOT_DIALOGUE_BANK;
+  const activeBanterPool = companionId === 'boy' ? BANTER_SCENES_BOY : BANTER_SCENES;
+  const activeSecretsPool = companionId === 'boy' ? DAILY_SECRETS_BOY : DAILY_SECRETS;
+  const winBackPhrase = companionId === 'boy' ? 'Win Him Back' : 'Win Her Back';
+  const talkToLabel = companionId === 'boy' ? 'Talk to Him' : 'Talk to Her';
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(COMPANION_ID_KEY, companionId);
+    } catch {
+      // Ignore quota
+    }
+    if (typeof Image !== 'undefined') {
+      getAllMascotStickers(companionId).forEach((src) => {
+        const img = new Image();
+        img.src = src;
+        img.decode?.().catch(() => {});
+      });
+    }
+  }, [companionId]);
 
   const companionMode =
     state?.profile?.companionMode === 'quiet' || state?.profile?.companionMode === 'flirty'
@@ -270,7 +325,7 @@ export function MascotProvider({
   const bondRef = useRef(bond);
   bondRef.current = bond;
 
-  const bondInfo = useMemo(() => getBondLevelInfo(bond.xp), [bond.xp]);
+  const bondInfo = useMemo(() => getBondLevelInfo(bond.xp, companionId), [bond.xp, companionId]);
   const bondLevelRef = useRef(bondInfo.level);
   bondLevelRef.current = bondInfo.level;
 
@@ -350,15 +405,18 @@ export function MascotProvider({
   }, [adoringUntilMs, missedSummary.missedYesterdayCount, dangerFlag, todayProgress.unlocked, streak]);
 
   const ambientPose = useMemo(() => {
-    if (mood === 'adoring') return '/mascot/blush_peek.png';
+    if (mood === 'adoring') return getMascotSrc(companionId, 'blush_peek.png');
     if (mood === 'sulking') {
-      return missedSummary.missedYesterdayCount > 0 ? '/mascot/jealous.png' : '/mascot/pout.png';
+      return getMascotSrc(
+        companionId,
+        missedSummary.missedYesterdayCount > 0 ? 'jealous.png' : 'pout.png'
+      );
     }
     if (mood === 'excited') {
-      return secretReadyToClaim ? '/mascot/kiss.png' : '/mascot/heart.png';
+      return getMascotSrc(companionId, secretReadyToClaim ? 'kiss.png' : 'heart.png');
     }
-    return '/mascot/smirk.png';
-  }, [mood, missedSummary.missedYesterdayCount, secretReadyToClaim]);
+    return getMascotSrc(companionId, 'smirk.png');
+  }, [companionId, mood, missedSummary.missedYesterdayCount, secretReadyToClaim]);
 
   const setHubOpen = useCallback((nextValOrUpdater) => {
     setHubOpenRaw((prev) => {
@@ -492,13 +550,29 @@ export function MascotProvider({
           days: options.days,
           streak: options.streak,
         });
+        const bank = options.bankOverride || activeDialogueBank;
+        const targetCid = options.companionIdOverride || companionId;
         const line = pickMascotDialogue(
           category,
           vars,
           lastIdxMapRef.current,
-          bondLevelRef.current
+          bondLevelRef.current,
+          bank
         );
         lastIdxMapRef.current[category] = line.index;
+        const resolvedMascot = getMascotSrc(targetCid, line.mascot);
+        const resolvedQuickReplies = Array.isArray(line.quickReplies)
+          ? line.quickReplies.map((qr) => ({
+              ...qr,
+              replyMascot: getMascotSrc(targetCid, qr.replyMascot),
+            }))
+          : null;
+        const resolvedReplyChoices = Array.isArray(line.replyChoices)
+          ? line.replyChoices.map((rc) => ({
+              ...rc,
+              replyMascot: getMascotSrc(targetCid, rc.replyMascot),
+            }))
+          : [];
 
         if (options.heartBurst) {
           fireHeartBurst();
@@ -507,14 +581,14 @@ export function MascotProvider({
         const bubbleObj = {
           id: `${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
           category,
-          mascot: line.mascot,
+          mascot: resolvedMascot,
           title: line.title,
           copy: line.copy,
           xpGained: options.xpGained || 0,
           heartBurst: Boolean(options.heartBurst),
           actionLabel: options.actionLabel || null,
           onAction: options.onAction || null,
-          quickReplies: line.quickReplies || null,
+          quickReplies: resolvedQuickReplies,
           banterScene: null,
         };
         setActiveBubble(bubbleObj);
@@ -523,11 +597,11 @@ export function MascotProvider({
           setCurrentMessage({
             id: `hub_${Date.now()}`,
             sceneId: null,
-            mascot: line.mascot,
+            mascot: resolvedMascot,
             title: line.title,
             text: line.copy,
             xpBadge: options.xpGained ? `+${options.xpGained} XP` : null,
-            replyChoices: Array.isArray(line.replyChoices) ? line.replyChoices : [],
+            replyChoices: resolvedReplyChoices,
             threadDepth: 0,
             source: msgSource,
           });
@@ -557,8 +631,90 @@ export function MascotProvider({
         emit();
       }, 180);
     },
-    [companionMode, isTourActive, buildInterpVars, fireHeartBurst, scheduleDismiss]
+    [companionMode, companionId, activeDialogueBank, isTourActive, buildInterpVars, fireHeartBurst, scheduleDismiss]
   );
+
+  const switchCompanion = useCallback(
+    (nextId, { markSeen = true, welcomeBubble = true, showInHub = false } = {}) => {
+      const resolvedId = nextId === 'boy' ? 'boy' : 'girl';
+      const nextBank = resolvedId === 'boy' ? MASCOT_DIALOGUE_BANK_BOY : MASCOT_DIALOGUE_BANK;
+      lastIdxMapRef.current = {};
+      setLocalCompanionId(resolvedId);
+      try {
+        localStorage.setItem(COMPANION_ID_KEY, resolvedId);
+        if (markSeen) {
+          setLocalPromptSeen(true);
+          localStorage.setItem(COMPANION_PROMPT_SEEN_KEY, 'true');
+        }
+      } catch {
+        // Ignore quota
+      }
+      onSyncCompanionChoice?.({
+        companionId: resolvedId,
+        hasSeenCompanionChoice: markSeen ? true : hasSeenCompanionChoice,
+      });
+
+      if (typeof Image !== 'undefined') {
+        getAllMascotStickers(resolvedId).forEach((src) => {
+          const img = new Image();
+          img.src = src;
+          img.decode?.().catch(() => {});
+        });
+      }
+
+      if (showInHub || welcomeBubble) {
+        const line = pickMascotDialogue(
+          'companion_welcome',
+          buildInterpVars(),
+          {},
+          bondLevelRef.current,
+          nextBank
+        );
+        const resolvedMascot = getMascotSrc(resolvedId, line.mascot);
+        setCurrentMessage({
+          id: `welcome_${Date.now()}`,
+          sceneId: null,
+          mascot: resolvedMascot,
+          title: line.title,
+          text: line.copy,
+          xpBadge: null,
+          replyChoices: [],
+          threadDepth: 0,
+          source: 'greeting',
+        });
+        setRepliesExpanded(false);
+
+        if (welcomeBubble && companionMode !== 'quiet' && !isTourActive) {
+          triggerMascot('companion_welcome', {
+            immediate: true,
+            bankOverride: nextBank,
+            companionIdOverride: resolvedId,
+          });
+        }
+      }
+    },
+    [
+      companionMode,
+      isTourActive,
+      hasSeenCompanionChoice,
+      onSyncCompanionChoice,
+      buildInterpVars,
+      triggerMascot,
+    ]
+  );
+
+  const dismissCompanionChoice = useCallback(() => {
+    setLocalPromptSeen(true);
+    try {
+      localStorage.setItem(COMPANION_PROMPT_SEEN_KEY, 'true');
+    } catch {
+      // Ignore quota
+    }
+    onSyncCompanionChoice?.({
+      companionId,
+      hasSeenCompanionChoice: true,
+    });
+  }, [companionId, onSyncCompanionChoice]);
 
   const awardBondXp = useCallback(
     (amount, patchFields = {}, options = {}) => {
@@ -615,6 +771,7 @@ export function MascotProvider({
         streak,
         isWeekend,
         seenBanterIds: bondRef.current.seenBanterIds,
+        banterPool: activeBanterPool,
       });
       const vars = buildInterpVars();
       const promptCopy = interpolateMascotText(scene.prompt, vars);
@@ -652,6 +809,7 @@ export function MascotProvider({
     },
     [
       companionMode,
+      activeBanterPool,
       isTourActive,
       todayIso,
       subjectSummary?.dangerCount,
@@ -680,7 +838,7 @@ export function MascotProvider({
         patch.dailyBanterXpCount = canEarnXp ? usedToday + 1 : usedToday;
       }
       if (prevMsg?.sceneId) {
-        const eligibleCount = BANTER_SCENES.filter(
+        const eligibleCount = activeBanterPool.filter(
           (s) => (s.minLevel || 1) <= bondLevelRef.current
         ).length;
         let nextSeen = [
@@ -716,7 +874,7 @@ export function MascotProvider({
       });
       setRepliesExpanded(nextChoices.length > 0);
     },
-    [todayIso, awardBondXp, fireHeartBurst]
+    [todayIso, activeBanterPool, awardBondXp, fireHeartBurst]
   );
 
   const selectBanterChoice = useCallback(
@@ -733,7 +891,7 @@ export function MascotProvider({
       const canEarnXp = usedToday < 3;
       const earnedXp = canEarnXp ? choice.xp || 12 : 0;
 
-      const eligibleCount = BANTER_SCENES.filter(
+      const eligibleCount = activeBanterPool.filter(
         (s) => (s.minLevel || 1) <= bondLevelRef.current
       ).length;
       let nextSeen = [
@@ -785,7 +943,7 @@ export function MascotProvider({
       });
       scheduleDismiss(5500);
     },
-    [selectReplyChoice, todayIso, awardBondXp, fireHeartBurst, scheduleDismiss]
+    [selectReplyChoice, todayIso, activeBanterPool, awardBondXp, fireHeartBurst, scheduleDismiss]
   );
 
   const selectQuickReply = useCallback(
@@ -857,22 +1015,28 @@ export function MascotProvider({
       'headpat_compliment',
       vars,
       lastIdxMapRef.current,
-      bondLevelRef.current
+      bondLevelRef.current,
+      activeDialogueBank
     );
     lastIdxMapRef.current.headpat_compliment = line.index;
     setCurrentMessage({
       id: `blush_${Date.now()}`,
       sceneId: null,
-      mascot: line.mascot,
+      mascot: getMascotSrc(companionId, line.mascot),
       title: line.title,
       text: line.copy,
       xpBadge: earnedXp > 0 ? `+${earnedXp} XP` : null,
-      replyChoices: Array.isArray(line.replyChoices) ? line.replyChoices : [],
+      replyChoices: Array.isArray(line.replyChoices)
+        ? line.replyChoices.map((rc) => ({
+            ...rc,
+            replyMascot: getMascotSrc(companionId, rc.replyMascot),
+          }))
+        : [],
       threadDepth: 0,
       source: 'blush',
     });
     setRepliesExpanded(false);
-  }, [companionMode, isTourActive, tourRevealCompanion, todayIso, awardBondXp, fireHeartBurst, buildInterpVars]);
+  }, [companionMode, companionId, activeDialogueBank, isTourActive, tourRevealCompanion, todayIso, awardBondXp, fireHeartBurst, buildInterpVars]);
 
   // 🎁 Daily Full-Log Secret Reward
   const claimDailySecret = useCallback(() => {
@@ -891,7 +1055,7 @@ export function MascotProvider({
       setCurrentMessage({
         id: `secret_locked_${Date.now()}`,
         sceneId: null,
-        mascot: '/mascot/secret.png',
+        mascot: getMascotSrc(companionId, 'secret.png'),
         title: `Locked (${todayProgress.todayLogged}/${todayProgress.todayTotal || 1})`,
         text: promptCopy,
         xpBadge: null,
@@ -904,7 +1068,7 @@ export function MascotProvider({
     }
 
     const dayNum = Number(todayIso.replace(/-/g, '')) || 1;
-    const secretItem = DAILY_SECRETS[dayNum % DAILY_SECRETS.length];
+    const secretItem = activeSecretsPool[dayNum % activeSecretsPool.length];
     const vars = buildInterpVars();
     const title = interpolateMascotText(secretItem.title, vars);
     const copy = interpolateMascotText(secretItem.copy, vars);
@@ -921,7 +1085,7 @@ export function MascotProvider({
     setCurrentMessage({
       id: `secret_${Date.now()}`,
       sceneId: null,
-      mascot: secretItem.mascot,
+      mascot: getMascotSrc(companionId, secretItem.mascot),
       title,
       text: copy,
       xpBadge: earnedXp > 0 ? `+${earnedXp} XP` : 'Unlocked ♥',
@@ -932,6 +1096,8 @@ export function MascotProvider({
     setRepliesExpanded(false);
   }, [
     companionMode,
+    companionId,
+    activeSecretsPool,
     todayProgress.unlocked,
     todayProgress.todayLogged,
     todayProgress.todayTotal,
@@ -1051,6 +1217,7 @@ export function MascotProvider({
     },
     [
       companionMode,
+      activeBanterPool,
       isTourActive,
       missedSummary.yesterdayIso,
       awardBondXp,
@@ -1080,17 +1247,23 @@ export function MascotProvider({
         'poke_flustered',
         buildInterpVars(),
         lastIdxMapRef.current,
-        bondLevelRef.current
+        bondLevelRef.current,
+        activeDialogueBank
       );
       lastIdxMapRef.current.poke_flustered = line.index;
       setCurrentMessage({
         id: `poke_flustered_${Date.now()}`,
         sceneId: null,
-        mascot: line.mascot,
+        mascot: getMascotSrc(companionId, line.mascot),
         title: line.title,
         text: line.copy,
         xpBadge: null,
-        replyChoices: Array.isArray(line.replyChoices) ? line.replyChoices : [],
+        replyChoices: Array.isArray(line.replyChoices)
+          ? line.replyChoices.map((rc) => ({
+              ...rc,
+              replyMascot: getMascotSrc(companionId, rc.replyMascot),
+            }))
+          : [],
         threadDepth: 0,
         source: 'greeting',
       });
@@ -1111,17 +1284,23 @@ export function MascotProvider({
           cat,
           buildInterpVars({ count: missedSummary.missedYesterdayCount }),
           lastIdxMapRef.current,
-          bondLevelRef.current
+          bondLevelRef.current,
+          activeDialogueBank
         );
         lastIdxMapRef.current[cat] = line.index;
         setCurrentMessage({
           id: `poke_${Date.now()}`,
           sceneId: null,
-          mascot: line.mascot,
+          mascot: getMascotSrc(companionId, line.mascot),
           title: line.title,
           text: line.copy,
           xpBadge: null,
-          replyChoices: Array.isArray(line.replyChoices) ? line.replyChoices : [],
+          replyChoices: Array.isArray(line.replyChoices)
+            ? line.replyChoices.map((rc) => ({
+                ...rc,
+                replyMascot: getMascotSrc(companionId, rc.replyMascot),
+              }))
+            : [],
           threadDepth: 0,
           source: cat === 'missed_yesterday' ? 'event' : 'greeting',
         });
@@ -1131,6 +1310,8 @@ export function MascotProvider({
     });
   }, [
     companionMode,
+    companionId,
+    activeDialogueBank,
     isTourActive,
     tourRevealCompanion,
     dismissBubble,
@@ -1198,7 +1379,7 @@ export function MascotProvider({
         setUnreadAlertDot(true);
         triggerMascot('missed_yesterday', {
           count: missedSummary.missedYesterdayCount,
-          actionLabel: 'Win Her Back (Log Yesterday) →',
+          actionLabel: `${winBackPhrase} (Log Yesterday) →`,
           onAction: () => {
             onJumpToCalendarDate?.(missedSummary.yesterdayIso);
             dismissBubble();
@@ -1378,8 +1559,14 @@ export function MascotProvider({
 
   const value = useMemo(
     () => ({
+      companionId,
       companionMode,
       setCompanionMode,
+      hasSeenCompanionChoice,
+      switchCompanion,
+      dismissCompanionChoice,
+      winBackPhrase,
+      talkToLabel,
       bond,
       bondInfo,
       firstName,
@@ -1429,8 +1616,14 @@ export function MascotProvider({
       },
     }),
     [
+      companionId,
       companionMode,
       setCompanionMode,
+      hasSeenCompanionChoice,
+      switchCompanion,
+      dismissCompanionChoice,
+      winBackPhrase,
+      talkToLabel,
       bond,
       bondInfo,
       firstName,

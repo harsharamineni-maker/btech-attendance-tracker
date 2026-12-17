@@ -164,7 +164,7 @@ export default defineConfig(({ mode }) => ({
       },
       workbox: {
         globPatterns: ['**/*.{js,css,html,ico,png,svg,webp,woff2}'],
-        globIgnores: ['**/mascot/sheet*.png', '**/reference/**', '**/logo.png'],
+        globIgnores: ['**/mascot/**/sheet*.*', '**/mascot/sheet*.*', '**/reference/**', '**/logo.png'],
         maximumFileSizeToCacheInBytes: 5 * 1024 * 1024,
         navigateFallback: '/index.html',
         navigateFallbackDenylist: [/^\/api\//, /^\/__\//],

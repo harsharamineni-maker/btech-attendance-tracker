@@ -35,6 +35,8 @@ export function createInitialState() {
       overrideTarget: false,
       odCountsAsPresent: true,
       onboardingCompleted: false,
+      companionId: 'girl',
+      hasSeenCompanionChoice: false,
     },
     studentProfile: {
       name: '',
@@ -112,6 +114,8 @@ export function normalizeTrackerState(parsed) {
   if (rawCompanionMode !== 'flirty' && rawCompanionMode !== 'quiet') {
     delete resolvedProfile.companionMode;
   }
+  resolvedProfile.companionId = parsed.profile?.companionId === 'boy' ? 'boy' : 'girl';
+  resolvedProfile.hasSeenCompanionChoice = Boolean(parsed.profile?.hasSeenCompanionChoice);
 
   const rawStudentProfile =
     parsed.studentProfile && typeof parsed.studentProfile === 'object'

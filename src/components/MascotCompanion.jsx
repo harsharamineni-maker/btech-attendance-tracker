@@ -1,9 +1,9 @@
 import { useEffect } from 'react';
 import { createPortal } from 'react-dom';
 import { AnimatePresence, motion } from 'framer-motion';
-import { ArrowRight, Flame, Gift, Heart, MessageCircleHeart, Sparkles, Unlock, X } from 'lucide-react';
+import { ArrowLeftRight, ArrowRight, Flame, Gift, Heart, MessageCircleHeart, Sparkles, Unlock, X } from 'lucide-react';
 import { useMascot } from '../context/MascotContext';
-import { ALL_MASCOT_STICKERS } from '../data/mascotBondData';
+import { getAllMascotStickers, getMascotSrc } from '../data/mascotBondData';
 
 const HEART_VFX_SEEDS = [
   { left: '16%', top: '38%', hx: '-10px', hx2: '-18px', delay: '0ms', size: 12, color: '#D96B84' },
@@ -48,19 +48,24 @@ function HeartBurstOverlay({ burstKey }) {
 
 export default function MascotCompanion() {
   const mascotCtx = useMascot();
+  const activeCompanionId = mascotCtx?.companionId || 'girl';
 
-  // Upfront preload & decode all 18 mascot sprites so swaps are instantaneous
+  // Upfront preload & decode all 18 active mascot sprites so swaps are instantaneous
   useEffect(() => {
-    ALL_MASCOT_STICKERS.forEach((src) => {
+    getAllMascotStickers(activeCompanionId).forEach((src) => {
       const img = new Image();
       img.src = src;
       img.decode?.().catch(() => {});
     });
-  }, []);
+  }, [activeCompanionId]);
 
   if (typeof document === 'undefined' || !mascotCtx) return null;
 
   const {
+    companionId,
+    switchCompanion,
+    winBackPhrase,
+    talkToLabel,
     bondInfo,
     mood,
     streak,
@@ -94,14 +99,15 @@ export default function MascotCompanion() {
     (hubOpen && currentMessage?.mascot) ||
     activeBubble?.mascot ||
     ambientPose ||
-    '/mascot/smirk.png';
+    getMascotSrc(companionId, 'smirk.png');
 
   const ringColor = bondInfo.level >= 3 ? '#C76B7E' : '#3F4F24';
   const radius = 26;
   const circumference = 2 * Math.PI * radius;
   const dashOffset = circumference * (1 - Math.max(0.06, bondInfo.progressPct / 100));
 
-  const hubSprite = currentMessage?.mascot || ambientPose || '/mascot/smile.png';
+  const hubSprite =
+    currentMessage?.mascot || ambientPose || getMascotSrc(companionId, 'smile.png');
   const hubTitle = currentMessage?.title || 'Hey there~';
   const hubCopy =
     currentMessage?.text || 'Ready to check today’s classes or sneak in a little chat?';
@@ -157,14 +163,32 @@ export default function MascotCompanion() {
                   </span>
                 </div>
 
-                <button
-                  type="button"
-                  onClick={() => setHubOpen(false)}
-                  aria-label="Close Companion Hub"
-                  className="p-1 rounded-full text-[#5C6152] hover:text-[#161A11] cursor-pointer shrink-0"
-                >
-                  <X className="w-3.5 h-3.5" />
-                </button>
+                <div className="flex items-center gap-1 shrink-0">
+                  <button
+                    type="button"
+                    onClick={() =>
+                      switchCompanion(companionId === 'boy' ? 'girl' : 'boy', {
+                        markSeen: true,
+                        welcomeBubble: false,
+                        showInHub: true,
+                      })
+                    }
+                    title="Switch Companion"
+                    aria-label="Switch Companion"
+                    className="p-1.5 rounded-full text-[#5C6152] hover:text-[#161A11] hover:bg-[#3F4F24]/10 cursor-pointer shrink-0 transition-colors"
+                  >
+                    <ArrowLeftRight className="w-3.5 h-3.5" />
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => setHubOpen(false)}
+                    aria-label="Close Companion Hub"
+                    className="p-1 rounded-full text-[#5C6152] hover:text-[#161A11] cursor-pointer shrink-0"
+                  >
+                    <X className="w-3.5 h-3.5" />
+                  </button>
+                </div>
               </div>
 
               <div className="flex items-center gap-2">
@@ -226,7 +250,7 @@ export default function MascotCompanion() {
                 className="w-full min-h-[38px] px-3 py-2 rounded-xl bg-[#B5741A]/15 border border-[#B5741A]/40 text-xs font-semibold text-[#7A4C0C] hover:bg-[#B5741A]/22 flex items-center justify-center gap-1.5 cursor-pointer active:scale-[0.98] transition-transform"
               >
                 <span>
-                  Win Her Back (Log Yesterday · {missedSummary.missedYesterdayCount}) →
+                  {winBackPhrase} (Log Yesterday · {missedSummary.missedYesterdayCount}) →
                 </span>
               </button>
             )}
@@ -281,7 +305,7 @@ export default function MascotCompanion() {
                     ) : (
                       <>
                         <MessageCircleHeart className="w-3.5 h-3.5 shrink-0" />
-                        <span>Talk to Her</span>
+                        <span>{talkToLabel}</span>
                       </>
                     )}
                   </button>

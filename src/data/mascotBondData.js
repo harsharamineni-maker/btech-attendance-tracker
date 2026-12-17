@@ -27,6 +27,16 @@ export const ALL_MASCOT_STICKERS = [
   '/mascot/beckon.png',
 ];
 
+export function getMascotSrc(companionId = 'girl', filenameOrPath = 'wave.png') {
+  const raw = String(filenameOrPath || 'wave.png').trim();
+  const clean = raw.replace(/^\/?mascot\/(?:boy\/)?/, '') || 'wave.png';
+  return companionId === 'boy' ? `/mascot/boy/${clean}` : `/mascot/${clean}`;
+}
+
+export function getAllMascotStickers(companionId = 'girl') {
+  return ALL_MASCOT_STICKERS.map((src) => getMascotSrc(companionId, src));
+}
+
 export const BOND_LEVELS = [
   { level: 1, minXp: 0, title: 'Cute Stranger' },
   { level: 2, minXp: 60, title: 'Favorite Distraction' },
@@ -35,8 +45,11 @@ export const BOND_LEVELS = [
   { level: 5, minXp: 550, title: 'Officially Hers ✨' },
 ];
 
-export function getBondLevelInfo(rawXp = 0) {
+export function getBondLevelInfo(rawXp = 0, companionId = 'girl') {
   const xp = Math.max(0, Math.round(Number(rawXp) || 0));
+  const resolveTitle = (lvl, defaultTitle) =>
+    lvl === 5 && companionId === 'boy' ? 'Officially His ✨' : defaultTitle;
+
   let current = BOND_LEVELS[0];
   let next = BOND_LEVELS[1];
 
@@ -59,11 +72,11 @@ export function getBondLevelInfo(rawXp = 0) {
 
   return {
     level: current.level,
-    title: current.title,
+    title: resolveTitle(current.level, current.title),
     xp,
     currentFloor: current.minXp,
     nextThreshold: next ? next.minXp : current.minXp,
-    nextTitle: next ? next.title : null,
+    nextTitle: next ? resolveTitle(next.level, next.title) : null,
     xpToNext: next ? Math.max(0, next.minXp - xp) : 0,
     progressPct,
   };
@@ -1844,8 +1857,10 @@ export function pickBanterScene({
   streak = 0,
   isWeekend = false,
   seenBanterIds = [],
+  banterPool = BANTER_SCENES,
 } = {}) {
-  const eligible = BANTER_SCENES.filter((s) => (s.minLevel || 1) <= level);
+  const activePool = Array.isArray(banterPool) && banterPool.length > 0 ? banterPool : BANTER_SCENES;
+  const eligible = activePool.filter((s) => (s.minLevel || 1) <= level);
   const seenSet = new Set(Array.isArray(seenBanterIds) ? seenBanterIds : []);
   const contextMatches = eligible.filter(
     (s) =>

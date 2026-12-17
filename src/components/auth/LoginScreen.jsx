@@ -437,7 +437,7 @@ export default function LoginScreen({ onLocalPreview, externalError = '' }) {
 
           {/* 4. Subtle Single-Line Summary */}
           <p className="mt-6 text-[11px] text-[#1C2214]/55 dark:text-[#A5AE98]">
-            1-min guided tour · Classroom Quiet Mode · Cloud synced via Google
+            1-min guided tour · 2 Companions · Classroom Quiet Mode · Cloud synced via Google
           </p>
         </motion.div>
       </main>

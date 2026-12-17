@@ -15,6 +15,7 @@ import AlertsBanner from './AlertsBanner';
 import StatusPillGroup from '../ui/StatusPill';
 import ComponentTypeBadge from '../ui/ComponentTypeBadge';
 import { useMascot } from '../../context/MascotContext';
+import { getMascotSrc } from '../../data/mascotBondData';
 import {
   diffDaysLocal,
   formatPrettyDate,
@@ -282,6 +283,56 @@ export default function DashboardView({
 
   return (
     <div className="space-y-6">
+      {/* One-Time Dismissible Companion Switch Promo for Existing Accounts */}
+      {mascotCtx && !mascotCtx.hasSeenCompanionChoice && (
+        <div className="glass-liquid-card rounded-2xl px-4 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3 border border-[#3F4F24]/25">
+          <div className="flex items-center gap-3 min-w-0">
+            <div className="flex items-center -space-x-2 shrink-0">
+              <img
+                src="/mascot/wave.png"
+                alt="Companion option 1"
+                className="w-10 h-10 object-contain rounded-full bg-[#FAF7F0] ring-1 ring-[#3F4F24]/20 p-0.5 select-none"
+              />
+              <img
+                src="/mascot/boy/wave.png"
+                alt="Companion option 2"
+                className="w-10 h-10 object-contain rounded-full bg-[#FAF7F0] ring-1 ring-[#3F4F24]/20 p-0.5 select-none"
+              />
+            </div>
+            <div className="min-w-0">
+              <p className="font-display text-sm font-medium text-[#161A11]">
+                New Campus Companion Available
+              </p>
+              <p className="text-xs text-[#434A3C] leading-snug">
+                Keep your current companion or switch anytime — your Bond Level, Streak, and Daily Secrets stay completely safe.
+              </p>
+            </div>
+          </div>
+
+          <div className="flex items-center gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={() => mascotCtx.dismissCompanionChoice()}
+              className="glass-liquid-pill min-h-[38px] px-3.5 py-1.5 rounded-full text-xs font-semibold text-[#434A3C] hover:text-[#161A11] cursor-pointer whitespace-nowrap"
+            >
+              Keep Current
+            </button>
+            <button
+              type="button"
+              onClick={() =>
+                mascotCtx.switchCompanion(mascotCtx.companionId === 'boy' ? 'girl' : 'boy', {
+                  markSeen: true,
+                  welcomeBubble: true,
+                })
+              }
+              className="glass-jewel-olive min-h-[38px] px-4 py-1.5 rounded-full text-xs font-semibold cursor-pointer whitespace-nowrap"
+            >
+              {mascotCtx.companionId === 'boy' ? 'Switch to Her' : 'Switch to Him'}
+            </button>
+          </div>
+        </div>
+      )}
+
       {/* Proactive Risk Alerts & Unmarked Class Banner */}
       <AlertsBanner
         riskAlerts={riskAlerts}
@@ -297,12 +348,16 @@ export default function DashboardView({
           <div className="glass-liquid-card rounded-2xl px-3.5 py-2.5 border-l-4 border-[#B5741A] flex items-center justify-between gap-3">
             <div className="flex items-center gap-3 min-w-0">
               <img
-                src="/mascot/pout.png"
+                src={getMascotSrc(mascotCtx.companionId, 'pout.png')}
                 alt="Missed yesterday reminder"
                 className="w-11 h-11 object-contain shrink-0 select-none"
               />
               <p className="text-xs text-[#161A11] leading-snug">
-                <span className="font-semibold">I missed you soo much yesterday...</span>{' '}
+                <span className="font-semibold">
+                  {mascotCtx.companionId === 'boy'
+                    ? 'Saved you a seat yesterday...'
+                    : 'I missed you soo much yesterday...'}
+                </span>{' '}
                 <span className="text-[#434A3C]">
                   {mascotCtx.missedSummary.missedYesterdayCount} class
                   {mascotCtx.missedSummary.missedYesterdayCount === 1 ? '' : 'es'} left unlogged!

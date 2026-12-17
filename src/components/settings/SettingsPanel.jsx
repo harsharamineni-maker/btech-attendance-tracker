@@ -931,6 +931,75 @@ export default function SettingsPanel({
                   )}
                 </div>
               </div>
+
+              {/* Campus Companion Switcher (preserves Bond Level, XP, Streaks & Daily Secrets) */}
+              <div className="pt-2 border-t border-[#E4DAC7]/70 space-y-2">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <p className="text-xs font-semibold uppercase tracking-wider text-[#3F4F24]">
+                    Campus Companion
+                  </p>
+                  <span className="text-[11px] text-[#5C6152]">
+                    Switching keeps your Bond Level, Streak & Secrets intact
+                  </span>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                  {[
+                    {
+                      id: 'girl',
+                      title: 'Playful Classmate',
+                      quote: "Guarding your 75%—just don't make me wait~",
+                      img: '/mascot/wave.png',
+                    },
+                    {
+                      id: 'boy',
+                      title: 'Back-Row Partner',
+                      quote: "Saved you a seat—let's keep 75% safe & skip smart~",
+                      img: '/mascot/boy/wave.png',
+                    },
+                  ].map((option) => {
+                    const isCurrent = (mascotCtx.companionId || 'girl') === option.id;
+                    return (
+                      <button
+                        key={option.id}
+                        type="button"
+                        onClick={() =>
+                          mascotCtx.switchCompanion(option.id, {
+                            markSeen: true,
+                            welcomeBubble: true,
+                          })
+                        }
+                        className={`flex items-center gap-3 p-3 rounded-2xl border-2 text-left transition-all cursor-pointer active:scale-[0.985] ${
+                          isCurrent
+                            ? 'border-[#3F4F24] bg-[#3F4F24]/8 shadow-xs'
+                            : 'glass-liquid-pill border-transparent hover:border-[#3F4F24]/35'
+                        }`}
+                      >
+                        <img
+                          src={option.img}
+                          alt={option.title}
+                          className="w-12 h-12 object-contain shrink-0 select-none"
+                        />
+                        <div className="min-w-0 flex-1">
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="text-xs font-semibold text-[#171C11] truncate">
+                              {option.title}
+                            </span>
+                            {isCurrent && (
+                              <span className="text-[10px] font-semibold px-2 py-0.5 rounded-full bg-[#3F4F24] text-[#FCF9F2] shrink-0">
+                                Active
+                              </span>
+                            )}
+                          </div>
+                          <p className="text-[11px] text-[#434A3B] leading-snug mt-0.5">
+                            {option.quote}
+                          </p>
+                        </div>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
             </section>
           )}
 

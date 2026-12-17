@@ -14,7 +14,11 @@ import AntigravityDotsCanvas from './three/AntigravityDotsCanvas';
 import AmbientLightPools from './ui/AmbientLightPools';
 import FooterBadge from './ui/FooterBadge';
 import ComponentTypeBadge from './ui/ComponentTypeBadge';
-import { extractFirstName } from '../data/mascotBondData';
+import {
+  extractFirstName,
+  getAllMascotStickers,
+  getMascotSrc,
+} from '../data/mascotBondData';
 import {
   buildVnitSchedule,
   getBatchOptionsForBranch,
@@ -22,14 +26,21 @@ import {
   VNIT_S2027_BRANCHES,
 } from '../data/vnitS2027Preset';
 
-const PROFILE_PRELOAD_STICKERS = [
-  '/mascot/wave.png',
-  '/mascot/blush_peek.png',
-  '/mascot/smirk.png',
-  '/mascot/beckon.png',
-  '/mascot/starry.png',
-  '/mascot/heart.png',
-  '/mascot/kiss.png',
+const COMPANION_CARDS = [
+  {
+    id: 'girl',
+    title: 'Playful Classmate',
+    quote: "Drop your timetable and let me guard your 75%—just don't make me wait~",
+    idleSrc: '/mascot/wave.png',
+    selectedSrc: '/mascot/wink.png',
+  },
+  {
+    id: 'boy',
+    title: 'Back-Row Partner',
+    quote: "Saved you a seat already—let's keep your 75% safe and skip smart~",
+    idleSrc: '/mascot/boy/wave.png',
+    selectedSrc: '/mascot/boy/wink.png',
+  },
 ];
 
 const BRANCH_CHIPS = ['CSE', 'ECE', 'AI & ML', 'IT', 'EEE', 'ME', 'Civil', 'CSD', 'Other'];
@@ -81,8 +92,10 @@ export default function MascotProfileOnboarding({
   const initialIsVnit = safeProfile.college === 'VNIT Nagpur';
   const initialIsOther = Boolean(safeProfile.college && safeProfile.college !== 'VNIT Nagpur');
 
-  // Step 1: Name -> Step 2: College -> Step 3: Year -> Step 4: Branch & Batch -> Step 5: VNIT Preview
-  const [step, setStep] = useState(1);
+  // Step 0: Choose Companion -> Step 1: Name -> Step 2: College -> Step 3: Year -> Step 4: Branch & Batch -> Step 5: VNIT Preview
+  const [step, setStep] = useState(0);
+  const [companionId, setCompanionId] = useState('girl');
+  const [choicePopKey, setChoicePopKey] = useState(0);
   const [name, setName] = useState(defaultGoogleName);
   const [hasEditedName, setHasEditedName] = useState(false);
 
@@ -110,7 +123,13 @@ export default function MascotProfileOnboarding({
   const handoffTimerRef = useRef(null);
 
   useEffect(() => {
-    PROFILE_PRELOAD_STICKERS.forEach((src) => {
+    [
+      '/mascot/wave.png',
+      '/mascot/wink.png',
+      '/mascot/boy/wave.png',
+      '/mascot/boy/wink.png',
+      ...getAllMascotStickers(companionId),
+    ].forEach((src) => {
       const img = new Image();
       img.src = src;
       img.decode?.().catch(() => {});
@@ -118,7 +137,7 @@ export default function MascotProfileOnboarding({
     return () => {
       if (handoffTimerRef.current) clearTimeout(handoffTimerRef.current);
     };
-  }, []);
+  }, [companionId]);
 
   const firstName = extractFirstName(name, user?.displayName);
   const trimmedName = name.trim();
@@ -159,35 +178,50 @@ export default function MascotProfileOnboarding({
 
   const totalSteps = isVnitFirstYear ? 5 : 4;
 
-  const activeMascot = celebrating
-    ? '/mascot/kiss.png'
+  const rawMascotFile = celebrating
+    ? 'kiss.png'
     : step === 1
     ? hasEditedName
-      ? '/mascot/blush_peek.png'
-      : '/mascot/wave.png'
+      ? 'blush_peek.png'
+      : 'wave.png'
     : step === 2
-    ? '/mascot/smirk.png'
+    ? 'smirk.png'
     : step === 3
-    ? '/mascot/beckon.png'
+    ? 'beckon.png'
     : step === 4
-    ? '/mascot/starry.png'
-    : '/mascot/heart.png';
+    ? 'starry.png'
+    : 'heart.png';
+  const activeMascot = getMascotSrc(companionId, rawMascotFile);
 
   const activePrompt = celebrating
-    ? `Locked in, ${firstName}~ Everything's ready—let's keep that 75% glowing!`
+    ? companionId === 'boy'
+      ? `Locked in, ${firstName}~ Everything's ready—let's keep that 75% safe together!`
+      : `Locked in, ${firstName}~ Everything's ready—let's keep that 75% glowing!`
     : step === 1
-    ? "Wait—before I show you anything, tell me what I should call you~ I want your name to sound good when I'm teasing you."
+    ? companionId === 'boy'
+      ? "Wait—before we dive in, tell me what to call you~ I already saved the seat right next to mine."
+      : "Wait—before I show you anything, tell me what I should call you~ I want your name to sound good when I'm teasing you."
     : step === 2
-    ? `Ooh, ${firstName}... I like that already. Tell me—are you from VNIT Nagpur, or somewhere else?`
+    ? companionId === 'boy'
+      ? `Ooh, ${firstName}... good ring to it. Are you at VNIT Nagpur, or another campus?`
+      : `Ooh, ${firstName}... I like that already. Tell me—are you from VNIT Nagpur, or somewhere else?`
     : step === 3
     ? `Got it, ${firstName}. Which year are we surviving together?`
     : step === 4
     ? isVnitFirstYear
-      ? `VNIT 1st Year?! Lucky you, ${firstName}—I already memorized your entire Summer 2027 calendar and timetable. Pick your branch and batch below!`
-      : `Nice, ${firstName}! Pick your branch so I know what schedule you're bringing me next.`
+      ? companionId === 'boy'
+        ? `VNIT 1st Year?! Easy, ${firstName}—I already pulled up your full Summer 2027 calendar and timetable. Pick your branch & batch!`
+        : `VNIT 1st Year?! Lucky you, ${firstName}—I already memorized your entire Summer 2027 calendar and timetable. Pick your branch and batch below!`
+      : `Nice, ${firstName}! Pick your branch so I know what schedule we're working with next.`
+    : companionId === 'boy'
+    ? `Sorted your whole semester in seconds, ${firstName}~ Lectures, Labs, and Tutorials all tracked separately for 75%. Ready?`
     : `Look how fast I put your whole semester together, ${firstName}~ Lectures, Labs, and Tutorials all tracked separately for 75%. Ready to lock it in?`;
 
-  const progressPct = celebrating ? 100 : Math.round((step / totalSteps) * 100);
+  const progressPct = celebrating
+    ? 100
+    : step === 0
+    ? 10
+    : Math.round((step / totalSteps) * 100);
 
   const handleSelectVnitBranch = (code) => {
     setVnitBranch(code);
@@ -226,6 +260,8 @@ export default function MascotProfileOnboarding({
         batch: isVnitFirstYear ? vnitBatch : null,
         isVnitS2027: Boolean(isVnitFirstYear),
         electiveName: electiveName.trim(),
+        companionId,
+        hasSeenCompanionChoice: true,
         completed: true,
       });
     }, 520);
@@ -244,6 +280,8 @@ export default function MascotProfileOnboarding({
         batch: vnitPreviewSchedule.meta.batchNumber,
         isVnitS2027: true,
         electiveName: electiveName.trim(),
+        companionId,
+        hasSeenCompanionChoice: true,
         completed: true,
         presetScheduleState: vnitPreviewSchedule,
       });
@@ -272,7 +310,7 @@ export default function MascotProfileOnboarding({
 
           <div className="flex items-center gap-3 shrink-0">
             <span className="font-mono-num text-xs font-semibold text-[#3F4F24] px-2.5 py-1 rounded-full glass-liquid-pill">
-              {step} / {totalSteps}
+              {step === 0 ? 'Companion' : `${step} / ${totalSteps}`}
             </span>
             {onSignOut && (
               <button
@@ -304,38 +342,40 @@ export default function MascotProfileOnboarding({
         />
 
         <div className="relative z-10 w-full max-w-2xl mx-auto space-y-4">
-          {/* Mascot Stage + Speech Card */}
-          <div className="flex flex-col sm:flex-row items-center gap-3 sm:gap-4">
-            <div className="relative shrink-0 w-24 h-24 sm:w-28 sm:h-28 flex items-center justify-center">
-              {celebrating && <HeartBurst />}
-              <div key={activeMascot} className="tour-mascot-pop relative flex items-center justify-center">
-                <img
-                  src={activeMascot}
-                  alt="Bunkly anime guide"
-                  className="tour-mascot-float w-24 h-24 sm:w-28 sm:h-28 object-contain select-none"
-                  style={{
-                    filter:
-                      'drop-shadow(0 2px 0 rgba(255,253,248,0.96)) drop-shadow(0 10px 18px rgba(28,34,20,0.16))',
-                  }}
-                />
+          {/* Mascot Stage + Speech Card (shown on Steps 1–5 and Celebrating) */}
+          {(step >= 1 || celebrating) && (
+            <div className="flex flex-col sm:flex-row items-center gap-3 sm:gap-4">
+              <div className="relative shrink-0 w-24 h-24 sm:w-28 sm:h-28 flex items-center justify-center">
+                {celebrating && <HeartBurst />}
+                <div key={activeMascot} className="tour-mascot-pop relative flex items-center justify-center">
+                  <img
+                    src={activeMascot}
+                    alt="Bunkly anime guide"
+                    className="tour-mascot-float w-24 h-24 sm:w-28 sm:h-28 object-contain select-none"
+                    style={{
+                      filter:
+                        'drop-shadow(0 2px 0 rgba(255,253,248,0.96)) drop-shadow(0 10px 18px rgba(28,34,20,0.16))',
+                    }}
+                  />
+                </div>
+              </div>
+
+              <div className="glass-liquid-chrome rounded-[24px] px-4 py-3.5 sm:px-5 sm:py-4 text-center sm:text-left flex-1 w-full">
+                <AnimatePresence mode="wait" initial={false}>
+                  <motion.p
+                    key={celebrating ? 'celebrating' : `prompt_${companionId}_${step}_${isVnitFirstYear}`}
+                    initial={{ opacity: 0, y: 5 }}
+                    animate={{ opacity: 1, y: 0 }}
+                    exit={{ opacity: 0, y: -4 }}
+                    transition={{ duration: 0.2, ease: 'easeOut' }}
+                    className="text-sm sm:text-[15px] font-medium text-[#1C2214] leading-snug"
+                  >
+                    {activePrompt}
+                  </motion.p>
+                </AnimatePresence>
               </div>
             </div>
-
-            <div className="glass-liquid-chrome rounded-[24px] px-4 py-3.5 sm:px-5 sm:py-4 text-center sm:text-left flex-1 w-full">
-              <AnimatePresence mode="wait" initial={false}>
-                <motion.p
-                  key={celebrating ? 'celebrating' : `prompt_${step}_${isVnitFirstYear}`}
-                  initial={{ opacity: 0, y: 5 }}
-                  animate={{ opacity: 1, y: 0 }}
-                  exit={{ opacity: 0, y: -4 }}
-                  transition={{ duration: 0.2, ease: 'easeOut' }}
-                  className="text-sm sm:text-[15px] font-medium text-[#1C2214] leading-snug"
-                >
-                  {activePrompt}
-                </motion.p>
-              </AnimatePresence>
-            </div>
-          </div>
+          )}
 
           {/* Interactive Step Question Card */}
           {!celebrating && (
@@ -344,6 +384,97 @@ export default function MascotProfileOnboarding({
               className="glass-liquid-modal rounded-[26px] p-5 sm:p-6 shadow-xl"
             >
               <AnimatePresence mode="wait" initial={false}>
+                {/* STEP 0: CHOOSE YOUR CAMPUS COMPANION */}
+                {step === 0 && (
+                  <motion.div
+                    key="profile_step_0_companion"
+                    initial={{ opacity: 0, y: 8 }}
+                    animate={{ opacity: 1, y: 0 }}
+                    exit={{ opacity: 0, x: -12 }}
+                    transition={{ duration: 0.2 }}
+                    className="space-y-5"
+                  >
+                    <div className="text-center space-y-1.5">
+                      <h2 className="font-display text-xl sm:text-2xl font-medium text-[#1C2214] tracking-[-0.02em]">
+                        Choose Your Campus Companion
+                      </h2>
+                      <p className="text-xs sm:text-sm text-[#4A5042] max-w-md mx-auto">
+                        Pick who tracks your 75% and keeps you company — you can switch anytime in Settings.
+                      </p>
+                    </div>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+                      {COMPANION_CARDS.map((card) => {
+                        const isSelected = companionId === card.id;
+                        const sprite = isSelected ? card.selectedSrc : card.idleSrc;
+                        return (
+                          <button
+                            key={card.id}
+                            type="button"
+                            onClick={() => {
+                              setCompanionId(card.id);
+                              setChoicePopKey((k) => k + 1);
+                            }}
+                            className={`text-left rounded-[22px] p-4 border-2 transition-all cursor-pointer active:scale-[0.985] flex flex-col items-center text-center gap-3 ${
+                              isSelected
+                                ? 'border-[#3F4F24] bg-[#3F4F24]/8 shadow-md'
+                                : 'glass-liquid-card border-transparent hover:border-[#3F4F24]/30'
+                            }`}
+                          >
+                            <div className="relative h-24 w-24 flex items-center justify-center">
+                              <img
+                                key={isSelected ? `pop_${card.id}_${choicePopKey}` : `idle_${card.id}`}
+                                src={sprite}
+                                alt={card.title}
+                                className={`w-24 h-24 object-contain select-none ${
+                                  isSelected ? 'tour-mascot-pop tour-mascot-float' : ''
+                                }`}
+                                style={{
+                                  filter:
+                                    'drop-shadow(0 2px 0 rgba(255,253,248,0.95)) drop-shadow(0 8px 14px rgba(28,34,20,0.14))',
+                                }}
+                              />
+                              {isSelected && (
+                                <span className="absolute -top-1 -right-2 px-2 py-0.5 rounded-full bg-[#3F4F24] text-[#FCF9F2] text-[10px] font-semibold">
+                                  Picked ✓
+                                </span>
+                              )}
+                            </div>
+
+                            <div className="space-y-1">
+                              <p className="font-display text-sm font-medium text-[#1C2214]">
+                                {card.title}
+                              </p>
+                              <p className="text-xs text-[#434A3C] leading-snug italic">
+                                “{card.quote}”
+                              </p>
+                            </div>
+                          </button>
+                        );
+                      })}
+                    </div>
+
+                    <div className="flex justify-end pt-1">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          try {
+                            localStorage.setItem('bunkly_companion_id', companionId);
+                            localStorage.setItem('bunkly_companion_prompt_seen', 'true');
+                          } catch {
+                            // Ignore quota
+                          }
+                          setStep(1);
+                        }}
+                        className="glass-jewel-olive w-full sm:w-auto min-h-[46px] px-7 py-2.5 rounded-full text-sm font-semibold inline-flex items-center justify-center gap-2 cursor-pointer active:scale-[0.98] transition-transform"
+                      >
+                        <span>Continue</span>
+                        <ArrowRight className="w-4 h-4" />
+                      </button>
+                    </div>
+                  </motion.div>
+                )}
+
                 {/* STEP 1: NAME */}
                 {step === 1 && (
                   <motion.form
@@ -379,7 +510,16 @@ export default function MascotProfileOnboarding({
                       />
                     </div>
 
-                    <div className="flex justify-end">
+                    <div className="flex flex-col-reverse sm:flex-row sm:items-center justify-between gap-2.5">
+                      <button
+                        type="button"
+                        onClick={() => setStep(0)}
+                        className="min-h-[44px] px-4 py-2 rounded-full text-xs font-semibold text-[#4A5042] hover:text-[#1C2214] inline-flex items-center justify-center sm:justify-start gap-1.5 cursor-pointer"
+                      >
+                        <ArrowLeft className="w-3.5 h-3.5" />
+                        <span>Switch Companion</span>
+                      </button>
+
                       <button
                         type="submit"
                         disabled={trimmedName.length < 1}

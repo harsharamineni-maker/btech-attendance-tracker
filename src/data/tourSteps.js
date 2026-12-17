@@ -4,7 +4,7 @@
  * Bold, teasing Anime Mascot Guide tour script with Two-Layer Context Spotlights,
  * interactive Reaction Reveals, and the 3 Mascot Companion Finale steps (1–14).
  */
-import { ALL_MASCOT_STICKERS } from './mascotBondData';
+import { ALL_MASCOT_STICKERS, getMascotSrc } from './mascotBondData';
 
 export const MASCOT_STICKERS = ALL_MASCOT_STICKERS;
 
@@ -235,3 +235,69 @@ export const TOUR_STEPS = [
     copy: "Log all of today's classes to unlock tonight's secret note. I'll be waiting right down in the corner, cutie~",
   },
 ];
+
+const BOY_STEP_COPY_OVERRIDES = {
+  orb: {
+    title: 'Spin That Ring For Me~',
+    copy: 'Tap any subject pill to rotate this 3D orb. Careful—watching you flick things that smoothly is way too distracting.',
+    reaction: {
+      title: 'Nice Hands, Troublemaker~',
+      copy: 'Watch it lock straight onto your margin. Keep moving like that and I’m gonna lose focus in class.',
+    },
+  },
+  present: {
+    title: 'Showing Off In Class? 😏',
+    copy: 'Tap Present right here. Nothing beats walking into the hall and actually spotting you sitting beside me.',
+  },
+  undo: {
+    title: 'Hands Shaking Around Me? 😅',
+    copy: "Mis-tapped in a rush? Hit Undo—I'll wipe the mistake cleanly before anyone notices.",
+  },
+  ledger: {
+    title: "Don't Ghost Me On Any Subject",
+    copy: 'Zero fake overall % here—every course tracks its own 75% line. Ditch one too often and I’ll sulk all semester.',
+  },
+  'nav-whatif': {
+    title: 'Skip Out With Me? ☕',
+    copy: "Tap What-If. Let's check which boring class we can safely bail on for iced coffee.",
+  },
+  'nav-calendar': {
+    title: 'Want Your Whole Week~',
+    copy: "Tap Calendar. Call me protective, but I like tracking where you've been—and spotting sneaky Working Saturdays.",
+  },
+  'settings-companion': {
+    title: 'Customize (Or Switch/Mute Me)',
+    copy: 'Edit timetables, swap companions anytime, run AI PDF imports, or hit Quiet Mode if a professor walks past!',
+  },
+  'companion-blush': {
+    title: 'Bet You Can Make Me Blush~',
+    copy: "Tap Blush! Every class logged raises our Bond Level—and clearing today's schedule unlocks tonight's Daily Secret.",
+    reaction: {
+      title: 'Okay, Ears Are Burning 👉👈',
+      copy: 'See that Bond bar jump? Check in daily to level us up—and if you ghost yesterday, I’ll pout until you win me back.',
+    },
+  },
+  finish: {
+    title: "Okay, I'm All Yours This Sem ✨",
+    copy: "Log all of today's classes to unlock tonight's secret note. Saved your seat right down in the corner, {name}~",
+  },
+};
+
+export function getTourSteps(companionId = 'girl') {
+  return TOUR_STEPS.map((step) => {
+    const ov = companionId === 'boy' ? BOY_STEP_COPY_OVERRIDES[step.id] : null;
+    const nextReaction = step.reaction
+      ? {
+          ...step.reaction,
+          ...(ov?.reaction || {}),
+          mascot: getMascotSrc(companionId, step.reaction.mascot),
+        }
+      : undefined;
+    return {
+      ...step,
+      ...(ov ? { title: ov.title || step.title, copy: ov.copy || step.copy } : {}),
+      mascot: getMascotSrc(companionId, step.mascot),
+      ...(nextReaction ? { reaction: nextReaction } : {}),
+    };
+  });
+}

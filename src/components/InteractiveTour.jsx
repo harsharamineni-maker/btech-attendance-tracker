@@ -1,9 +1,10 @@
-import { useCallback, useEffect, useId, useRef, useState } from 'react';
+import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { motion, AnimatePresence } from 'framer-motion';
 import { ArrowRight, ChevronDown, ChevronUp } from 'lucide-react';
 import { useMascot } from '../context/MascotContext';
-import { BLUSH_HALO_STICKERS, MASCOT_STICKERS, TOUR_STEPS } from '../data/tourSteps';
+import { getAllMascotStickers, getMascotSrc } from '../data/mascotBondData';
+import { BLUSH_HALO_STICKERS, getTourSteps } from '../data/tourSteps';
 
 const TOUR_FINISH_HEARTS = [
   { left: '12%', top: '34%', hx: '-10px', hx2: '-16px', delay: '0ms', size: 11, color: '#D96B84' },
@@ -24,9 +25,8 @@ const toSelectorList = (selectorInput) =>
     ? [selectorInput]
     : [];
 
-function normalizeMascotPath(mascot) {
-  if (!mascot) return '/mascot/wave.png';
-  return mascot.startsWith('/') ? mascot : `/mascot/${mascot}`;
+function normalizeMascotPath(mascot, companionId = 'girl') {
+  return getMascotSrc(companionId, mascot || 'wave.png');
 }
 
 function triggerHapticTick() {
@@ -179,6 +179,10 @@ export default function InteractiveTour({
 }) {
   const maskId = `tour-mask-${useId().replace(/:/g, '')}`;
   const mascotCtx = useMascot();
+  const companionId = mascotCtx?.companionId || 'girl';
+  const activeSteps = useMemo(() => getTourSteps(companionId), [companionId]);
+  const activeStepsRef = useRef(activeSteps);
+  activeStepsRef.current = activeSteps;
 
   const [stepIndex, setStepIndex] = useState(0);
   const [phase, setPhase] = useState('prompt'); // 'prompt' | 'reacted'
@@ -242,7 +246,7 @@ export default function InteractiveTour({
   const mutationObserverRef = useRef(null);
   const safetyTimerRef = useRef(null);
 
-  const currentStep = isOpen ? TOUR_STEPS[stepIndex] || null : null;
+  const currentStep = isOpen ? activeSteps[stepIndex] || null : null;
   const isClickStep =
     Boolean(currentStep) &&
     (currentStep.action === 'click' || currentStep.advanceOn === 'click');
@@ -280,7 +284,7 @@ export default function InteractiveTour({
     const hole = geomRef.current.hole;
     const ring = geomRef.current.ring;
     const currentStatus = statusRef.current;
-    const step = TOUR_STEPS[stepIndexRef.current] || null;
+    const step = activeStepsRef.current[stepIndexRef.current] || null;
     const curPhase = phaseRef.current;
     const isStepClick =
       Boolean(step) && (step.action === 'click' || step.advanceOn === 'click');
@@ -513,7 +517,7 @@ export default function InteractiveTour({
   const enterStepSideEffects = useCallback((index) => {
     if (lastEnteredStepRef.current === index) return;
     lastEnteredStepRef.current = index;
-    const step = TOUR_STEPS[index];
+    const step = activeStepsRef.current[index];
     if (!step) return;
     step?.onEnter?.();
     callbacksRef.current.setTourRevealCompanion?.(Boolean(step.revealCompanion));
@@ -526,12 +530,13 @@ export default function InteractiveTour({
     (nextIndex) => {
       clearAllTourTimers();
 
-      const prevStep = TOUR_STEPS[stepIndexRef.current];
+      const stepsList = activeStepsRef.current;
+      const prevStep = stepsList[stepIndexRef.current];
       if (prevStep?.closeNoticesOnExit && nextIndex > stepIndexRef.current) {
         callbacksRef.current.onCloseNotices?.();
       }
 
-      if (nextIndex >= TOUR_STEPS.length) {
+      if (nextIndex >= stepsList.length) {
         lastEnteredStepRef.current = -1;
         callbacksRef.current.setTourRevealCompanion?.(false);
         callbacksRef.current.setHubOpen?.(false);
@@ -591,19 +596,19 @@ export default function InteractiveTour({
   // Report current step ID upstream without causing parent/context churn resets
   useEffect(() => {
     callbacksRef.current.onStepChange?.(
-      isOpen ? TOUR_STEPS[stepIndex]?.id || null : null
+      isOpen ? activeStepsRef.current[stepIndex]?.id || null : null
     );
   }, [isOpen, stepIndex]);
 
-  // Preload all 18 mascot sprites for instant frame-0 swaps
+  // Preload all 18 active mascot sprites for instant frame-0 swaps
   useEffect(() => {
     if (!showWelcome && !isOpen) return;
-    MASCOT_STICKERS.forEach((src) => {
+    getAllMascotStickers(companionId).forEach((src) => {
       const img = new Image();
       img.src = src;
       img.decode?.().catch(() => {});
     });
-  }, [showWelcome, isOpen]);
+  }, [showWelcome, isOpen, companionId]);
 
   // Cleanup only on component unmount
   useEffect(() => {
@@ -660,7 +665,7 @@ export default function InteractiveTour({
   // Core Target / Reveal DOM Resolver — strictly keyed by [isOpen, stepIndex, phase]
   useEffect(() => {
     if (!isOpen) return undefined;
-    const step = TOUR_STEPS[stepIndex];
+    const step = activeStepsRef.current[stepIndex];
     if (!step) return undefined;
 
     clearResolutionTimers();
@@ -934,20 +939,24 @@ export default function InteractiveTour({
 
   if (typeof document === 'undefined') return null;
 
+  const welcomeFirstName =
+    mascotCtx?.firstName && mascotCtx.firstName !== 'cutie' ? mascotCtx.firstName : '';
   const isReacted = phase === 'reacted' && Boolean(currentStep?.reaction);
   const activeMascot = currentStep
-    ? normalizeMascotPath(isReacted ? currentStep.reaction.mascot : currentStep.mascot)
-    : '/mascot/wave.png';
-  const activeTitle = currentStep
+    ? normalizeMascotPath(isReacted ? currentStep.reaction.mascot : currentStep.mascot, companionId)
+    : getMascotSrc(companionId, 'wave.png');
+  const rawTitle = currentStep
     ? isReacted
       ? currentStep.reaction.title
       : currentStep.title
     : '';
-  const activeCopy = currentStep
+  const rawCopy = currentStep
     ? isReacted
       ? currentStep.reaction.copy
       : currentStep.copy
     : '';
+  const activeTitle = rawTitle.replace(/\{name\}/g, welcomeFirstName || 'cutie');
+  const activeCopy = rawCopy.replace(/\{name\}/g, welcomeFirstName || 'cutie');
 
   // In fallback mode on click steps, expose a Next button so the user is never blocked
   const rawAction = currentStep ? (isReacted ? 'next' : currentStep.action) : 'next';
@@ -955,12 +964,11 @@ export default function InteractiveTour({
     status === 'fallback' && rawAction === 'click' ? 'next' : rawAction;
 
   const progressPct = currentStep
-    ? Math.round(((stepIndex + 1) / TOUR_STEPS.length) * 100)
+    ? Math.round(((stepIndex + 1) / activeSteps.length) * 100)
     : 0;
-  const showBlushHalo = BLUSH_HALO_STICKERS.has(activeMascot);
+  const canonicalActiveMascot = getMascotSrc('girl', activeMascot);
+  const showBlushHalo = BLUSH_HALO_STICKERS.has(canonicalActiveMascot);
   const showFinishSparkles = currentStep?.action === 'finish' && !isReacted;
-  const welcomeFirstName =
-    mascotCtx?.firstName && mascotCtx.firstName !== 'cutie' ? mascotCtx.firstName : '';
 
   return createPortal(
     <AnimatePresence>
@@ -990,7 +998,7 @@ export default function InteractiveTour({
                 className="pointer-events-none absolute w-20 h-20 rounded-full bg-rose-300/25 blur-md"
               />
               <img
-                src="/mascot/wave.png"
+                src={getMascotSrc(companionId, 'wave.png')}
                 alt="Anime guide waving"
                 className="tour-mascot-pop tour-mascot-float relative w-24 h-28 object-contain select-none"
                 style={{
@@ -1003,12 +1011,18 @@ export default function InteractiveTour({
             <div className="min-w-0 flex-1 space-y-2.5">
               <div>
                 <h2 className="font-display font-medium text-lg leading-snug text-[#161A11]">
-                  {welcomeFirstName
+                  {companionId === 'boy'
+                    ? welcomeFirstName
+                      ? `Saved a seat right here, ${welcomeFirstName}~`
+                      : 'Saved a seat right here~'
+                    : welcomeFirstName
                     ? `Well, well, ${welcomeFirstName}... look who finally came to see me~`
                     : 'Well, well... look who finally came to see me~'}
                 </h2>
                 <p className="text-xs text-[#434A3C] mt-1 leading-relaxed">
-                  Give me 60 seconds alone with you. I’ll guard your 75%... and make it dangerously hard to stop thinking about me.
+                  {companionId === 'boy'
+                    ? 'Give me 60 seconds to show you around. I’ll guard your 75%... and keep every boring lecture entertaining.'
+                    : 'Give me 60 seconds alone with you. I’ll guard your 75%... and make it dangerously hard to stop thinking about me.'}
                 </p>
               </div>
 

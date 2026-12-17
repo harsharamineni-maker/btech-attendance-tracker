@@ -1787,10 +1787,40 @@ export const MASCOT_DIALOGUE_BANK = {
       copy: 'Welcome back online! Synced your {count} offline update(s) right to your account.',
     },
   ],
+
+  companion_welcome: [
+    {
+      mascot: '/mascot/wave.png',
+      title: 'Missed Me Already?~ 👋',
+      copy: 'Back on duty guarding your 75%, {name}~ Your Bond Level, streak, and Daily Secrets are all safe right here.',
+    },
+    {
+      mascot: '/mascot/wink.png',
+      title: 'Right Back By Your Side ✨',
+      copy: 'Happy to take over again, {name}! Let’s keep those rings green together~',
+    },
+    {
+      mascot: '/mascot/heart.png',
+      title: 'Always Here For You ♥',
+      copy: 'Missed keeping watch over your classes, {name}~ Tap anytime when you want to chat or check safe bunks!',
+    },
+    {
+      mascot: '/mascot/smile.png',
+      title: 'Ready When You Are~ ✨',
+      copy: 'Everything carried straight over smoothly, {name}! Let’s make today’s logs spotless.',
+    },
+  ],
 };
 
-export function pickMascotDialogue(category, vars = {}, lastIdxMap = {}, bondLevel = 1) {
-  const rawPool = MASCOT_DIALOGUE_BANK[category] || MASCOT_DIALOGUE_BANK.poke_casual;
+export function pickMascotDialogue(
+  category,
+  vars = {},
+  lastIdxMap = {},
+  bondLevel = 1,
+  dialogueBank = MASCOT_DIALOGUE_BANK
+) {
+  const activeBank = dialogueBank || MASCOT_DIALOGUE_BANK;
+  const rawPool = activeBank[category] || activeBank.poke_casual || MASCOT_DIALOGUE_BANK.poke_casual;
   const eligible = rawPool.filter((item) => !item.minLevel || bondLevel >= item.minLevel);
   const pool = eligible.length > 0 ? eligible : rawPool;
 
