@@ -2,7 +2,7 @@
       "relation": ["delegate_permission/common.handle_all_urls"],
       "target": {
         "namespace": "android_app",
-        "package_name": "com.harsha061.attendance",
-        "sha256_cert_fingerprints": ["BC:C6:CE:23:50:53:C8:A9:70:88:44:95:BD:35:2D:10:00:6F:B9:07:36:7E:1F:A8:D9:5B:0D:C8:6E:30:6D:B0"]
+        "package_name": "com.bunkly.app",
+        "sha256_cert_fingerprints": ["24:3C:24:3C:D2:DA:C7:D0:F5:95:BD:08:86:46:F2:CE:EE:7C:17:FD:22:74:51:B9:2E:A9:C1:0E:A2:AD:29:77"]
       }
     }]
