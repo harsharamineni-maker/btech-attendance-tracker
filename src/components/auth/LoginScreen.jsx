@@ -8,10 +8,15 @@ import {
   X,
   CheckCircle2,
   ShieldCheck,
+  Sun,
+  Moon,
+  WifiOff,
 } from 'lucide-react';
 import AntigravityDotsCanvas from '../three/AntigravityDotsCanvas';
 import FooterBadge from '../ui/FooterBadge';
 import ModalPortal from '../ui/ModalPortal';
+import { useTheme } from '../../context/ThemeContext';
+import { useOnlineStatus } from '../../hooks/useOnlineStatus';
 import {
   auth,
   googleProvider,
@@ -160,6 +165,8 @@ function GoogleGlyph() {
 }
 
 export default function LoginScreen({ onLocalPreview, externalError = '' }) {
+  const { isDark, toggleTheme } = useTheme() || { isDark: false, toggleTheme: () => {} };
+  const { isOnline } = useOnlineStatus();
   const [signingIn, setSigningIn] = useState(false);
   const [error, setError] = useState('');
   const [showFeatures, setShowFeatures] = useState(false);
@@ -286,15 +293,35 @@ export default function LoginScreen({ onLocalPreview, externalError = '' }) {
           <span className="font-display font-medium text-lg sm:text-xl tracking-[-0.025em] text-[#1C2214]">
             Bunkly
           </span>
+          {!isOnline && (
+            <span
+              title="Offline"
+              className="w-2 h-2 rounded-full bg-[#E2A84B] animate-pulse shrink-0"
+            />
+          )}
         </div>
+
+        <button
+          type="button"
+          onClick={toggleTheme}
+          aria-label={isDark ? 'Switch to Warm Beige Light Mode' : 'Switch to Dark Moss Mode'}
+          title={isDark ? 'Light Mode' : 'Dark Mode'}
+          className="glass-liquid-pill w-10 h-10 rounded-full inline-flex items-center justify-center text-[#1C2214] hover:border-[#3F4F24]/50 cursor-pointer transition-colors"
+        >
+          {isDark ? <Sun className="w-4 h-4 text-[#E2A84B]" /> : <Moon className="w-4 h-4" />}
+        </button>
       </header>
 
       {/* Spacious Editorial Liquid Glass Hero (4 clean focal elements) */}
       <main className="relative z-10 flex-1 flex flex-col items-center justify-center px-5 sm:px-8 py-6 sm:py-10">
-        {/* Soft Radial Warm-Beige Vignette Fade so background dashes stay subtle behind text */}
+        {/* Soft Radial Warm-Beige / Dark-Moss Vignette Fade so background dashes stay subtle behind text */}
         <div
           aria-hidden="true"
-          className="pointer-events-none absolute inset-x-0 top-1/2 -translate-y-1/2 mx-auto w-[min(780px,96vw)] h-[460px] rounded-full bg-[radial-gradient(ellipse_at_center,rgba(242,237,228,0.92)_0%,rgba(242,237,228,0.68)_52%,transparent_80%)]"
+          className={`pointer-events-none absolute inset-x-0 top-1/2 -translate-y-1/2 mx-auto w-[min(780px,96vw)] h-[460px] rounded-full ${
+            isDark
+              ? 'bg-[radial-gradient(ellipse_at_center,rgba(18,21,15,0.88)_0%,rgba(18,21,15,0.58)_52%,transparent_80%)]'
+              : 'bg-[radial-gradient(ellipse_at_center,rgba(242,237,228,0.92)_0%,rgba(242,237,228,0.68)_52%,transparent_80%)]'
+          }`}
         />
 
         <motion.div
@@ -357,11 +384,11 @@ export default function LoginScreen({ onLocalPreview, externalError = '' }) {
           <div className="mt-7 flex flex-col sm:flex-row items-center justify-center gap-3 w-full max-w-sm sm:max-w-none mx-auto">
             <motion.button
               type="button"
-              whileHover={{ scale: 1.02 }}
-              whileTap={{ scale: 0.98 }}
-              disabled={signingIn}
+              whileHover={isOnline ? { scale: 1.02 } : undefined}
+              whileTap={isOnline ? { scale: 0.98 } : undefined}
+              disabled={signingIn || !isOnline}
               onClick={handleGoogleSignIn}
-              className="glass-jewel-olive w-full sm:w-auto min-h-[50px] inline-flex items-center justify-center gap-3 px-7 py-3 rounded-full font-semibold text-sm transition-all disabled:opacity-65 cursor-pointer"
+              className="glass-jewel-olive w-full sm:w-auto min-h-[50px] inline-flex items-center justify-center gap-3 px-7 py-3 rounded-full font-semibold text-sm transition-all disabled:opacity-60 disabled:cursor-not-allowed cursor-pointer"
             >
               {signingIn ? <Loader2 className="w-4 h-4 animate-spin" /> : <GoogleGlyph />}
               <span>{signingIn ? 'Signing in with Google…' : 'Continue with Google'}</span>
@@ -391,6 +418,13 @@ export default function LoginScreen({ onLocalPreview, externalError = '' }) {
             </div>
           )}
 
+          {!isOnline && (
+            <p className="mt-3 inline-flex items-center justify-center gap-1.5 text-xs font-medium text-[#8E5B12]">
+              <WifiOff className="w-3.5 h-3.5" />
+              <span>Offline — reconnect to internet to sign in with Google.</span>
+            </p>
+          )}
+
           {visibleError && (
             <div
               role="alert"
@@ -402,7 +436,7 @@ export default function LoginScreen({ onLocalPreview, externalError = '' }) {
           )}
 
           {/* 4. Subtle Single-Line Summary */}
-          <p className="mt-6 text-[11px] text-[#1C2214]/55">
+          <p className="mt-6 text-[11px] text-[#1C2214]/55 dark:text-[#A5AE98]">
             1-min guided tour · Classroom Quiet Mode · Cloud synced via Google
           </p>
         </motion.div>

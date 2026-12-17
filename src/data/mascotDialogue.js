@@ -934,28 +934,87 @@ export const MASCOT_DIALOGUE_BANK = {
     {
       mascot: '/mascot/sleepy.png',
       title: 'Still Awake, {name}? 🌙',
-      copy: 'Checking attendance this late? Up thinking about me—or just tomorrow’s 8 AM?',
-    },
-    {
-      mascot: '/mascot/sleepy.png',
-      title: 'Night Owl~',
-      copy: 'Don’t stay up too late or tomorrow’s first lecture is gonna hurt. Get some rest!',
+      copy: 'Up past midnight checking attendance... missing me, or stressing over tomorrow’s 8 AM?',
+      quickReplies: [
+        {
+          label: "Couldn't sleep without you",
+          replyMascot: '/mascot/kiss.png',
+          heartBurst: true,
+          xp: 8,
+          replyText: 'Mmm, dangerous answer, {name}... come back safely tomorrow and log in for me, okay? Goodnight~ 💋',
+        },
+        {
+          label: 'Stressing over an 8 AM',
+          replyMascot: '/mascot/wink.png',
+          heartBurst: false,
+          xp: 6,
+          replyText: 'Hey, your 75% math is locked in right here. Get some sleep now—I’ll cheer for you at 8 AM!',
+        },
+      ],
     },
     {
       mascot: '/mascot/shy.png',
-      title: 'Midnight Visit? 👉👈',
-      copy: 'Sneaking in a late-night check-in? Alright, alright... just sleep soon for me, okay?',
-    },
-    {
-      mascot: '/mascot/secret.png',
-      title: 'Quiet Hours~',
-      copy: 'All logs checked, {name}? Good—close your eyes before your 8 AM alarm hates you.',
+      title: 'Late Night Visit? 👉👈',
+      copy: 'Sneaking in between 11:30 PM and dawn just to see me, {name}? Sleep soon before your alarm hates you~',
+      quickReplies: [
+        {
+          label: "Couldn't sleep without you",
+          replyMascot: '/mascot/kiss.png',
+          heartBurst: true,
+          xp: 8,
+          replyText: 'Keep talking like that at midnight and I won’t let you log off, {name}~ Sweet dreams! 💋',
+        },
+        {
+          label: 'Stressing over an 8 AM',
+          replyMascot: '/mascot/wink.png',
+          heartBurst: false,
+          xp: 6,
+          replyText: 'Set that alarm, drop your phone, and let me guard your timetable overnight~',
+        },
+      ],
     },
     {
       minLevel: 3,
       mascot: '/mascot/blush_peek.png',
-      title: 'Couldn’t Sleep Without Me?',
-      copy: 'Okay fine, staying up just to say hi is kinda sweet, {name}... now go get cozy rest!',
+      title: 'Midnight Check-In~ 🌙',
+      copy: 'Okay fine, visiting me this late is kinda cute, {name}... now promise me you’ll actually rest?',
+      quickReplies: [
+        {
+          label: "Couldn't sleep without you",
+          replyMascot: '/mascot/kiss.png',
+          heartBurst: true,
+          xp: 8,
+          replyText: 'Goodnight, favorite person~ See you after your first lecture tomorrow! 💋',
+        },
+        {
+          label: 'Stressing over an 8 AM',
+          replyMascot: '/mascot/wink.png',
+          heartBurst: false,
+          xp: 6,
+          replyText: 'Tomorrow’s 8 AM doesn’t stand a chance against us. Close your eyes now!',
+        },
+      ],
+    },
+    {
+      mascot: '/mascot/secret.png',
+      title: 'Quiet Hours~ ✨',
+      copy: 'Burning the midnight oil, {name}? I’m right here keeping your percentages safe until morning~',
+      quickReplies: [
+        {
+          label: "Couldn't sleep without you",
+          replyMascot: '/mascot/kiss.png',
+          heartBurst: true,
+          xp: 8,
+          replyText: 'Best late-night excuse ever, {name}~ Now curl up and sleep well for me! 💋',
+        },
+        {
+          label: 'Stressing over an 8 AM',
+          replyMascot: '/mascot/wink.png',
+          heartBurst: false,
+          xp: 6,
+          replyText: 'Deep breath—we’ve got plenty of margin. Rest up and own tomorrow morning!',
+        },
+      ],
     },
   ],
 
@@ -1654,6 +1713,78 @@ export const MASCOT_DIALOGUE_BANK = {
       mascot: '/mascot/blush_peek.png',
       title: '{streak} Days Of Us~',
       copy: '{streak} days checking in with me, {name}! Officially obsessed with watching your streak climb~',
+    },
+  ],
+
+  theme_dark: [
+    {
+      mascot: '/mascot/blush_peek.png',
+      title: 'Lights Down Low~ 🌙',
+      copy: 'Oooh, turning the lights down, {name}? Late-night study vibes suit us dangerously well~',
+    },
+    {
+      mascot: '/mascot/wink.png',
+      title: 'Dark Moss Mode On!',
+      copy: 'Dimming the lights just to keep me up with you? Smooth move, {name}~',
+    },
+    {
+      mascot: '/mascot/shy.png',
+      title: 'Cozy After Dark~',
+      copy: 'Everything glows a little warmer in Dark Moss... especially when you check in with me.',
+    },
+  ],
+
+  theme_light: [
+    {
+      mascot: '/mascot/excited.png',
+      title: 'Sunlit Morning Glow ☀️',
+      copy: 'Morning sunshine vibes~ Ready to make today’s 75% look effortless, {name}?',
+    },
+    {
+      mascot: '/mascot/smile.png',
+      title: 'Warm Beige Back!',
+      copy: 'Bright, crisp, and wide awake—let’s crush today’s schedule together~',
+    },
+    {
+      mascot: '/mascot/starry.png',
+      title: 'Fresh Daylight~ ✨',
+      copy: 'Sunlit glass looks so good on us, {name}! Let’s keep those attendance rings green.',
+    },
+  ],
+
+  went_offline: [
+    {
+      mascot: '/mascot/surprised.png',
+      title: 'Dead-Zone Classroom?! 📵',
+      copy: 'Zero bars? Classic lecture hall. Don’t worry, I’m hanging onto all your taps right here until signal returns~',
+    },
+    {
+      mascot: '/mascot/pout.png',
+      title: 'No Signal, Still Here~',
+      copy: 'Campus Wi-Fi ghosted us, {name}, not me! Keep marking classes—I’ll sync everything the second we’re back.',
+    },
+    {
+      mascot: '/mascot/beckon.png',
+      title: 'Offline Safe Mode ✨',
+      copy: 'Bunker classroom signal? Relax, {name}—every Present or Absent tap stays saved locally on your device.',
+    },
+  ],
+
+  back_online: [
+    {
+      mascot: '/mascot/heart.png',
+      title: 'Back Online & Synced ♥',
+      copy: 'Signal’s back—I saved every single tap while you were offline! That’s {count} log(s) safely backed up~',
+    },
+    {
+      mascot: '/mascot/kiss.png',
+      title: 'Cloud Synced!! 💋',
+      copy: 'Reconnected smoothly, {name}! All {count} offline class mark(s) are safely tucked into the cloud.',
+    },
+    {
+      mascot: '/mascot/starry.png',
+      title: 'Never Missed A Beat ✨',
+      copy: 'Welcome back online! Synced your {count} offline update(s) right to your account.',
     },
   ],
 };

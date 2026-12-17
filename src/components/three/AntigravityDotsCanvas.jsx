@@ -1,4 +1,5 @@
 import { useEffect, useRef } from 'react';
+import { useTheme } from '../../context/ThemeContext';
 
 /**
  * Antigravity-style interactive radial dot-to-dash particle field.
@@ -7,6 +8,9 @@ import { useEffect, useRef } from 'react';
  * - Faint micro-dots outside radius R; crisp radial dashes inside R with clean focal pocket
  */
 export default function AntigravityDotsCanvas({ className = '' }) {
+  const { isDark } = useTheme();
+  const isDarkRef = useRef(isDark);
+  isDarkRef.current = isDark;
   const canvasRef = useRef(null);
 
   useEffect(() => {
@@ -18,7 +22,9 @@ export default function AntigravityDotsCanvas({ className = '' }) {
     let width = window.innerWidth;
     let height = window.innerHeight;
     let particles = [];
-    const activeColors = ['#4F5D2F', '#3A4620', '#8E9B6E', '#C98A2E'];
+    const activeColors = isDark
+      ? ['#8FB359', '#9AC062', '#66823A', '#E2A84B']
+      : ['#4F5D2F', '#3A4620', '#8E9B6E', '#C98A2E'];
 
     const buildGrid = () => {
       width = window.innerWidth;
@@ -136,8 +142,8 @@ export default function AntigravityDotsCanvas({ className = '' }) {
           // Outside R: faint micro-dots (softened ~55% for crisp hero typography contrast)
           ctx.beginPath();
           ctx.arc(px, py, 1.05, 0, Math.PI * 2);
-          ctx.fillStyle = '#5C6152';
-          ctx.globalAlpha = 0.07;
+          ctx.fillStyle = isDarkRef.current ? '#A5AE98' : '#5C6152';
+          ctx.globalAlpha = isDarkRef.current ? 0.11 : 0.07;
           ctx.fill();
           continue;
         }
@@ -194,7 +200,7 @@ export default function AntigravityDotsCanvas({ className = '' }) {
       window.removeEventListener('touchmove', onTouchMove);
       resizeObserver.disconnect();
     };
-  }, []);
+  }, [isDark]);
 
   return (
     <canvas

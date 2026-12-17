@@ -3,6 +3,19 @@ import * as THREE from 'three';
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
 import { ChevronLeft, ChevronRight, RotateCcw } from 'lucide-react';
 import { STATUS_COLORS } from '../../utils/attendanceMath';
+import { useTheme } from '../../context/ThemeContext';
+
+const DARK_STATUS_HEX = {
+  safe: '#9AC062',
+  borderline: '#E2A84B',
+  danger: '#E57A6E',
+  unlogged: '#A5AE98',
+};
+
+function getThemeStatusHex(status, isDark) {
+  if (isDark) return DARK_STATUS_HEX[status] || DARK_STATUS_HEX.unlogged;
+  return STATUS_COLORS[status]?.hex || '#8E9B6E';
+}
 
 /**
  * Interactive 3D Subject Astrolabe & Orbiting Satellites.
@@ -29,16 +42,18 @@ export default function AttendanceOrbCanvas({
   onSelectSubject = null,
   heightClass = 'h-[225px] sm:h-[260px] md:h-[330px]',
 }) {
+  const { isDark } = useTheme();
   const containerRef = useRef(null);
   const stripRef = useRef(null);
   const targetStateRef = useRef({
     percentage: percentage ?? 0,
     hasData: percentage !== null && percentage !== undefined,
-    colorHex: STATUS_COLORS[status]?.hex || '#8E9B6E',
+    colorHex: getThemeStatusHex(status, isDark),
     targetPct: targetPercentage,
     hasDangerSubject,
     satellites,
     pulseKey,
+    isDark,
   });
   const [webglFallback, setWebglFallback] = useState(false);
 
@@ -46,13 +61,14 @@ export default function AttendanceOrbCanvas({
     targetStateRef.current = {
       percentage: percentage ?? 0,
       hasData: percentage !== null && percentage !== undefined,
-      colorHex: STATUS_COLORS[status]?.hex || '#8E9B6E',
+      colorHex: getThemeStatusHex(status, isDark),
       targetPct: targetPercentage,
       hasDangerSubject,
       satellites,
       pulseKey,
+      isDark,
     };
-  }, [percentage, status, targetPercentage, hasDangerSubject, satellites, pulseKey]);
+  }, [percentage, status, targetPercentage, hasDangerSubject, satellites, pulseKey, isDark]);
 
   useEffect(() => {
     const container = containerRef.current;
@@ -117,9 +133,9 @@ export default function AttendanceOrbCanvas({
     // 1. Outer Sculpted Blown-Crystal Optical Glass Dial Ring (single-pass physical glass)
     const dialGeo = new THREE.TorusGeometry(2.02, 0.068, 16, 64);
     const dialMat = new THREE.MeshPhysicalMaterial({
-      color: 0xfbf7ee,
+      color: isDark ? 0x22291c : 0xfbf7ee,
       transparent: true,
-      opacity: 0.46,
+      opacity: isDark ? 0.62 : 0.46,
       roughness: 0.08,
       metalness: 0.08,
       clearcoat: 1.0,
@@ -132,7 +148,7 @@ export default function AttendanceOrbCanvas({
     // 12 Delicate Radial Tick Markers around the Outer Dial
     const tickGeo = new THREE.BoxGeometry(0.032, 0.11, 0.04);
     const tickMat = new THREE.MeshStandardMaterial({
-      color: 0x7e8474,
+      color: isDark ? 0x8fb359 : 0x7e8474,
       roughness: 0.22,
       metalness: 0.55,
     });
@@ -177,9 +193,9 @@ export default function AttendanceOrbCanvas({
     // 2. Inner Base Blown-Crystal Track Torus (wider inner opening for center lens)
     const trackGeo = new THREE.TorusGeometry(1.62, 0.15, 20, 64);
     const trackMat = new THREE.MeshPhysicalMaterial({
-      color: 0xf7f2e8,
+      color: isDark ? 0x2b3423 : 0xf7f2e8,
       transparent: true,
-      opacity: 0.44,
+      opacity: isDark ? 0.56 : 0.44,
       roughness: 0.08,
       metalness: 0.08,
       clearcoat: 1.0,
@@ -219,9 +235,9 @@ export default function AttendanceOrbCanvas({
     // 4. Inner Faceted Optical Crystal Core (single-pass physical glass)
     const coreGeo = new THREE.IcosahedronGeometry(0.62, 1);
     const coreMat = new THREE.MeshPhysicalMaterial({
-      color: 0xfaf7f0,
+      color: isDark ? 0x2c3623 : 0xfaf7f0,
       emissive: currentColor,
-      emissiveIntensity: 0.14,
+      emissiveIntensity: isDark ? 0.24 : 0.14,
       transparent: true,
       opacity: 0.56,
       roughness: 0.08,
@@ -262,11 +278,11 @@ export default function AttendanceOrbCanvas({
 
     const getSatelliteColorHex = (sat) => {
       if (sat.status && sat.status !== 'unlogged') {
-        return STATUS_COLORS[sat.status]?.hex || '#8E9B6E';
+        return getThemeStatusHex(sat.status, isDark);
       }
-      if (sat.type === 'Tutorial') return '#C99542';
-      if (sat.type === 'Lab') return '#9BAE76';
-      return '#6F8245';
+      if (sat.type === 'Tutorial') return isDark ? '#E2A84B' : '#C99542';
+      if (sat.type === 'Lab') return isDark ? '#9AC062' : '#9BAE76';
+      return isDark ? '#8FB359' : '#6F8245';
     };
 
     const syncSatellites = (satList) => {
@@ -613,9 +629,10 @@ export default function AttendanceOrbCanvas({
         container.removeChild(renderer.domElement);
       }
     };
-  }, []);
+  }, [isDark]);
 
   const statusMeta = STATUS_COLORS[status] || STATUS_COLORS.unlogged;
+  const activeHex = getThemeStatusHex(status, isDark);
 
   const scrollStrip = (dir) => {
     if (!stripRef.current) return;
@@ -630,11 +647,11 @@ export default function AttendanceOrbCanvas({
 
   const getPillDotColor = (sat) => {
     if (sat.status && sat.status !== 'unlogged') {
-      return STATUS_COLORS[sat.status]?.hex || '#8E9B6E';
+      return getThemeStatusHex(sat.status, isDark);
     }
-    if (sat.type === 'Tutorial') return '#B6761B';
-    if (sat.type === 'Lab') return '#3F5023';
-    return '#4F5D2F';
+    if (sat.type === 'Tutorial') return isDark ? '#E2A84B' : '#B6761B';
+    if (sat.type === 'Lab') return isDark ? '#8FB359' : '#3F5023';
+    return isDark ? '#9AC062' : '#4F5D2F';
   };
 
   return (
@@ -650,7 +667,7 @@ export default function AttendanceOrbCanvas({
           <div className="absolute inset-0 flex items-center justify-center pointer-events-none">
             <div
               className="w-48 h-48 rounded-full border-[14px] transition-colors duration-500"
-              style={{ borderColor: statusMeta.hex }}
+              style={{ borderColor: activeHex }}
             />
           </div>
         )}
@@ -663,14 +680,14 @@ export default function AttendanceOrbCanvas({
             </p>
             <p
               className="font-mono-num text-xl sm:text-2xl font-semibold tracking-tight mt-0.5 leading-tight transition-colors duration-300"
-              style={{ color: statusMeta.hex }}
+              style={{ color: activeHex }}
             >
               {hudMainValue}
             </p>
             <div className="mt-0.5 flex items-center justify-center gap-1">
               <span
                 className="inline-block w-1.5 h-1.5 rounded-full shrink-0"
-                style={{ backgroundColor: statusMeta.hex }}
+                style={{ backgroundColor: activeHex }}
               />
               <span className="text-[10px] font-medium text-[#171C11] whitespace-normal leading-tight">
                 {hudSubline || `${statusMeta.label} · ${targetPercentage}%`}

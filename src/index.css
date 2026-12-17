@@ -1,4 +1,5 @@
 @import "tailwindcss";
+@custom-variant dark (&:where(.dark, .dark *));
 
 @theme {
   --font-display: "Fraunces", Georgia, serif;
@@ -572,4 +573,305 @@ html[data-reduced-glass="true"] .ambient-pool-b {
 .no-scrollbar {
   -ms-overflow-style: none;
   scrollbar-width: none;
+}
+
+/* =========================================================
+   DARK MOSS & OLIVE THEME SYSTEM (html.dark)
+   ========================================================= */
+html.dark {
+  color-scheme: dark;
+}
+
+html.dark body {
+  background-color: #12150F;
+  background-image:
+    radial-gradient(ellipse 75% 55% at 50% 4%, rgba(72, 92, 42, 0.24) 0%, rgba(18, 21, 15, 0) 72%),
+    radial-gradient(ellipse 58% 48% at 88% 20%, rgba(92, 118, 56, 0.16) 0%, rgba(18, 21, 15, 0) 74%),
+    radial-gradient(ellipse 68% 58% at 14% 86%, rgba(164, 124, 52, 0.12) 0%, rgba(18, 21, 15, 0) 76%),
+    linear-gradient(165deg, #161A12 0%, #12150F 56%, #0D100B 100%);
+  color: #F2ECE0;
+}
+
+html.dark input,
+html.dark select,
+html.dark textarea {
+  color: #F2ECE0;
+}
+
+html.dark input::placeholder,
+html.dark textarea::placeholder {
+  color: #8E9782;
+}
+
+html.dark option {
+  background-color: #1C2217;
+  color: #F2ECE0;
+}
+
+html.dark ::-webkit-scrollbar-track {
+  background: #171B13;
+}
+html.dark ::-webkit-scrollbar-thumb {
+  background: #353F2B;
+}
+html.dark ::-webkit-scrollbar-thumb:hover {
+  background: #556D2F;
+}
+
+html.dark .glass-liquid-chrome {
+  background: linear-gradient(
+    165deg,
+    rgba(30, 36, 25, 0.88) 0%,
+    rgba(22, 27, 18, 0.82) 52%,
+    rgba(18, 22, 15, 0.88) 100%
+  );
+  backdrop-filter: blur(24px) saturate(160%);
+  -webkit-backdrop-filter: blur(24px) saturate(160%);
+  border: 1px solid rgba(242, 236, 224, 0.12);
+  box-shadow:
+    inset 0 1.5px 1px rgba(242, 236, 224, 0.14),
+    inset 0 -2px 5px rgba(0, 0, 0, 0.35),
+    0 20px 42px -14px rgba(0, 0, 0, 0.55),
+    0 6px 14px -4px rgba(0, 0, 0, 0.32);
+}
+
+html.dark .glass-liquid-chrome::before {
+  background: radial-gradient(
+    120% 62% at 50% 0%,
+    rgba(242, 236, 224, 0.11) 0%,
+    rgba(242, 236, 224, 0.03) 40%,
+    rgba(242, 236, 224, 0) 68%
+  );
+}
+
+html.dark .glass-liquid-modal {
+  background: linear-gradient(
+    165deg,
+    rgba(28, 34, 23, 0.95) 0%,
+    rgba(19, 23, 15, 0.94) 100%
+  );
+  backdrop-filter: blur(24px) saturate(155%);
+  -webkit-backdrop-filter: blur(24px) saturate(155%);
+  border: 1px solid rgba(242, 236, 224, 0.13);
+  box-shadow:
+    inset 0 1.5px 1px rgba(242, 236, 224, 0.14),
+    inset 0 -2px 6px rgba(0, 0, 0, 0.38),
+    0 26px 56px -14px rgba(0, 0, 0, 0.65);
+}
+
+html.dark .glass-liquid-modal::before {
+  background: radial-gradient(
+    120% 48% at 50% 0%,
+    rgba(242, 236, 224, 0.09) 0%,
+    rgba(242, 236, 224, 0) 66%
+  );
+}
+
+html.dark .glass-liquid-card,
+html.dark .editorial-card {
+  background: linear-gradient(
+    160deg,
+    rgba(28, 34, 23, 0.84) 0%,
+    rgba(21, 26, 17, 0.78) 100%
+  );
+  border-top: 1px solid rgba(242, 236, 224, 0.15);
+  border-left: 1px solid rgba(242, 236, 224, 0.10);
+  border-right: 1px solid rgba(242, 236, 224, 0.07);
+  border-bottom: 1.5px solid rgba(0, 0, 0, 0.42);
+  box-shadow:
+    inset 0 1px 0 rgba(242, 236, 224, 0.09),
+    0 14px 30px -12px rgba(0, 0, 0, 0.45);
+}
+
+html.dark .glass-liquid-card:hover,
+html.dark .editorial-card:hover {
+  border-top-color: rgba(242, 236, 224, 0.22);
+  border-left-color: rgba(242, 236, 224, 0.14);
+}
+
+html.dark .editorial-card-elevated {
+  background: linear-gradient(
+    158deg,
+    rgba(30, 36, 24, 0.88) 0%,
+    rgba(22, 27, 18, 0.82) 100%
+  );
+  border-top: 1px solid rgba(242, 236, 224, 0.16);
+  border-left: 1px solid rgba(242, 236, 224, 0.10);
+  border-right: 1px solid rgba(242, 236, 224, 0.08);
+  border-bottom: 1.5px solid rgba(0, 0, 0, 0.45);
+  box-shadow:
+    inset 0 1.5px 0 rgba(242, 236, 224, 0.10),
+    0 20px 44px -14px rgba(0, 0, 0, 0.52);
+}
+
+html.dark .glass-liquid-pill {
+  background: linear-gradient(
+    180deg,
+    rgba(40, 48, 33, 0.90) 0%,
+    rgba(30, 36, 24, 0.86) 100%
+  );
+  border: 1px solid rgba(242, 236, 224, 0.13);
+  border-bottom-color: rgba(0, 0, 0, 0.36);
+  box-shadow:
+    inset 0 1px 0 rgba(242, 236, 224, 0.10),
+    0 3px 8px -2px rgba(0, 0, 0, 0.32);
+  color: #EDE6D9;
+}
+
+html.dark .glass-liquid-inset {
+  background: linear-gradient(
+    175deg,
+    rgba(35, 42, 29, 0.88) 0%,
+    rgba(26, 31, 21, 0.84) 100%
+  );
+  border: 1px solid rgba(242, 236, 224, 0.09);
+  border-bottom-color: rgba(0, 0, 0, 0.32);
+  box-shadow:
+    inset 0 1px 0 rgba(242, 236, 224, 0.07),
+    inset 0 -1px 2px rgba(0, 0, 0, 0.25);
+}
+
+html.dark .glass-jewel-olive {
+  background: linear-gradient(170deg, #66823A 0%, #556D2F 55%, #435723 100%);
+  border: 1px solid rgba(242, 236, 224, 0.24);
+  color: #F6F2EA;
+  box-shadow:
+    inset 0 1.5px 1px rgba(242, 236, 224, 0.28),
+    0 8px 20px -6px rgba(85, 109, 47, 0.5);
+}
+
+html.dark .glass-jewel-danger {
+  background: linear-gradient(170deg, #D9695D 0%, #BF4F43 55%, #9B3B31 100%);
+  border: 1px solid rgba(242, 236, 224, 0.22);
+  color: #FAF7F0;
+}
+
+html.dark .glass-jewel-ochre {
+  background: linear-gradient(170deg, #E2A84B 0%, #C2872C 55%, #9C691D 100%);
+  border: 1px solid rgba(242, 236, 224, 0.22);
+  color: #FAF7F0;
+}
+
+html.dark .glass-modal-scrim {
+  background: rgba(8, 10, 7, 0.70);
+}
+
+html.dark[data-reduced-glass="true"] .glass-liquid-modal,
+html.dark[data-reduced-glass="true"] .glass-liquid-chrome,
+html.dark[data-reduced-glass="true"] .editorial-card-elevated,
+html.dark[data-reduced-glass="true"] .glass-liquid-card,
+html.dark[data-reduced-glass="true"] .editorial-card {
+  background: #1A1F15;
+  border-color: rgba(242, 236, 224, 0.12);
+}
+
+/* Automatic high-contrast token adaptation for existing editorial surfaces & ink */
+html.dark [class*="text-[#161A11]"],
+html.dark [class*="text-[#1F2418]"],
+html.dark [class*="text-[#14190E]"],
+html.dark [class*="text-[#1C2214]"],
+html.dark [class*="text-[#171C11]"] {
+  color: #F2ECE0 !important;
+}
+
+html.dark [class*="text-[#4A5042]"],
+html.dark [class*="text-[#434A3C]"],
+html.dark [class*="text-[#434A3B]"],
+html.dark [class*="text-[#5C6152]"],
+html.dark [class*="text-[#7A7E6E]"],
+html.dark [class*="text-[#8A8D80]"] {
+  color: #A5AE98 !important;
+}
+
+html.dark [class*="text-[#2E3B18]"],
+html.dark [class*="text-[#3A4620]"],
+html.dark [class*="text-[#3F4F24]"],
+html.dark [class*="text-[#3F5023]"],
+html.dark [class*="text-[#3E4537]"],
+html.dark [class*="text-[#4F5D2F]"] {
+  color: #9AC062 !important;
+}
+
+html.dark [class*="text-[#8E5B12]"],
+html.dark [class*="text-[#8A5A12]"],
+html.dark [class*="text-[#7A5114]"],
+html.dark [class*="text-[#B5741A]"],
+html.dark [class*="text-[#C98A2E]"] {
+  color: #E2A84B !important;
+}
+
+html.dark [class*="text-[#8E3B27]"],
+html.dark [class*="text-[#872E1B]"],
+html.dark [class*="text-[#AE422B]"],
+html.dark [class*="text-[#B8543B]"] {
+  color: #E57A6E !important;
+}
+
+html.dark [class*="bg-[#FAF7F0]"],
+html.dark [class*="bg-[#FCF9F2]"],
+html.dark [class*="bg-[#F4EFE6]"],
+html.dark [class*="bg-[#F2EDE4]"],
+html.dark [class*="bg-[#EFE9DD]"],
+html.dark [class*="bg-[#EFE8DA]"] {
+  background-color: rgba(35, 42, 29, 0.88) !important;
+}
+
+html.dark [class*="bg-[#E4DAC7]"] {
+  background-color: rgba(242, 236, 224, 0.14) !important;
+}
+
+html.dark [class*="bg-white"] {
+  background-color: rgba(242, 236, 224, 0.08) !important;
+}
+
+html.dark [class*="bg-[#F9F2E4]"] {
+  background-color: rgba(46, 40, 24, 0.82) !important;
+}
+
+html.dark [class*="bg-[#F8ECE7]"],
+html.dark [class*="bg-[#FBF2EE]"] {
+  background-color: rgba(54, 28, 24, 0.72) !important;
+}
+
+html.dark [class*="border-[#E4DAC7]"],
+html.dark [class*="border-[#DDD4C4]"],
+html.dark [class*="border-[#D8CEBC]"],
+html.dark [class*="border-[#CFC5B2]"],
+html.dark [class*="border-white"] {
+  border-color: rgba(242, 236, 224, 0.12) !important;
+}
+
+/* Brighten inline STATUS_COLORS text & progress bars in dark mode */
+html.dark [style*="color: rgb(63, 79, 36)"],
+html.dark [style*="color: #3F4F24"] {
+  color: #9AC062 !important;
+}
+html.dark [style*="color: rgb(181, 116, 26)"],
+html.dark [style*="color: #B5741A"] {
+  color: #E2A84B !important;
+}
+html.dark [style*="color: rgb(174, 66, 43)"],
+html.dark [style*="color: #AE422B"] {
+  color: #E57A6E !important;
+}
+html.dark [style*="color: rgb(122, 126, 110)"],
+html.dark [style*="color: #7A7E6E"] {
+  color: #A5AE98 !important;
+}
+html.dark [style*="background-color: rgb(63, 79, 36)"],
+html.dark [style*="background-color: #3F4F24"] {
+  background-color: #8FB359 !important;
+}
+html.dark [style*="background-color: rgb(181, 116, 26)"],
+html.dark [style*="background-color: #B5741A"] {
+  background-color: #E2A84B !important;
+}
+html.dark [style*="background-color: rgb(174, 66, 43)"],
+html.dark [style*="background-color: #AE422B"] {
+  background-color: #E57A6E !important;
+}
+
+/* Mascot sticker soft warm rim glow in dark mode */
+html.dark img[src*="/mascot/"] {
+  filter: drop-shadow(0 0 10px rgba(242, 236, 224, 0.18)) drop-shadow(0 8px 18px rgba(0, 0, 0, 0.45)) !important;
 }

@@ -5,7 +5,7 @@
 export default function AmbientLightPools() {
   return (
     <div
-      className="pointer-events-none fixed inset-0 z-0 overflow-hidden"
+      className="pointer-events-none fixed inset-0 z-0 overflow-hidden dark:opacity-25 transition-opacity duration-300"
       aria-hidden="true"
     >
       {/* Top-left warm champagne sunlight pool */}

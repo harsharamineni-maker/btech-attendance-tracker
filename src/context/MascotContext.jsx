@@ -1257,8 +1257,25 @@ export function MascotProvider({
       }
 
       const todayInfo = getEffectiveDayInfo(todayIso, state);
-      const hour = new Date().getHours();
-      if (todayInfo.mode === 'override') {
+      const now = new Date();
+      const mins = now.getHours() * 60 + now.getMinutes();
+      const isLateNightWindow = mins >= 23 * 60 + 30 || mins <= 4 * 60 + 30;
+      const lateNightKey = `btech_mascot_late_night_${user?.uid || 'local'}_${todayIso}`;
+      let lateNightAlreadyShown = false;
+      try {
+        lateNightAlreadyShown = localStorage.getItem(lateNightKey) === '1';
+      } catch {
+        lateNightAlreadyShown = false;
+      }
+
+      if (isLateNightWindow && !lateNightAlreadyShown) {
+        try {
+          localStorage.setItem(lateNightKey, '1');
+        } catch {
+          // Ignore quota
+        }
+        triggerMascot('greeting_late_night', { immediate: true });
+      } else if (todayInfo.mode === 'override') {
         triggerMascot('greeting_working_saturday', { immediate: true });
       } else if (
         todayInfo.mode === 'holiday' ||
@@ -1266,7 +1283,7 @@ export function MascotProvider({
         (todayInfo.slots || []).length === 0
       ) {
         triggerMascot('greeting_holiday_or_sunday', { immediate: true });
-      } else if (hour >= 22 || hour < 5) {
+      } else if (isLateNightWindow) {
         triggerMascot('greeting_late_night', { immediate: true });
       } else {
         triggerMascot('greeting_morning', { immediate: true });
@@ -1322,6 +1339,43 @@ export function MascotProvider({
     };
   }, []);
 
+  const themeReactionCooldownRef = useRef(0);
+  const offlineNoticeTriggeredRef = useRef(false);
+
+  const notifyThemeChange = useCallback(
+    (resolvedTheme) => {
+      if (!isAppReady || isTourActive || companionMode === 'quiet') return;
+      const now = Date.now();
+      if (now - themeReactionCooldownRef.current < 2200) return;
+      themeReactionCooldownRef.current = now;
+      triggerMascot(resolvedTheme === 'dark' ? 'theme_dark' : 'theme_light', {
+        immediate: true,
+      });
+    },
+    [isAppReady, isTourActive, companionMode, triggerMascot]
+  );
+
+  const notifyNetworkChange = useCallback(
+    ({ isOnline, loggedWhileOffline = 0 }) => {
+      if (!isAppReady || isTourActive || companionMode === 'quiet') return;
+      if (!isOnline) {
+        if (offlineNoticeTriggeredRef.current) return;
+        offlineNoticeTriggeredRef.current = true;
+        triggerMascot('went_offline', { immediate: true });
+        return;
+      }
+      offlineNoticeTriggeredRef.current = false;
+      if (loggedWhileOffline > 0) {
+        triggerMascot('back_online', {
+          immediate: true,
+          heartBurst: true,
+          count: loggedWhileOffline,
+        });
+      }
+    },
+    [isAppReady, isTourActive, companionMode, triggerMascot]
+  );
+
   const value = useMemo(
     () => ({
       companionMode,
@@ -1354,6 +1408,8 @@ export function MascotProvider({
           (!isTourActive && companionMode === 'flirty')),
       triggerMascot,
       recordAttendanceEvent,
+      notifyThemeChange,
+      notifyNetworkChange,
       revealReplies,
       startNextBanter,
       startBanterScene: startNextBanter,
@@ -1400,6 +1456,8 @@ export function MascotProvider({
       externalBusyCount,
       triggerMascot,
       recordAttendanceEvent,
+      notifyThemeChange,
+      notifyNetworkChange,
       revealReplies,
       startNextBanter,
       selectReplyChoice,

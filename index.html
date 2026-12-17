@@ -11,6 +11,23 @@
     <link rel="icon" type="image/png" sizes="16x16" href="/favicon-16x16.png" />
     <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png" />
     <title>Bunkly — 75% Attendance Tracker</title>
+    <script>
+      (function () {
+        try {
+          var saved = localStorage.getItem('bunkly_theme') || 'light';
+          var isDark =
+            saved === 'dark' ||
+            (saved === 'system' &&
+              window.matchMedia &&
+              window.matchMedia('(prefers-color-scheme: dark)').matches);
+          var root = document.documentElement;
+          root.classList.toggle('dark', isDark);
+          root.style.colorScheme = isDark ? 'dark' : 'light';
+          var meta = document.querySelector('meta[name="theme-color"]');
+          if (meta) meta.setAttribute('content', isDark ? '#12150F' : '#EDE6D9');
+        } catch (e) {}
+      })();
+    </script>
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link
@@ -18,7 +35,7 @@
       rel="stylesheet"
     />
   </head>
-  <body class="bg-[#F2EDE4] text-[#161A11] antialiased selection:bg-[#3F4F24]/20 selection:text-[#2E3B18]">
+  <body class="bg-[#F2EDE4] dark:bg-[#12150F] text-[#161A11] dark:text-[#F2ECE0] antialiased selection:bg-[#3F4F24]/20 selection:text-[#2E3B18] dark:selection:bg-[#8FB359]/30 dark:selection:text-[#F2ECE0]">
     <div id="root"></div>
     <script type="module" src="/src/main.jsx"></script>
   </body>

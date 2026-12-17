@@ -23,8 +23,10 @@ import {
   ShieldCheck,
   Trash2,
   Users,
+  WifiOff,
   X,
 } from 'lucide-react';
+import { useOnlineStatus } from '../../hooks/useOnlineStatus';
 import {
   collection,
   deleteDoc,
@@ -344,6 +346,7 @@ export default function AdminDashboard({
   notices = [],
   onShowToast = null,
 }) {
+  const { isOnline } = useOnlineStatus();
   const todayIso = getTodayLocal();
   const [activeTab, setActiveTab] = useState('overview'); // 'overview' | 'vnit' | 'other' | 'notices'
   const [rows, setRows] = useState([]);
@@ -789,6 +792,10 @@ service cloud.firestore {
 
   const handleSubmitNotice = async (e) => {
     e.preventDefault();
+    if (!isOnline) {
+      setNoticeFormError('You are offline — reconnect to publish or update notices.');
+      return;
+    }
     if (!noticeTitle.trim()) {
       setNoticeFormError('Please enter a notice title.');
       return;
@@ -953,8 +960,9 @@ service cloud.firestore {
             <button
               type="button"
               onClick={fetchAllStudents}
-              disabled={loading}
-              className="glass-liquid-pill inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full text-xs font-semibold text-[#2E3B18] cursor-pointer"
+              disabled={loading || !isOnline}
+              title={!isOnline ? 'Reconnect to internet to refresh from Firestore' : 'Refresh'}
+              className="glass-liquid-pill inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full text-xs font-semibold text-[#2E3B18] disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer"
             >
               <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} />
               <span>Refresh</span>
@@ -972,6 +980,13 @@ service cloud.firestore {
             )}
           </div>
         </div>
+
+        {!isOnline && (
+          <p className="inline-flex items-center gap-1.5 text-xs font-medium text-[#8E5B12]">
+            <WifiOff className="w-3.5 h-3.5 shrink-0" />
+            <span>Offline — showing cached records. Reconnect to refresh or publish notices.</span>
+          </p>
+        )}
 
         {/* Segmented Liquid Glass 4-Tab Bar */}
         <div className="glass-liquid-inset p-1.5 rounded-2xl flex items-center gap-1 overflow-x-auto no-scrollbar">
@@ -1886,12 +1901,14 @@ service cloud.firestore {
 
               <button
                 type="submit"
-                disabled={savingNotice}
-                className="w-full sm:w-auto inline-flex items-center justify-center gap-1.5 px-5 py-2.5 min-h-[44px] rounded-full bg-[#3A4620] hover:bg-[#2E3B18] text-[#FCF9F2] text-xs font-semibold disabled:opacity-60 cursor-pointer"
+                disabled={savingNotice || !isOnline}
+                className="w-full sm:w-auto inline-flex items-center justify-center gap-1.5 px-5 py-2.5 min-h-[44px] rounded-full bg-[#3A4620] hover:bg-[#2E3B18] text-[#FCF9F2] text-xs font-semibold disabled:opacity-60 cursor-pointer disabled:cursor-not-allowed"
               >
                 <Send className="w-3.5 h-3.5" />
                 <span>
-                  {savingNotice
+                  {!isOnline
+                    ? 'Offline — Cannot Broadcast'
+                    : savingNotice
                     ? 'Publishing…'
                     : editingNoticeId
                     ? 'Update Notice'

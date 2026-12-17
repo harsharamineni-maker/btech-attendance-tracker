@@ -20,7 +20,9 @@ import {
   RefreshCw,
   Plus,
   ChevronDown,
+  WifiOff,
 } from 'lucide-react';
+import { useOnlineStatus } from '../../hooks/useOnlineStatus';
 import {
   analyzeAcademicCalendar,
   analyzeDualImport,
@@ -48,6 +50,7 @@ export default function PdfTimetableDetectorModal({
   onClose,
   onApplyDetected,
 }) {
+  const { isOnline } = useOnlineStatus();
   const calendarInputRef = useRef(null);
   const timetableInputRef = useRef(null);
 
@@ -1042,9 +1045,16 @@ export default function PdfTimetableDetectorModal({
               )}
 
               {/* Analyze CTA + Live Progress */}
+              {!isOnline && (
+                <p className="inline-flex items-center gap-1.5 text-xs font-medium text-[#8E5B12]">
+                  <WifiOff className="w-3.5 h-3.5 shrink-0" />
+                  <span>Reconnect to internet to run AI PDF scan</span>
+                </p>
+              )}
               <button
                 type="button"
                 disabled={
+                  !isOnline ||
                   isWorking ||
                   (ttInputMode === 'paste'
                     ? !ttPastedText.trim()

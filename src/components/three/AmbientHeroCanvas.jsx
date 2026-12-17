@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import * as THREE from 'three';
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
+import { useTheme } from '../../context/ThemeContext';
 
 /**
  * Studio-Lit 3D Sculpted Liquid Glass Backdrop.
@@ -12,6 +13,7 @@ export default function AmbientHeroCanvas({
   intensity = 1,
   disabled = false,
 }) {
+  const { isDark } = useTheme();
   const containerRef = useRef(null);
   const [webglUnsupported, setWebglUnsupported] = useState(false);
   const [isTouchOrTablet, setIsTouchOrTablet] = useState(() => {
@@ -77,18 +79,18 @@ export default function AmbientHeroCanvas({
     roomEnv.dispose();
 
     // Warm studio directional & rim lighting
-    const ambientLight = new THREE.AmbientLight(0xfffaf0, 1.15);
+    const ambientLight = new THREE.AmbientLight(isDark ? 0x26301d : 0xfffaf0, isDark ? 0.9 : 1.15);
     scene.add(ambientLight);
 
-    const sunKey = new THREE.DirectionalLight(0xfffcf4, 2.2);
+    const sunKey = new THREE.DirectionalLight(isDark ? 0xf2ece0 : 0xfffcf4, isDark ? 1.55 : 2.2);
     sunKey.position.set(7, 9, 10);
     scene.add(sunKey);
 
-    const sageRim = new THREE.DirectionalLight(0xb7c69c, 1.35);
+    const sageRim = new THREE.DirectionalLight(isDark ? 0x8fb359 : 0xb7c69c, isDark ? 1.65 : 1.35);
     sageRim.position.set(-8, -5, 6);
     scene.add(sageRim);
 
-    const warmFill = new THREE.PointLight(0xf8f1e3, 6.5, 30);
+    const warmFill = new THREE.PointLight(isDark ? 0x9c7b38 : 0xf8f1e3, isDark ? 4.2 : 6.5, 30);
     warmFill.position.set(0, 2.5, 8);
     scene.add(warmFill);
 
@@ -104,23 +106,31 @@ export default function AmbientHeroCanvas({
       const mat = new THREE.MeshPhysicalMaterial({
         color: colorHex,
         emissive: emissiveHex,
-        emissiveIntensity: 0.1,
+        emissiveIntensity: isDark ? 0.14 : 0.1,
         transparent: true,
-        opacity: 0.48,
+        opacity: isDark ? 0.38 : 0.48,
         roughness: 0.08,
         metalness: 0.08,
         clearcoat: 1.0,
         clearcoatRoughness: 0.06,
-        envMapIntensity: 1.4,
+        envMapIntensity: isDark ? 1.15 : 1.4,
       });
       materials.push(mat);
       return mat;
     };
 
-    const champagneQuartz = makeLiquidGlassMaterial(0xf8f1e3, 0xfffaf0);
-    const sageOliveGlass = makeLiquidGlassMaterial(0xb7c69c, 0xd8e2c7);
-    const warmPearl = makeLiquidGlassMaterial(0xfffdf8, 0xfaf6ec);
-    const honeyGold = makeLiquidGlassMaterial(0xdfc394, 0xf3e4c6);
+    const champagneQuartz = isDark
+      ? makeLiquidGlassMaterial(0x3a462b, 0x222a19)
+      : makeLiquidGlassMaterial(0xf8f1e3, 0xfffaf0);
+    const sageOliveGlass = isDark
+      ? makeLiquidGlassMaterial(0x556d2f, 0x3b4c20)
+      : makeLiquidGlassMaterial(0xb7c69c, 0xd8e2c7);
+    const warmPearl = isDark
+      ? makeLiquidGlassMaterial(0x2d3623, 0x1e2417)
+      : makeLiquidGlassMaterial(0xfffdf8, 0xfaf6ec);
+    const honeyGold = isDark
+      ? makeLiquidGlassMaterial(0x7a6232, 0x453517)
+      : makeLiquidGlassMaterial(0xdfc394, 0xf3e4c6);
 
     // 1. Fluid TorusKnot Liquid Ribbon (framed gently on upper-right edge)
     const knotGeo = new THREE.TorusKnotGeometry(1.05, 0.27, 72, 16);
@@ -453,7 +463,7 @@ export default function AmbientHeroCanvas({
         container.removeChild(renderer.domElement);
       }
     };
-  }, [intensity, disabled, isTouchOrTablet]);
+  }, [intensity, disabled, isTouchOrTablet, isDark]);
 
   if (disabled || webglUnsupported || isTouchOrTablet) {
     return (
@@ -464,22 +474,25 @@ export default function AmbientHeroCanvas({
         <div
           className="ambient-pool-a absolute -top-20 -right-16 w-[340px] h-[340px] sm:w-[460px] sm:h-[460px] rounded-full opacity-75"
           style={{
-            background:
-              'radial-gradient(circle, rgba(255, 248, 233, 0.92) 0%, rgba(248, 241, 227, 0.48) 45%, rgba(248, 241, 227, 0) 72%)',
+            background: isDark
+              ? 'radial-gradient(circle, rgba(85, 109, 47, 0.28) 0%, rgba(53, 68, 30, 0.14) 45%, rgba(18, 21, 15, 0) 72%)'
+              : 'radial-gradient(circle, rgba(255, 248, 233, 0.92) 0%, rgba(248, 241, 227, 0.48) 45%, rgba(248, 241, 227, 0) 72%)',
           }}
         />
         <div
           className="ambient-pool-b absolute top-[32%] -left-24 w-[320px] h-[320px] sm:w-[440px] sm:h-[440px] rounded-full opacity-65"
           style={{
-            background:
-              'radial-gradient(circle, rgba(201, 214, 176, 0.72) 0%, rgba(183, 198, 156, 0.32) 48%, rgba(183, 198, 156, 0) 74%)',
+            background: isDark
+              ? 'radial-gradient(circle, rgba(143, 179, 89, 0.18) 0%, rgba(85, 109, 47, 0.08) 48%, rgba(18, 21, 15, 0) 74%)'
+              : 'radial-gradient(circle, rgba(201, 214, 176, 0.72) 0%, rgba(183, 198, 156, 0.32) 48%, rgba(183, 198, 156, 0) 74%)',
           }}
         />
         <div
           className="ambient-pool-a absolute -bottom-24 right-[10%] w-[300px] h-[300px] sm:w-[400px] sm:h-[400px] rounded-full opacity-60"
           style={{
-            background:
-              'radial-gradient(circle, rgba(252, 249, 242, 0.88) 0%, rgba(223, 195, 148, 0.28) 50%, rgba(223, 195, 148, 0) 75%)',
+            background: isDark
+              ? 'radial-gradient(circle, rgba(226, 168, 75, 0.14) 0%, rgba(154, 114, 48, 0.06) 50%, rgba(18, 21, 15, 0) 75%)'
+              : 'radial-gradient(circle, rgba(252, 249, 242, 0.88) 0%, rgba(223, 195, 148, 0.28) 50%, rgba(223, 195, 148, 0) 75%)',
           }}
         />
       </div>

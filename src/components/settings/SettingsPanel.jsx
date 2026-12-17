@@ -18,9 +18,15 @@ import {
   Sparkles,
   FileUp,
   UserCheck,
+  Sun,
+  Moon,
+  Monitor,
+  Smartphone,
 } from 'lucide-react';
 import { AnimatePresence } from 'framer-motion';
 import WeeklyTimetableBuilder from '../timetable/WeeklyTimetableBuilder';
+import { useTheme } from '../../context/ThemeContext';
+import { usePwaInstall } from '../../hooks/usePwaInstall';
 const PdfTimetableDetectorModal = lazy(() =>
   import('../timetable/PdfTimetableDetectorModal')
 );
@@ -55,6 +61,8 @@ export default function SettingsPanel({
 }) {
   const fileInputRef = useRef(null);
   const mascotCtx = useMascot();
+  const themeCtx = useTheme();
+  const { canPromptInstall, isStandalone, isIos, promptInstall } = usePwaInstall();
 
   const [spName, setSpName] = useState(
     () => state.studentProfile?.name || state.profile?.studentName || user?.displayName || ''
@@ -922,6 +930,96 @@ export default function SettingsPanel({
                     </button>
                   )}
                 </div>
+              </div>
+            </section>
+          )}
+
+          {/* Appearance (Light / Dark / System) */}
+          {themeCtx && (
+            <section className="editorial-card rounded-3xl p-5 sm:p-6 space-y-3">
+              <div className="flex flex-wrap items-start justify-between gap-3">
+                <div>
+                  <h2 className="font-display text-lg font-semibold text-[#171C11]">
+                    Appearance
+                  </h2>
+                  <p className="text-xs text-[#434A3B] mt-0.5">
+                    Switch between Warm Beige editorial light and Dark Moss & Olive.
+                  </p>
+                </div>
+                <div className="glass-liquid-inset p-1 rounded-full inline-flex items-center gap-1">
+                  {[
+                    { id: 'light', label: 'Light', icon: Sun },
+                    { id: 'dark', label: 'Dark', icon: Moon },
+                    { id: 'system', label: 'System', icon: Monitor },
+                  ].map((opt) => {
+                    const Icon = opt.icon;
+                    const active = themeCtx.themeMode === opt.id;
+                    return (
+                      <button
+                        key={opt.id}
+                        type="button"
+                        onClick={() => {
+                          const prevResolved = themeCtx.resolvedTheme;
+                          themeCtx.setThemeMode(opt.id);
+                          const nextResolved =
+                            opt.id === 'system'
+                              ? window.matchMedia?.('(prefers-color-scheme: dark)').matches
+                                ? 'dark'
+                                : 'light'
+                              : opt.id;
+                          if (nextResolved !== prevResolved) {
+                            mascotCtx?.notifyThemeChange?.(nextResolved);
+                          }
+                        }}
+                        className={`inline-flex items-center gap-1.5 px-3 py-1.5 min-h-[36px] rounded-full text-xs font-semibold transition-all cursor-pointer ${
+                          active
+                            ? 'glass-jewel-olive'
+                            : 'text-[#3A4620] hover:text-[#161A11]'
+                        }`}
+                      >
+                        <Icon className="w-3.5 h-3.5" />
+                        <span>{opt.label}</span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            </section>
+          )}
+
+          {/* Install Bunkly PWA Card (hidden automatically in standalone/APK) */}
+          {!isStandalone && (canPromptInstall || isIos) && (
+            <section className="editorial-card rounded-3xl p-5 sm:p-6 space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div className="flex items-start gap-2.5">
+                  <div className="glass-liquid-pill p-2 rounded-xl text-[#3F5023] shrink-0">
+                    <Smartphone className="w-4 h-4" />
+                  </div>
+                  <div>
+                    <h2 className="font-display text-lg font-semibold text-[#171C11]">
+                      Install Bunkly (Works Offline)
+                    </h2>
+                    <p className="text-xs text-[#434A3B] mt-0.5">
+                      {canPromptInstall
+                        ? 'Install Bunkly on your device for instant launch and full offline attendance logging.'
+                        : 'Tap Share → Add to Home Screen in Safari to install Bunkly for offline access.'}
+                    </p>
+                  </div>
+                </div>
+                {canPromptInstall && (
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      const res = await promptInstall();
+                      if (res?.outcome === 'accepted') {
+                        onShowToast?.('Bunkly installed! Ready for offline use.');
+                      }
+                    }}
+                    className="glass-jewel-olive px-4 py-2 min-h-[42px] rounded-full text-xs font-semibold cursor-pointer shrink-0"
+                  >
+                    Install App
+                  </button>
+                )}
               </div>
             </section>
           )}

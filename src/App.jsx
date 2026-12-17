@@ -13,10 +13,15 @@ import {
   Loader2,
   X,
   Pin,
+  Sun,
+  Moon,
+  Check,
 } from 'lucide-react';
 import { onAuthStateChanged, signOut } from 'firebase/auth';
-import { doc, getDoc, serverTimestamp, setDoc } from 'firebase/firestore';
+import { doc, getDoc, getDocFromCache, serverTimestamp, setDoc } from 'firebase/firestore';
 import { auth, consumeGoogleRedirectResult, db, isFirebaseConfigured } from './firebase';
+import { useTheme } from './context/ThemeContext';
+import { useOnlineStatus } from './hooks/useOnlineStatus';
 import AmbientHeroCanvas from './components/three/AmbientHeroCanvas';
 import LoginScreen from './components/auth/LoginScreen';
 import MascotProfileOnboarding from './components/MascotProfileOnboarding';
@@ -119,6 +124,10 @@ export default function App() {
   const [tourOpen, setTourOpen] = useState(false);
   const [tourStepId, setTourStepId] = useState(null);
 
+  const { isDark, toggleTheme } = useTheme();
+  const { isOnline, justSynced } = useOnlineStatus();
+  const [offlinePopoverOpen, setOfflinePopoverOpen] = useState(false);
+
   const cloudHydratedRef = useRef(false);
   const debounceTimerRef = useRef(null);
   const toastTimerRef = useRef(null);
@@ -130,6 +139,14 @@ export default function App() {
   stateRef.current = state;
   const activeTabRef = useRef(activeTab);
   activeTabRef.current = activeTab;
+  const isOnlineRef = useRef(isOnline);
+  isOnlineRef.current = isOnline;
+  const offlineMarksCountRef = useRef(0);
+  const prevOnlineRef = useRef(typeof navigator !== 'undefined' ? navigator.onLine : true);
+
+  useEffect(() => {
+    if (isOnline) setOfflinePopoverOpen(false);
+  }, [isOnline]);
 
   const showToast = useCallback((message, tone = 'info', actionLabel = null, onAction = null) => {
     if (toastTimerRef.current) {
@@ -237,6 +254,45 @@ export default function App() {
             '',
         },
       };
+
+      const hasCachedState = Boolean(
+        rawCached &&
+          (cachedState.subjects.length > 0 ||
+            cachedState.profile?.onboardingCompleted ||
+            cachedState.studentProfile?.completed)
+      );
+
+      if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+        if (hasCachedState) {
+          saveTrackerState(fallbackForUser, firebaseUser.uid);
+          setState(fallbackForUser);
+          setSyncStatus('offline');
+          setSyncError('');
+          cloudHydratedRef.current = true;
+          setDataLoading(false);
+          return;
+        }
+        try {
+          if (db) {
+            const cachedSnap = await getDocFromCache(doc(db, 'users', firebaseUser.uid));
+            if (cachedSnap?.exists() && isMounted && hydrationSeq === activeHydrationSeq) {
+              const cloudData = normalizeTrackerState(cachedSnap.data() || {});
+              if (!cloudData.profile.studentName && firebaseUser.displayName) {
+                cloudData.profile.studentName = firebaseUser.displayName;
+              }
+              saveTrackerState(cloudData, firebaseUser.uid);
+              setState(cloudData);
+              setSyncStatus('offline');
+              setSyncError('');
+              cloudHydratedRef.current = true;
+              setDataLoading(false);
+              return;
+            }
+          }
+        } catch {
+          // Proceed with regular hydration try/catch
+        }
+      }
 
       try {
         if (!db) {
@@ -352,11 +408,26 @@ export default function App() {
         }
       } catch (err) {
         console.warn('Firestore hydration fallback to localStorage:', err);
+        let resolvedFallback = fallbackForUser;
+        if (!hasCachedState && db) {
+          try {
+            const cachedSnap = await getDocFromCache(doc(db, 'users', firebaseUser.uid));
+            if (cachedSnap?.exists()) {
+              resolvedFallback = normalizeTrackerState(cachedSnap.data() || {});
+            }
+          } catch {
+            // Use local fallbackForUser
+          }
+        }
         if (!isMounted || hydrationSeq !== activeHydrationSeq) return;
-        saveTrackerState(fallbackForUser, firebaseUser.uid);
-        setState(fallbackForUser);
+        saveTrackerState(resolvedFallback, firebaseUser.uid);
+        setState(resolvedFallback);
         setSyncStatus('offline');
-        setSyncError(err?.message || 'Could not reach Cloud Firestore.');
+        setSyncError(
+          typeof navigator !== 'undefined' && !navigator.onLine
+            ? ''
+            : err?.message || 'Could not reach Cloud Firestore.'
+        );
       } finally {
         if (isMounted && hydrationSeq === activeHydrationSeq) {
           cloudHydratedRef.current = true;
@@ -438,6 +509,70 @@ export default function App() {
 
     return undefined;
   }, [state, user, localPreviewMode]);
+
+  // Flush offline mutations on reconnect & notify mascot dead-zone / recovery reactions
+  useEffect(() => {
+    const wasOnline = prevOnlineRef.current;
+    prevOnlineRef.current = isOnline;
+    if (wasOnline === isOnline) return;
+
+    if (!isOnline) {
+      if (user) setSyncStatus('offline');
+      mascotApiRef.current?.notifyNetworkChange?.({
+        isOnline: false,
+        loggedWhileOffline: offlineMarksCountRef.current,
+      });
+      return;
+    }
+
+    const loggedCount = offlineMarksCountRef.current;
+    offlineMarksCountRef.current = 0;
+    mascotApiRef.current?.notifyNetworkChange?.({
+      isOnline: true,
+      loggedWhileOffline: loggedCount,
+    });
+
+    if (user && cloudHydratedRef.current && db) {
+      if (debounceTimerRef.current) {
+        clearTimeout(debounceTimerRef.current);
+        debounceTimerRef.current = null;
+      }
+      const latest = stateRef.current;
+      setSyncStatus('syncing');
+      const userRef = doc(db, 'users', user.uid);
+      setDoc(
+        userRef,
+        {
+          profile: latest.profile,
+          studentProfile: latest.studentProfile,
+          subjects: latest.subjects,
+          timeSlots: latest.timeSlots,
+          timetable: latest.timetable,
+          logs: latest.logs,
+          holidays: latest.holidays || [],
+          dayOverrides: latest.dayOverrides || {},
+          calendarEvents: latest.calendarEvents || [],
+          readNoticeIds: latest.readNoticeIds || [],
+          dismissedPinnedIds: latest.dismissedPinnedIds || [],
+          mascotBond: latest.mascotBond || {},
+          notifications: latest.notifications,
+          email: user.email || '',
+          displayName: user.displayName || latest.profile?.studentName || '',
+          photoURL: user.photoURL || '',
+          lastUpdated: serverTimestamp(),
+        },
+        { merge: true }
+      )
+        .then(() => {
+          setSyncStatus('synced');
+          setSyncError('');
+        })
+        .catch((err) => {
+          setSyncStatus('offline');
+          setSyncError(err?.message || 'Cloud sync retry failed.');
+        });
+    }
+  }, [isOnline, user]);
 
   const handleEnterLocalPreview = () => {
     setState(loadTrackerState(null));
@@ -737,6 +872,9 @@ export default function App() {
     });
 
     if (newStatus !== null) {
+      if (!isOnlineRef.current) {
+        offlineMarksCountRef.current += 1;
+      }
       const undoFn = () => {
         setOrbPulseKey((k) => k + 1);
         setState((prev) => {
@@ -855,6 +993,9 @@ export default function App() {
       });
 
       const statusLabel = status === 'present' ? 'Present' : 'Absent';
+      if (!isOnlineRef.current) {
+        offlineMarksCountRef.current += 1;
+      }
       const undoFn = () => {
         setOrbPulseKey((k) => k + 1);
         setState((prev) => ({
@@ -1454,7 +1595,7 @@ export default function App() {
             {/* Subtle top scroll backdrop gradient behind pinned header */}
             <div
               aria-hidden="true"
-              className="pointer-events-none fixed top-0 inset-x-0 h-20 z-40 bg-gradient-to-b from-[#F2EDE4]/95 via-[#F2EDE4]/70 to-transparent"
+              className="pointer-events-none fixed top-0 inset-x-0 h-20 z-40 bg-gradient-to-b from-[#F2EDE4]/95 via-[#F2EDE4]/70 to-transparent dark:from-[#12150F]/95 dark:via-[#12150F]/70"
             />
 
             {/* Desktop / Tablet Pinned Floating Header (md+) */}
@@ -1466,22 +1607,44 @@ export default function App() {
                     alt="Bunkly"
                     className="w-7 h-7 rounded-full object-cover ring-1 ring-[#3F4F24]/25 shrink-0 select-none"
                   />
-                  <div className="min-w-0">
+                  <div className="min-w-0 relative">
                     <div className="flex items-center gap-2">
-                      <h1 className="font-display font-medium text-lg tracking-[-0.025em] text-[#161A11] leading-none truncate">
+                      <h1 className="font-display font-medium text-lg tracking-[-0.025em] text-[#161A11] dark:text-[#F2ECE0] leading-none truncate">
                         Bunkly
                       </h1>
-                      {user && (
-                        <span
-                          title={syncTooltip}
-                          aria-label={syncTooltip}
-                          className={`w-1.5 h-1.5 rounded-full shrink-0 ${syncDotClass}`}
-                        />
+                      {!isOnline ? (
+                        <button
+                          type="button"
+                          onClick={() => setOfflinePopoverOpen((v) => !v)}
+                          title="Offline · Saved locally, will sync automatically"
+                          aria-label="Offline · Saved locally, will sync automatically"
+                          className="inline-flex items-center justify-center w-3 h-3 rounded-full cursor-pointer shrink-0"
+                        >
+                          <span className="w-2 h-2 rounded-full bg-[#E2A84B] animate-pulse shadow-[0_0_8px_rgba(226,168,75,0.65)]" />
+                        </button>
+                      ) : justSynced ? (
+                        <span className="inline-flex items-center gap-0.5 text-[10px] font-semibold text-[#3F4F24] dark:text-[#9AC062] shrink-0">
+                          <Check className="w-2.5 h-2.5" />
+                          <span>Synced</span>
+                        </span>
+                      ) : (
+                        user && (
+                          <span
+                            title={syncTooltip}
+                            aria-label={syncTooltip}
+                            className={`w-1.5 h-1.5 rounded-full shrink-0 ${syncDotClass}`}
+                          />
+                        )
                       )}
                     </div>
-                    <p className="text-[11px] text-[#4A5042] truncate max-w-[260px] leading-tight mt-0.5">
+                    <p className="text-[11px] text-[#4A5042] dark:text-[#A5AE98] truncate max-w-[260px] leading-tight mt-0.5">
                       {headerSubtitle}
                     </p>
+                    {!isOnline && offlinePopoverOpen && (
+                      <div className="absolute left-0 top-11 z-50 w-64 glass-liquid-modal rounded-xl px-3 py-2 text-[11px] font-medium text-[#161A11] dark:text-[#F2ECE0] shadow-lg">
+                        Offline · Saved locally, will sync automatically
+                      </div>
+                    )}
                   </div>
                 </div>
 
@@ -1519,12 +1682,30 @@ export default function App() {
                     })}
                   </nav>
 
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const nextResolved = isDark ? 'light' : 'dark';
+                      toggleTheme();
+                      mascotApiRef.current?.notifyThemeChange?.(nextResolved);
+                    }}
+                    className="glass-liquid-pill inline-flex items-center justify-center w-8 h-8 rounded-full text-[#161A11] dark:text-[#F2ECE0] hover:border-[#3F4F24]/50 dark:hover:border-[#8FB359]/50 cursor-pointer shrink-0"
+                    title={isDark ? 'Switch to Warm Beige (Light)' : 'Switch to Dark Moss'}
+                    aria-label={isDark ? 'Switch to light mode' : 'Switch to dark mode'}
+                  >
+                    {isDark ? (
+                      <Sun className="w-3.5 h-3.5 text-[#E2A84B]" />
+                    ) : (
+                      <Moon className="w-3.5 h-3.5 text-[#3F4F24]" />
+                    )}
+                  </button>
+
                   {(user || localPreviewMode) && (
                     <button
                       type="button"
                       data-tour="notices-bell"
                       onClick={() => setNoticesOpen(true)}
-                      className="relative glass-liquid-pill inline-flex items-center justify-center w-8 h-8 rounded-full text-[#161A11] hover:border-[#3F4F24]/50 cursor-pointer shrink-0"
+                      className="relative glass-liquid-pill inline-flex items-center justify-center w-8 h-8 rounded-full text-[#161A11] dark:text-[#F2ECE0] hover:border-[#3F4F24]/50 cursor-pointer shrink-0"
                       title="Notices & Announcements"
                       aria-label="Open notifications"
                     >
@@ -1561,26 +1742,64 @@ export default function App() {
                     alt="Bunkly"
                     className="w-7 h-7 rounded-full object-cover ring-1 ring-[#3F4F24]/25 shrink-0 select-none"
                   />
-                  <div className="min-w-0">
+                  <div className="min-w-0 relative">
                     <div className="flex items-center gap-2">
-                      <h1 className="font-display font-medium text-base tracking-[-0.025em] text-[#161A11] leading-none truncate">
+                      <h1 className="font-display font-medium text-base tracking-[-0.025em] text-[#161A11] dark:text-[#F2ECE0] leading-none truncate">
                         Bunkly
                       </h1>
-                      {user && (
-                        <span
-                          title={syncTooltip}
-                          aria-label={syncTooltip}
-                          className={`w-1.5 h-1.5 rounded-full shrink-0 ${syncDotClass}`}
-                        />
+                      {!isOnline ? (
+                        <button
+                          type="button"
+                          onClick={() => setOfflinePopoverOpen((v) => !v)}
+                          title="Offline · Saved locally, will sync automatically"
+                          aria-label="Offline · Saved locally, will sync automatically"
+                          className="inline-flex items-center justify-center w-3 h-3 rounded-full cursor-pointer shrink-0"
+                        >
+                          <span className="w-2 h-2 rounded-full bg-[#E2A84B] animate-pulse shadow-[0_0_8px_rgba(226,168,75,0.65)]" />
+                        </button>
+                      ) : justSynced ? (
+                        <span className="inline-flex items-center gap-0.5 text-[10px] font-semibold text-[#3F4F24] dark:text-[#9AC062] shrink-0">
+                          <Check className="w-2.5 h-2.5" />
+                          <span>Synced</span>
+                        </span>
+                      ) : (
+                        user && (
+                          <span
+                            title={syncTooltip}
+                            aria-label={syncTooltip}
+                            className={`w-1.5 h-1.5 rounded-full shrink-0 ${syncDotClass}`}
+                          />
+                        )
                       )}
                     </div>
-                    <p className="text-[11px] text-[#4A5042] truncate max-w-[180px] leading-tight mt-0.5">
+                    <p className="text-[11px] text-[#4A5042] dark:text-[#A5AE98] truncate max-w-[165px] leading-tight mt-0.5">
                       {headerSubtitle}
                     </p>
+                    {!isOnline && offlinePopoverOpen && (
+                      <div className="absolute left-0 top-11 z-50 w-60 glass-liquid-modal rounded-xl px-3 py-2 text-[11px] font-medium text-[#161A11] dark:text-[#F2ECE0] shadow-lg">
+                        Offline · Saved locally, will sync automatically
+                      </div>
+                    )}
                   </div>
                 </div>
 
-                <div className="relative flex items-center gap-2 shrink-0">
+                <div className="relative flex items-center gap-1.5 shrink-0">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const nextResolved = isDark ? 'light' : 'dark';
+                      toggleTheme();
+                      mascotApiRef.current?.notifyThemeChange?.(nextResolved);
+                    }}
+                    className="glass-liquid-pill inline-flex items-center justify-center w-9 h-9 rounded-full text-[#161A11] dark:text-[#F2ECE0] cursor-pointer"
+                    aria-label={isDark ? 'Switch to light mode' : 'Switch to dark mode'}
+                  >
+                    {isDark ? (
+                      <Sun className="w-4 h-4 text-[#E2A84B]" />
+                    ) : (
+                      <Moon className="w-4 h-4 text-[#3F4F24]" />
+                    )}
+                  </button>
                   {(user || localPreviewMode) && (
                     <button
                       type="button"
