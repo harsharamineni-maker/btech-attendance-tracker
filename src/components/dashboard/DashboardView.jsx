@@ -828,6 +828,17 @@ export default function DashboardView({
                   <StatusPillGroup
                     currentStatus={existingLog?.status || null}
                     tourPresentTarget={ttEntry.id === firstUnmarkedTodayId}
+                    onHoverOption={(optId) =>
+                      mascotCtx?.setHoverAnticipation(
+                        optId === 'present' || optId === 'absent'
+                          ? {
+                              status: optId,
+                              subjectCode: sub.code,
+                              pct: subjectSummary.subjectStatsMap?.[sub.id]?.percentage ?? null,
+                            }
+                          : null
+                      )
+                    }
                     onSelect={(newStatus) =>
                       onLogScheduledClass(todayIso, ttEntry, sub, weight, newStatus)
                     }

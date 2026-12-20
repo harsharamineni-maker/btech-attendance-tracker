@@ -1,6 +1,7 @@
 import { formatLocalDate, DAYS_MON_SAT } from './dateUtils';
 import { normalizeDaySlots } from './scheduleEngine';
 import { getBondLevelInfo } from '../data/mascotBondData';
+import { normalizeLogsWithMetadata } from './firestoreSync';
 
 export const STORAGE_KEY = 'btech_attendance_tracker_v1';
 
@@ -71,11 +72,13 @@ export function createInitialState() {
       streak: 0,
       lastLoggedDay: null,
       lastSecretClaimedDate: null,
+      claimedSecretDates: [],
       lastHeadpatDate: null,
       lastWinBackDate: null,
       dailyBanterXpDate: null,
       dailyBanterXpCount: 0,
       seenBanterIds: [],
+      completedEpisodeIds: [],
     },
     notifications: {
       enabled: false,
@@ -153,7 +156,7 @@ export function normalizeTrackerState(parsed) {
     notifications: { ...base.notifications, ...(parsed.notifications || {}) },
     subjects: Array.isArray(parsed.subjects) ? parsed.subjects : base.subjects,
     timeSlots: resolvedTimeSlots,
-    logs: parsed.logs && typeof parsed.logs === 'object' ? parsed.logs : {},
+    logs: normalizeLogsWithMetadata(parsed.logs).logs,
     holidays: Array.isArray(parsed.holidays) ? parsed.holidays : [],
     dayOverrides:
       parsed.dayOverrides && typeof parsed.dayOverrides === 'object' && !Array.isArray(parsed.dayOverrides)
@@ -170,10 +173,21 @@ export function normalizeTrackerState(parsed) {
           ? { ...base.mascotBond, ...parsed.mascotBond }
           : { ...base.mascotBond };
       const xp = Math.max(0, Math.round(Number(merged.xp) || 0));
+      const claimedSecretDates = Array.isArray(parsed.mascotBond?.claimedSecretDates)
+        ? parsed.mascotBond.claimedSecretDates.filter(Boolean)
+        : [];
+      if (merged.lastSecretClaimedDate && !claimedSecretDates.includes(merged.lastSecretClaimedDate)) {
+        claimedSecretDates.push(merged.lastSecretClaimedDate);
+      }
+      const completedEpisodeIds = Array.isArray(parsed.mascotBond?.completedEpisodeIds)
+        ? parsed.mascotBond.completedEpisodeIds.filter(Boolean)
+        : [];
       return {
         ...merged,
         xp,
         level: getBondLevelInfo(xp).level,
+        claimedSecretDates,
+        completedEpisodeIds,
       };
     })(),
   };

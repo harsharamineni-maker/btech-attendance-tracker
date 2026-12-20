@@ -1,10 +1,13 @@
 /**
  * src/data/mascotDialogue.js
  *
- * Upgraded multi-tier flirty dialogue bank utilizing all 18 mascot sprites
- * and progressive Bond Level (Lvl 1–5) lines with rich personalization.
+ * Upgraded multi-tier companion dialogue bank utilizing all 18 mascot sprites,
+ * progressive Bond Level (Lvl 1–5) gating, context-aware buckets, and persisted
+ * Fisher-Yates shuffle bags via dialogueBag.js.
  */
+import { drawFromBag } from '../utils/dialogueBag';
 import { formatBanterChoices, interpolateMascotText } from './mascotBondData';
+import { GIRL_EXPANDED_DIALOGUE } from './mascotExpandedGirl';
 
 export const MASCOT_DIALOGUE_BANK = {
   missed_yesterday: [
@@ -293,6 +296,7 @@ export const MASCOT_DIALOGUE_BANK = {
         },
       ],
     },
+    ...GIRL_EXPANDED_DIALOGUE.present_normal_extra,
   ],
 
   present_all_done_today: [
@@ -470,6 +474,7 @@ export const MASCOT_DIALOGUE_BANK = {
         },
       ],
     },
+    ...GIRL_EXPANDED_DIALOGUE.absent_safe_extra,
   ],
 
   absent_danger: [
@@ -558,6 +563,7 @@ export const MASCOT_DIALOGUE_BANK = {
         },
       ],
     },
+    ...GIRL_EXPANDED_DIALOGUE.absent_danger_extra,
   ],
 
   undo_action: [
@@ -1657,6 +1663,7 @@ export const MASCOT_DIALOGUE_BANK = {
         },
       ],
     },
+    ...GIRL_EXPANDED_DIALOGUE.headpat_compliment_extra,
   ],
 
   level_up: [
@@ -1810,18 +1817,36 @@ export const MASCOT_DIALOGUE_BANK = {
       copy: 'Everything carried straight over smoothly, {name}! Let’s make today’s logs spotless.',
     },
   ],
+
+  present_early: GIRL_EXPANDED_DIALOGUE.present_early,
+  present_afternoon: GIRL_EXPANDED_DIALOGUE.present_afternoon,
+  absent_edge: GIRL_EXPANDED_DIALOGUE.absent_edge,
+  absent_streak: GIRL_EXPANDED_DIALOGUE.absent_streak,
+  late_night: GIRL_EXPANDED_DIALOGUE.late_night,
+  idle: GIRL_EXPANDED_DIALOGUE.idle,
+  celebrate: GIRL_EXPANDED_DIALOGUE.celebrate,
+  welcome_back: GIRL_EXPANDED_DIALOGUE.welcome_back,
+  companion_switch_tease: GIRL_EXPANDED_DIALOGUE.companion_switch_tease,
+  whatif_heist: GIRL_EXPANDED_DIALOGUE.whatif_heist,
 };
 
 export function pickMascotDialogue(
   category,
   vars = {},
-  lastIdxMap = {},
+  _lastIdxMap = {},
   bondLevel = 1,
-  dialogueBank = MASCOT_DIALOGUE_BANK
+  dialogueBank = MASCOT_DIALOGUE_BANK,
+  options = {}
 ) {
   const activeBank = dialogueBank || MASCOT_DIALOGUE_BANK;
-  const rawPool = activeBank[category] || activeBank.poke_casual || MASCOT_DIALOGUE_BANK.poke_casual;
-  const eligible = rawPool.filter((item) => !item.minLevel || bondLevel >= item.minLevel);
+  const rawPool =
+    activeBank[category] ||
+    activeBank.idle ||
+    activeBank.poke_casual ||
+    MASCOT_DIALOGUE_BANK.poke_casual;
+  const eligible = rawPool.filter(
+    (item) => (item.minBondLevel ?? item.minLevel ?? 1) <= bondLevel
+  );
   const pool = eligible.length > 0 ? eligible : rawPool;
 
   if (!pool || pool.length === 0) {
@@ -1833,12 +1858,31 @@ export function pickMascotDialogue(
     };
   }
 
-  const prevIdx = Number.isInteger(lastIdxMap[category]) ? lastIdxMap[category] : -1;
-  let nextIdx = Math.floor(Math.random() * pool.length);
-  if (pool.length > 1 && nextIdx === prevIdx) {
-    nextIdx = (nextIdx + 1 + Math.floor(Math.random() * (pool.length - 1))) % pool.length;
-  }
-  const item = pool[nextIdx];
+  const companionId =
+    options?.companionId ||
+    (String(pool[0]?.mascot || '').includes('/boy/') ? 'boy' : 'girl');
+
+  // If requested on a tier unlock, prioritize newly unlocked Bond tier lines when available
+  const newlyUnlocked =
+    bondLevel >= 2 && options?.prioritizeNewTier
+      ? pool.filter((item) => (item.minBondLevel ?? item.minLevel ?? 1) === bondLevel)
+      : [];
+  const targetPool = newlyUnlocked.length > 0 ? newlyUnlocked : pool;
+
+  const bagKey =
+    options?.bagKey ||
+    `${companionId}:${category}${newlyUnlocked.length > 0 ? `_tier${bondLevel}` : ''}`;
+
+  const item =
+    drawFromBag(bagKey, targetPool, {
+      getId: (entry, idx) =>
+        entry.id || `${idx}:${String(entry.title || '')}:${String(entry.copy || '').slice(0, 32)}`,
+      getText: (entry) => entry.copy,
+      avoidRecent: true,
+      recordShown: true,
+    }) || targetPool[0];
+
+  const nextIdx = Math.max(0, pool.indexOf(item));
   const quickReplies = Array.isArray(item.quickReplies)
     ? item.quickReplies.map((qr) => ({
         ...qr,

@@ -39,15 +39,20 @@ export function getModelPriorityChain(
 export function buildGenerationConfig(
   modelName,
   maxOutputTokens = 16384,
-  responseSchema = null
+  responseSchema = null,
+  temperature = null
 ) {
   const isV4OrV3 = /^gemini-(?:4|3\.)/i.test(String(modelName || ''));
+  const isV4 = /^gemini-4/i.test(String(modelName || ''));
   const cfg = {
     responseMimeType: 'application/json',
     maxOutputTokens,
   };
   if (responseSchema && typeof responseSchema === 'object') {
     cfg.responseSchema = responseSchema;
+  }
+  if (typeof temperature === 'number' && Number.isFinite(temperature) && !isV4) {
+    cfg.temperature = temperature;
   }
   if (isV4OrV3) {
     cfg.thinkingConfig = { thinkingLevel: 'low' };
@@ -119,6 +124,7 @@ async function attemptSingleModel({
   systemInstruction,
   maxOutputTokens,
   responseSchema,
+  temperature = null,
   timeoutMs,
 }) {
   const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(
@@ -141,7 +147,12 @@ async function attemptSingleModel({
           parts: [{ text: systemInstruction }],
         },
         contents,
-        generationConfig: buildGenerationConfig(modelName, maxOutputTokens, responseSchema),
+        generationConfig: buildGenerationConfig(
+          modelName,
+          maxOutputTokens,
+          responseSchema,
+          temperature
+        ),
       }),
     });
 
@@ -182,16 +193,28 @@ export async function callGeminiWithFailover({
   systemInstruction,
   maxOutputTokens = 16384,
   responseSchema = null,
+  temperature = null,
   preferModel = null,
+  modelChain = null,
+  maxAttempts = null,
+  disableFinalRetry = false,
+  silentLogs = false,
   isNativePdf = false,
   logTag = 'gemini',
   timeoutMs = isNativePdf ? NATIVE_PDF_TIMEOUT_MS : TEXT_OR_IMAGE_TIMEOUT_MS,
   failoverDelayMs = FAILOVER_DELAY_MS,
   finalRetryDelayMs = FINAL_RETRY_DELAY_MS,
 }) {
-  const chain = getModelPriorityChain(process.env.GEMINI_MODEL, {
-    preferOverride: preferModel,
-  });
+  const baseChain =
+    Array.isArray(modelChain) && modelChain.length > 0
+      ? modelChain.filter(Boolean)
+      : getModelPriorityChain(process.env.GEMINI_MODEL, {
+          preferOverride: preferModel,
+        });
+  const chain =
+    typeof maxAttempts === 'number' && maxAttempts > 0
+      ? baseChain.slice(0, maxAttempts)
+      : baseChain;
   let lastResult = null;
   let sawRetryableOutage = false;
 
@@ -204,14 +227,17 @@ export async function callGeminiWithFailover({
       systemInstruction,
       maxOutputTokens,
       responseSchema,
+      temperature,
       timeoutMs,
     });
 
-    // Schema-fallback guard: if structured responseSchema returned 400, retry once JSON-only
-    if (!result.ok && result.status === 400 && responseSchema) {
-      console.warn(
-        `[${logTag}] ${modelName} returned 400 with responseSchema; retrying JSON-only…`
-      );
+    // Schema/param fallback guard: if strict config returned 400, retry once JSON-only
+    if (!result.ok && result.status === 400 && (responseSchema || temperature != null)) {
+      if (!silentLogs) {
+        console.warn(
+          `[${logTag}] ${modelName} returned 400 with strict generationConfig; retrying JSON-only…`
+        );
+      }
       result = await attemptSingleModel({
         apiKey,
         modelName,
@@ -219,6 +245,7 @@ export async function callGeminiWithFailover({
         systemInstruction,
         maxOutputTokens,
         responseSchema: null,
+        temperature: null,
         timeoutMs,
       });
     }
@@ -244,9 +271,11 @@ export async function callGeminiWithFailover({
     }
 
     if (i < chain.length - 1) {
-      console.warn(
-        `[${logTag}] ${modelName} returned ${result.status}; failing over to ${chain[i + 1]}…`
-      );
+      if (!silentLogs) {
+        console.warn(
+          `[${logTag}] ${modelName} returned ${result.status}; failing over to ${chain[i + 1]}…`
+        );
+      }
       if (failoverDelayMs > 0) {
         const jitter = Math.floor(Math.random() * 140);
         await sleep(failoverDelayMs + jitter);
@@ -254,14 +283,16 @@ export async function callGeminiWithFailover({
     }
   }
 
-  if (sawRetryableOutage) {
+  if (sawRetryableOutage && !disableFinalRetry) {
     const fastestFallback =
       chain.find((m) => m === 'gemini-3.5-flash-lite') ||
       chain.find((m) => m === 'gemini-3.8-flash') ||
       chain[0];
-    console.warn(
-      `[${logTag}] All models transient-failed (${lastResult?.status}); final retry on ${fastestFallback}…`
-    );
+    if (!silentLogs) {
+      console.warn(
+        `[${logTag}] All models transient-failed (${lastResult?.status}); final retry on ${fastestFallback}…`
+      );
+    }
     if (finalRetryDelayMs > 0) {
       await sleep(finalRetryDelayMs);
     }

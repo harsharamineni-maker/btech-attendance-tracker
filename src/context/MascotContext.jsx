@@ -9,6 +9,7 @@ import {
 } from 'react';
 import { MASCOT_DIALOGUE_BANK, pickMascotDialogue } from '../data/mascotDialogue';
 import { MASCOT_DIALOGUE_BANK_BOY } from '../data/mascotDialogueBoy';
+import { composeModularReaction } from '../data/mascotModular';
 import {
   BANTER_SCENES,
   DAILY_SECRETS,
@@ -22,7 +23,26 @@ import {
 } from '../data/mascotBondData';
 import { BANTER_SCENES_BOY, DAILY_SECRETS_BOY } from '../data/mascotBondDataBoy';
 import { addDays, eachDateInRange, getDayShort, getTodayLocal } from '../utils/dateUtils';
+import {
+  canRefillDailyAiPack,
+  drawUnusedAiBanterScene,
+  drawUnusedAiReaction,
+  fetchDailyAiPack,
+  getCachedDailyDare,
+  pruneOldAiPacks,
+} from '../utils/dailyAiPack';
+import {
+  consumePendingSwitchTease,
+  getMemorySummary,
+  recordAttendanceMemory,
+  recordCompanionSwitch,
+  recordVisitDate,
+} from '../utils/companionMemory';
+import { getChatQuotaRemaining, sendQuickChatTurn } from '../utils/quickChat';
+import { getEpisodesForCompanion } from '../data/companionEpisodes';
 import { getEffectiveDayInfo } from '../utils/scheduleEngine';
+import { db } from '../firebase';
+import { buildFullUserFirestorePayload, syncMascotBondDelta } from '../utils/firestoreSync';
 
 const COMPANION_MODE_KEY = 'btech_mascot_companion_mode_v1';
 const COMPANION_ID_KEY = 'bunkly_companion_id';
@@ -38,11 +58,13 @@ export const DEFAULT_MASCOT_BOND = {
   streak: 0,
   lastLoggedDay: null,
   lastSecretClaimedDate: null,
+  claimedSecretDates: [],
   lastHeadpatDate: null,
   lastWinBackDate: null,
   dailyBanterXpDate: null,
   dailyBanterXpCount: 0,
   seenBanterIds: [],
+  completedEpisodeIds: [],
 };
 
 const MascotContext = createContext(null);
@@ -66,6 +88,15 @@ export function normalizeMascotBond(raw) {
   if (!raw || typeof raw !== 'object') return base;
   const xp = Math.max(0, Math.round(Number(raw.xp) || 0));
   const info = getBondLevelInfo(xp);
+  const claimedSecretDates = Array.isArray(raw.claimedSecretDates)
+    ? raw.claimedSecretDates.filter(Boolean).slice(-90)
+    : [];
+  if (raw.lastSecretClaimedDate && !claimedSecretDates.includes(raw.lastSecretClaimedDate)) {
+    claimedSecretDates.push(raw.lastSecretClaimedDate);
+  }
+  const completedEpisodeIds = Array.isArray(raw.completedEpisodeIds)
+    ? raw.completedEpisodeIds.filter(Boolean).slice(-24)
+    : [];
   return {
     ...base,
     ...raw,
@@ -74,6 +105,8 @@ export function normalizeMascotBond(raw) {
     streak: Math.max(0, Math.round(Number(raw.streak) || 0)),
     dailyBanterXpCount: Math.max(0, Math.round(Number(raw.dailyBanterXpCount) || 0)),
     seenBanterIds: Array.isArray(raw.seenBanterIds) ? raw.seenBanterIds.slice(-24) : [],
+    claimedSecretDates,
+    completedEpisodeIds,
   };
 }
 
@@ -364,12 +397,21 @@ export function MascotProvider({
   const [unreadAlertDot, setUnreadAlertDot] = useState(false);
   const [externalBusyCount, setExternalBusyCount] = useState(0);
   const [tourRevealCompanion, setTourRevealCompanion] = useState(false);
+  const [hoverAnticipation, setHoverAnticipationRaw] = useState(null);
+  const [chatHistory, setChatHistory] = useState([]);
+  const [isChatSending, setIsChatSending] = useState(false);
+  const [chatQuotaVersion, setChatQuotaVersion] = useState(0);
+  const [aiPackVersion, setAiPackVersion] = useState(0);
 
   const registerBusyOverlay = useCallback((active) => {
     setExternalBusyCount((c) => Math.max(0, c + (active ? 1 : -1)));
   }, []);
 
   const lastIdxMapRef = useRef({});
+  const routineToastCountRef = useRef(0);
+  const newlyUnlockedTierRef = useRef(0);
+  const idleAlternateRef = useRef(0);
+  const lastSpecialHookAtRef = useRef(0);
   const debounceTimerRef = useRef(null);
   const dismissTimerRef = useRef(null);
   const levelUpTimerRef = useRef(null);
@@ -393,8 +435,12 @@ export function MascotProvider({
     [state, todayIso]
   );
 
-  const secretClaimedToday = bond.lastSecretClaimedDate === todayIso;
+  const secretClaimedToday =
+    bond.lastSecretClaimedDate === todayIso ||
+    (Array.isArray(bond.claimedSecretDates) && bond.claimedSecretDates.includes(todayIso));
   const secretReadyToClaim = todayProgress.unlocked && !secretClaimedToday;
+  const stateRef = useRef(state);
+  stateRef.current = state;
 
   // Dynamic Mood Calculation: sulking -> excited -> playful / adoring
   const mood = useMemo(() => {
@@ -404,7 +450,85 @@ export function MascotProvider({
     return 'playful';
   }, [adoringUntilMs, missedSummary.missedYesterdayCount, dangerFlag, todayProgress.unlocked, streak]);
 
+  const setHoverAnticipation = useCallback(
+    (info) => {
+      if (companionMode === 'quiet' || isTourActive) return;
+
+      // Keep local behavioral Companion Memory updated on attendance actions
+      if (actionType === 'present' || actionType === 'od' || actionType === 'absent') {
+        recordAttendanceMemory({
+          actionType,
+          subjectCode,
+          dateIso,
+          streak,
+          justRecovered75,
+        });
+      }
+
+      // Check optional mid-day AI refill silently if user exhausted today's pack
+      if (user?.uid && canRefillDailyAiPack(companionId, todayIso)) {
+        const dayNames = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
+        fetchDailyAiPack({
+          companionId,
+          todayIso,
+          isRefill: true,
+          payload: {
+            companionId,
+            firstName: String(firstName || 'troublemaker').slice(0, 24),
+            bondLevel: bondLevelRef.current,
+            streak,
+            dayOfWeek: dayNames[new Date().getDay()] || 'Today',
+            memorySummary: getMemorySummary(todayIso),
+          },
+        })
+          .then((r) => {
+            if (r?.ok) setAiPackVersion((v) => v + 1);
+          })
+          .catch(() => {});
+      }
+      if (!info) {
+        setHoverAnticipationRaw(null);
+        return;
+      }
+      setHoverAnticipationRaw({
+        status: info.status === 'absent' ? 'absent' : 'present',
+        subjectCode: info.subjectCode || '',
+        pct: info.pct ?? null,
+      });
+    },
+    [companionMode, isTourActive]
+  );
+
+  const hoverWhisper = useMemo(() => {
+    if (!hoverAnticipation) return null;
+    if (
+      hoverAnticipation.status === 'absent' &&
+      hoverAnticipation.pct !== null &&
+      hoverAnticipation.pct < 78
+    ) {
+      return companionId === 'boy'
+        ? "Don't even think about it..."
+        : "Don't even think about it...";
+    }
+    if (hoverAnticipation.status === 'present') {
+      return companionId === 'boy' ? 'Back-row approved~' : "That's more like it~";
+    }
+    return null;
+  }, [hoverAnticipation, companionId]);
+
   const ambientPose = useMemo(() => {
+    if (hoverAnticipation) {
+      if (
+        hoverAnticipation.status === 'absent' &&
+        hoverAnticipation.pct !== null &&
+        hoverAnticipation.pct < 78
+      ) {
+        return getMascotSrc(companionId, 'pout.png');
+      }
+      if (hoverAnticipation.status === 'present') {
+        return getMascotSrc(companionId, 'wink.png');
+      }
+    }
     if (mood === 'adoring') return getMascotSrc(companionId, 'blush_peek.png');
     if (mood === 'sulking') {
       return getMascotSrc(
@@ -416,7 +540,7 @@ export function MascotProvider({
       return getMascotSrc(companionId, secretReadyToClaim ? 'kiss.png' : 'heart.png');
     }
     return getMascotSrc(companionId, 'smirk.png');
-  }, [companionId, mood, missedSummary.missedYesterdayCount, secretReadyToClaim]);
+  }, [companionId, hoverAnticipation, mood, missedSummary.missedYesterdayCount, secretReadyToClaim]);
 
   const setHubOpen = useCallback((nextValOrUpdater) => {
     setHubOpenRaw((prev) => {
@@ -445,12 +569,21 @@ export function MascotProvider({
             : lowest?.stats?.percentage !== undefined && lowest?.stats?.percentage !== null
             ? lowest.stats.percentage.toFixed(1)
             : '75.0',
+        safeBunks:
+          extra.safeBunks !== undefined && extra.safeBunks !== null
+            ? extra.safeBunks
+            : lowest?.stats?.safeSkipsSessions ?? 0,
+        neededClasses:
+          extra.neededClasses !== undefined && extra.neededClasses !== null
+            ? extra.neededClasses
+            : lowest?.stats?.mustAttendSessions ?? 0,
         done: todayProgress.todayLogged,
         total: todayProgress.todayTotal || todayProgress.todayAnyLogsCount,
         streak: Math.max(streak, bondRef.current.streak || 0),
         count: extra.count ?? 0,
         days: extra.days ?? 0,
         level: bondInfo.level,
+        bondLevel: bondInfo.level,
         levelTitle: bondInfo.title,
       };
     },
@@ -546,20 +679,55 @@ export function MascotProvider({
         const vars = buildInterpVars({
           subject: options.subjectName,
           pct: options.pct,
+          safeBunks: options.safeBunks,
+          neededClasses: options.neededClasses,
           count: options.count,
           days: options.days,
           streak: options.streak,
         });
         const bank = options.bankOverride || activeDialogueBank;
         const targetCid = options.companionIdOverride || companionId;
-        const line = pickMascotDialogue(
-          category,
-          vars,
-          lastIdxMapRef.current,
-          bondLevelRef.current,
-          bank
-        );
-        lastIdxMapRef.current[category] = line.index;
+
+        let line = null;
+        if (!options.skipAiPack) {
+          line = drawUnusedAiReaction({
+            companionId: targetCid,
+            todayIso,
+            category,
+            vars,
+          });
+        }
+
+        if (!line && options.allowModular) {
+          routineToastCountRef.current += 1;
+          if (routineToastCountRef.current % 4 === 0) {
+            line = composeModularReaction(targetCid, category, vars);
+          }
+        }
+
+        if (!line) {
+          const prioritizeNewTier =
+            newlyUnlockedTierRef.current > 0 &&
+            newlyUnlockedTierRef.current === bondLevelRef.current;
+          line = pickMascotDialogue(
+            category,
+            vars,
+            lastIdxMapRef.current,
+            bondLevelRef.current,
+            bank,
+            {
+              companionId: targetCid,
+              prioritizeNewTier,
+            }
+          );
+          if (prioritizeNewTier) {
+            newlyUnlockedTierRef.current = 0;
+          }
+        }
+
+        if (typeof line.index === 'number') {
+          lastIdxMapRef.current[category] = line.index;
+        }
         const resolvedMascot = getMascotSrc(targetCid, line.mascot);
         const resolvedQuickReplies = Array.isArray(line.quickReplies)
           ? line.quickReplies.map((qr) => ({
@@ -631,15 +799,18 @@ export function MascotProvider({
         emit();
       }, 180);
     },
-    [companionMode, companionId, activeDialogueBank, isTourActive, buildInterpVars, fireHeartBurst, scheduleDismiss]
+    [companionMode, companionId, todayIso, activeDialogueBank, isTourActive, buildInterpVars, fireHeartBurst, scheduleDismiss]
   );
 
   const switchCompanion = useCallback(
     (nextId, { markSeen = true, welcomeBubble = true, showInHub = false } = {}) => {
       const resolvedId = nextId === 'boy' ? 'boy' : 'girl';
+      const hadPriorSwitch = Boolean(getMemorySummary(todayIso)?.lastCompanionSwitchAt);
+      recordCompanionSwitch(resolvedId);
       const nextBank = resolvedId === 'boy' ? MASCOT_DIALOGUE_BANK_BOY : MASCOT_DIALOGUE_BANK;
       lastIdxMapRef.current = {};
       setLocalCompanionId(resolvedId);
+      setChatHistory([]);
       try {
         localStorage.setItem(COMPANION_ID_KEY, resolvedId);
         if (markSeen) {
@@ -663,12 +834,15 @@ export function MascotProvider({
       }
 
       if (showInHub || welcomeBubble) {
+        const teaseSwitch = hadPriorSwitch && Boolean(consumePendingSwitchTease());
+        const welcomeCat = teaseSwitch ? 'companion_switch_tease' : 'companion_welcome';
         const line = pickMascotDialogue(
-          'companion_welcome',
+          welcomeCat,
           buildInterpVars(),
           {},
           bondLevelRef.current,
-          nextBank
+          nextBank,
+          { companionId: resolvedId }
         );
         const resolvedMascot = getMascotSrc(resolvedId, line.mascot);
         setCurrentMessage({
@@ -685,7 +859,7 @@ export function MascotProvider({
         setRepliesExpanded(false);
 
         if (welcomeBubble && companionMode !== 'quiet' && !isTourActive) {
-          triggerMascot('companion_welcome', {
+          triggerMascot(welcomeCat, {
             immediate: true,
             bankOverride: nextBank,
             companionIdOverride: resolvedId,
@@ -694,6 +868,7 @@ export function MascotProvider({
       }
     },
     [
+      todayIso,
       companionMode,
       isTourActive,
       hasSeenCompanionChoice,
@@ -721,19 +896,64 @@ export function MascotProvider({
       if (!amount && Object.keys(patchFields).length === 0) return { xpAwarded: 0, leveledUp: false };
       const curr = bondRef.current;
       const oldLevel = getBondLevelInfo(curr.xp).level;
-      const nextXp = curr.xp + Math.max(0, Math.round(amount));
+      const xpDelta = Math.max(0, Math.round(amount || 0));
+      const nextXp = curr.xp + xpDelta;
       const newInfo = getBondLevelInfo(nextXp);
+      const nextStreak = Math.max(curr.streak || 0, streak || 0);
       const nextBond = persistBond({
         ...curr,
         ...patchFields,
         xp: nextXp,
         level: newInfo.level,
-        streak: Math.max(curr.streak || 0, streak || 0),
+        streak: nextStreak,
         lastLoggedDay: options.markActiveDay ? todayIso : curr.lastLoggedDay,
       });
 
+      if (user?.uid && db) {
+        const isSameBanterDay = curr.dailyBanterXpDate === todayIso;
+        const banterDelta =
+          patchFields.dailyBanterXpDate === todayIso && isSameBanterDay
+            ? Math.max(0, (patchFields.dailyBanterXpCount || 0) - (curr.dailyBanterXpCount || 0))
+            : 0;
+        const resetBanterCount =
+          patchFields.dailyBanterXpDate === todayIso && !isSameBanterDay
+            ? patchFields.dailyBanterXpCount ?? 1
+            : undefined;
+        const prevSeenSet = new Set(Array.isArray(curr.seenBanterIds) ? curr.seenBanterIds : []);
+        const newSeenBanterIds = Array.isArray(patchFields.seenBanterIds)
+          ? patchFields.seenBanterIds.filter((id) => !prevSeenSet.has(id))
+          : [];
+        const prevEpisodeSet = new Set(
+          Array.isArray(curr.completedEpisodeIds) ? curr.completedEpisodeIds : []
+        );
+        const newCompletedEpisodeIds = Array.isArray(patchFields.completedEpisodeIds)
+          ? patchFields.completedEpisodeIds.filter((id) => !prevEpisodeSet.has(id))
+          : [];
+
+        syncMascotBondDelta({
+          db,
+          uid: user.uid,
+          xpDelta,
+          newLevel: newInfo.level,
+          streak: nextStreak,
+          lastLoggedDay: options.markActiveDay ? todayIso : undefined,
+          lastSecretClaimedDate: patchFields.lastSecretClaimedDate,
+          claimedSecretDate: patchFields.lastSecretClaimedDate || undefined,
+          lastHeadpatDate: patchFields.lastHeadpatDate,
+          lastWinBackDate: patchFields.lastWinBackDate,
+          dailyBanterXpDate: patchFields.dailyBanterXpDate,
+          dailyBanterXpDelta: banterDelta,
+          resetDailyBanterCount: resetBanterCount,
+          newSeenBanterIds,
+          newCompletedEpisodeIds,
+          buildFallbackPayload: () =>
+            buildFullUserFirestorePayload({ ...(stateRef.current || {}), mascotBond: nextBond }, user),
+        }).catch(() => {});
+      }
+
       const leveledUp = newInfo.level > oldLevel;
       if (leveledUp) {
+        newlyUnlockedTierRef.current = newInfo.level;
         triggerCelebrationHaptic();
         if (levelUpTimerRef.current) clearTimeout(levelUpTimerRef.current);
         levelUpTimerRef.current = window.setTimeout(() => {
@@ -744,9 +964,9 @@ export function MascotProvider({
           });
         }, options.delayLevelUpMs ?? 1200);
       }
-      return { xpAwarded: amount, leveledUp, newInfo, nextBond };
+    return { xpAwarded: amount, leveledUp, newInfo, nextBond };
     },
-    [persistBond, streak, todayIso, triggerMascot]
+    [persistBond, streak, todayIso, triggerMascot, user]
   );
 
   // Expand the contextual replies for the CURRENT message on screen (never overwrites her text!)
@@ -765,14 +985,18 @@ export function MascotProvider({
         followUpTimerRef.current = null;
       }
       const isWeekend = ['Sat', 'Sun'].includes(getDayShort(todayIso));
-      const scene = pickBanterScene({
-        level: bondLevelRef.current,
-        hasDanger: (subjectSummary?.dangerCount || 0) > 0,
-        streak,
-        isWeekend,
-        seenBanterIds: bondRef.current.seenBanterIds,
-        banterPool: activeBanterPool,
-      });
+      const aiScene = drawUnusedAiBanterScene({ companionId, todayIso });
+      const scene =
+        aiScene ||
+        pickBanterScene({
+          companionId,
+          level: bondLevelRef.current,
+          hasDanger: (subjectSummary?.dangerCount || 0) > 0,
+          streak,
+          isWeekend,
+          seenBanterIds: bondRef.current.seenBanterIds,
+          banterPool: activeBanterPool,
+        });
       const vars = buildInterpVars();
       const promptCopy = interpolateMascotText(scene.prompt, vars);
       const formattedChoices = formatBanterChoices(scene.choices, vars);
@@ -782,12 +1006,15 @@ export function MascotProvider({
         choices: formattedChoices,
       };
 
+      const nextMsgTitle =
+        scene.isAiPack ? 'Fresh Between Us ✨' : `${bondInfo.title} · Chat`;
+
       if (inBubble) {
         setActiveBubble({
           id: `banter_${Date.now()}`,
           category: 'banter_prompt',
           mascot: scene.mascot,
-          title: `${bondInfo.title} · Chat`,
+          title: nextMsgTitle,
           copy: promptCopy,
           banterScene: formattedScene,
         });
@@ -797,7 +1024,7 @@ export function MascotProvider({
           id: `banter_${Date.now()}`,
           sceneId: scene.id,
           mascot: scene.mascot,
-          title: 'Just Between Us~',
+          title: scene.isAiPack ? 'Fresh Between Us ✨' : 'Just Between Us~',
           text: promptCopy,
           xpBadge: null,
           replyChoices: formattedChoices,
@@ -808,6 +1035,7 @@ export function MascotProvider({
       }
     },
     [
+      companionId,
       companionMode,
       activeBanterPool,
       isTourActive,
@@ -837,9 +1065,9 @@ export function MascotProvider({
         patch.dailyBanterXpDate = todayIso;
         patch.dailyBanterXpCount = canEarnXp ? usedToday + 1 : usedToday;
       }
-      if (prevMsg?.sceneId) {
+      if (prevMsg?.sceneId && !String(prevMsg.sceneId).startsWith('ai_banter_')) {
         const eligibleCount = activeBanterPool.filter(
-          (s) => (s.minLevel || 1) <= bondLevelRef.current
+          (s) => (s.minBondLevel ?? s.minLevel ?? 1) <= bondLevelRef.current
         ).length;
         let nextSeen = [
           ...(curr.seenBanterIds || []).filter((id) => id !== prevMsg.sceneId),
@@ -891,14 +1119,17 @@ export function MascotProvider({
       const canEarnXp = usedToday < 3;
       const earnedXp = canEarnXp ? choice.xp || 12 : 0;
 
+      const isAiScene = String(scene.id || '').startsWith('ai_banter_');
       const eligibleCount = activeBanterPool.filter(
-        (s) => (s.minLevel || 1) <= bondLevelRef.current
+        (s) => (s.minBondLevel ?? s.minLevel ?? 1) <= bondLevelRef.current
       ).length;
-      let nextSeen = [
-        ...(curr.seenBanterIds || []).filter((id) => id !== scene.id),
-        scene.id,
-      ].slice(-24);
-      if (eligibleCount > 1 && nextSeen.length >= eligibleCount) {
+      let nextSeen = isAiScene
+        ? curr.seenBanterIds || []
+        : [
+            ...(curr.seenBanterIds || []).filter((id) => id !== scene.id),
+            scene.id,
+          ].slice(-24);
+      if (!isAiScene && eligibleCount > 1 && nextSeen.length >= eligibleCount) {
         nextSeen = [scene.id];
       }
 
@@ -907,7 +1138,7 @@ export function MascotProvider({
         {
           dailyBanterXpDate: todayIso,
           dailyBanterXpCount: canEarnXp ? usedToday + 1 : usedToday,
-          seenBanterIds: nextSeen,
+          ...(isAiScene ? {} : { seenBanterIds: nextSeen }),
         },
         { delayLevelUpMs: 1400 }
       );
@@ -1011,14 +1242,32 @@ export function MascotProvider({
     fireHeartBurst();
     triggerCelebrationHaptic();
     const vars = buildInterpVars();
-    const line = pickMascotDialogue(
-      'headpat_compliment',
-      vars,
-      lastIdxMapRef.current,
-      bondLevelRef.current,
-      activeDialogueBank
-    );
-    lastIdxMapRef.current.headpat_compliment = line.index;
+    const aiBlush = !isTourActive
+      ? drawUnusedAiReaction({
+          companionId,
+          todayIso,
+          category: 'headpat_compliment',
+          vars,
+        })
+      : null;
+    const prioritizeNewTier =
+      newlyUnlockedTierRef.current > 0 && newlyUnlockedTierRef.current === bondLevelRef.current;
+    const line =
+      aiBlush ||
+      pickMascotDialogue(
+        'headpat_compliment',
+        vars,
+        lastIdxMapRef.current,
+        bondLevelRef.current,
+        activeDialogueBank,
+        { companionId, prioritizeNewTier }
+      );
+    if (!aiBlush && prioritizeNewTier) {
+      newlyUnlockedTierRef.current = 0;
+    }
+    if (typeof line.index === 'number') {
+      lastIdxMapRef.current.headpat_compliment = line.index;
+    }
     setCurrentMessage({
       id: `blush_${Date.now()}`,
       sceneId: null,
@@ -1073,10 +1322,20 @@ export function MascotProvider({
     const title = interpolateMascotText(secretItem.title, vars);
     const copy = interpolateMascotText(secretItem.copy, vars);
 
-    const canEarnXp = curr.lastSecretClaimedDate !== todayIso;
+    const canEarnXp = !secretClaimedToday;
     const earnedXp = canEarnXp ? 25 : 0;
     if (canEarnXp) {
-      awardBondXp(earnedXp, { lastSecretClaimedDate: todayIso }, { delayLevelUpMs: 1400 });
+      const nextClaimed = [
+        ...(Array.isArray(curr.claimedSecretDates) ? curr.claimedSecretDates : []).filter(
+          (d) => d !== todayIso
+        ),
+        todayIso,
+      ];
+      awardBondXp(
+        earnedXp,
+        { lastSecretClaimedDate: todayIso, claimedSecretDates: nextClaimed },
+        { delayLevelUpMs: 1400 }
+      );
     }
     setAdoringUntilMs(Date.now() + 90000);
     fireHeartBurst();
@@ -1103,25 +1362,62 @@ export function MascotProvider({
     todayProgress.todayTotal,
     firstName,
     todayIso,
+    secretClaimedToday,
     buildInterpVars,
     awardBondXp,
     fireHeartBurst,
   ]);
 
-  // Attendance Event Hooks (Present, Absent, Undo, Win Her Back)
+  // Attendance Event Hooks (Present, Absent, Undo, Win Her/Him Back, Time & Stat Buckets)
   const recordAttendanceEvent = useCallback(
     ({
       actionType, // 'present' | 'absent' | 'od' | 'cancelled' | 'undo' | 'past_fix'
       dateIso,
       subjectCode,
       afterPct = null,
+      safeBunks = null,
+      neededClasses = null,
+      sameDayAbsentCount = 0,
       justRecovered75 = false,
       allTodayDone = false,
       wasSulkingYesterday = false,
     }) => {
       if (companionMode === 'quiet' || isTourActive) return;
 
-      // Special Win Her Back forgiveness loop when logging yesterday while sulking
+      // Keep local behavioral Companion Memory updated on attendance actions
+      if (actionType === 'present' || actionType === 'od' || actionType === 'absent') {
+        recordAttendanceMemory({
+          actionType,
+          subjectCode,
+          dateIso,
+          streak,
+          justRecovered75,
+        });
+      }
+
+      // Check optional mid-day AI refill silently if user exhausted today's pack
+      if (user?.uid && canRefillDailyAiPack(companionId, todayIso)) {
+        const dayNames = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
+        fetchDailyAiPack({
+          companionId,
+          todayIso,
+          isRefill: true,
+          payload: {
+            companionId,
+            firstName: String(firstName || 'troublemaker').slice(0, 24),
+            bondLevel: bondLevelRef.current,
+            streak,
+            dayOfWeek: dayNames[new Date().getDay()] || 'Today',
+            memorySummary: getMemorySummary(todayIso),
+          },
+        })
+          .then((r) => {
+            if (r?.ok) setAiPackVersion((v) => v + 1);
+          })
+          .catch(() => {});
+      }
+
+      // Special forgiveness loop when logging yesterday while sulking
       if (
         wasSulkingYesterday &&
         dateIso === missedSummary.yesterdayIso &&
@@ -1143,6 +1439,8 @@ export function MascotProvider({
         triggerMascot('win_her_back', {
           subjectName: subjectCode,
           pct: afterPct !== null ? afterPct.toFixed(1) : undefined,
+          safeBunks,
+          neededClasses,
           xpGained: winXp,
           heartBurst: true,
         });
@@ -1150,7 +1448,12 @@ export function MascotProvider({
       }
 
       if (actionType === 'past_fix') {
-        triggerMascot('calendar_past_fix', { subjectName: subjectCode });
+        triggerMascot('calendar_past_fix', {
+          subjectName: subjectCode,
+          pct: afterPct !== null ? afterPct.toFixed(1) : undefined,
+          safeBunks,
+          neededClasses,
+        });
         return;
       }
 
@@ -1168,13 +1471,22 @@ export function MascotProvider({
           triggerMascot('recovered_75', {
             subjectName: subjectCode,
             pct: afterPct !== null ? afterPct.toFixed(1) : undefined,
+            safeBunks,
+            neededClasses,
             xpGained: xpAward,
             heartBurst: true,
           });
         } else if (allTodayDone) {
           triggerCelebrationHaptic();
-          triggerMascot('present_all_done_today', {
+          const allDoneCat =
+            secretClaimedToday && routineToastCountRef.current % 2 === 1
+              ? 'celebrate'
+              : 'present_all_done_today';
+          triggerMascot(allDoneCat, {
             subjectName: subjectCode,
+            pct: afterPct !== null ? afterPct.toFixed(1) : undefined,
+            safeBunks,
+            neededClasses,
             xpGained: xpAward,
             heartBurst: true,
             actionLabel: !secretClaimedToday ? 'Claim Daily Secret 🎁' : null,
@@ -1187,10 +1499,22 @@ export function MascotProvider({
               : null,
           });
         } else {
-          triggerMascot('present_normal', {
+          const now = new Date();
+          const mins = now.getHours() * 60 + now.getMinutes();
+          const presentCategory =
+            mins < 9 * 60 + 30
+              ? 'present_early'
+              : mins >= 13 * 60 + 30 && mins <= 16 * 60 + 30
+              ? 'present_afternoon'
+              : 'present_normal';
+
+          triggerMascot(presentCategory, {
             subjectName: subjectCode,
             pct: afterPct !== null ? afterPct.toFixed(1) : undefined,
+            safeBunks,
+            neededClasses,
             xpGained: xpAward,
+            allowModular: true,
           });
         }
         return;
@@ -1200,17 +1524,43 @@ export function MascotProvider({
         const xpAward = 5;
         awardBondXp(xpAward, {}, { markActiveDay: true, delayLevelUpMs: 1400 });
         const targetPct = Number(state?.profile?.targetPercentage) || 75;
-        if (afterPct !== null && afterPct + 1e-9 < targetPct) {
+        const pctFixed = afterPct !== null ? afterPct.toFixed(1) : undefined;
+
+        if (sameDayAbsentCount >= 2) {
+          triggerMascot('absent_streak', {
+            subjectName: subjectCode,
+            pct: pctFixed,
+            safeBunks,
+            neededClasses,
+            xpGained: xpAward,
+            allowModular: true,
+          });
+        } else if (afterPct !== null && afterPct + 1e-9 < targetPct) {
           triggerMascot('absent_danger', {
             subjectName: subjectCode,
-            pct: afterPct.toFixed(1),
+            pct: pctFixed,
+            safeBunks,
+            neededClasses,
             xpGained: xpAward,
+            allowModular: true,
+          });
+        } else if (afterPct !== null && afterPct < 82) {
+          triggerMascot('absent_edge', {
+            subjectName: subjectCode,
+            pct: pctFixed,
+            safeBunks,
+            neededClasses,
+            xpGained: xpAward,
+            allowModular: true,
           });
         } else {
           triggerMascot('absent_safe', {
             subjectName: subjectCode,
-            pct: afterPct !== null ? afterPct.toFixed(1) : undefined,
+            pct: pctFixed,
+            safeBunks,
+            neededClasses,
             xpGained: xpAward,
+            allowModular: true,
           });
         }
       }
@@ -1274,20 +1624,24 @@ export function MascotProvider({
     setHubOpen((wasOpen) => {
       const next = !wasOpen;
       if (next) {
+        idleAlternateRef.current += 1;
         const cat =
-          mood === 'sulking'
-            ? missedSummary.missedYesterdayCount > 0
-              ? 'missed_yesterday'
-              : 'poke_casual'
+          mood === 'sulking' && missedSummary.missedYesterdayCount > 0
+            ? 'missed_yesterday'
+            : idleAlternateRef.current % 2 === 0
+            ? 'idle'
             : 'poke_casual';
         const line = pickMascotDialogue(
           cat,
           buildInterpVars({ count: missedSummary.missedYesterdayCount }),
           lastIdxMapRef.current,
           bondLevelRef.current,
-          activeDialogueBank
+          activeDialogueBank,
+          { companionId }
         );
-        lastIdxMapRef.current[cat] = line.index;
+        if (typeof line.index === 'number') {
+          lastIdxMapRef.current[cat] = line.index;
+        }
         setCurrentMessage({
           id: `poke_${Date.now()}`,
           sceneId: null,
@@ -1358,7 +1712,18 @@ export function MascotProvider({
       // Ignore
     }
 
+    const { daysAway } = recordVisitDate(todayIso);
+
     const startupTimer = window.setTimeout(() => {
+      if (daysAway >= 3) {
+        triggerMascot('welcome_back', {
+          days: daysAway,
+          heartBurst: true,
+          immediate: true,
+        });
+        return;
+      }
+
       if (missedSummary.missedMultiDays >= 2) {
         setUnreadAlertDot(true);
         triggerMascot('missed_multi_day', {
@@ -1440,7 +1805,7 @@ export function MascotProvider({
       const todayInfo = getEffectiveDayInfo(todayIso, state);
       const now = new Date();
       const mins = now.getHours() * 60 + now.getMinutes();
-      const isLateNightWindow = mins >= 23 * 60 + 30 || mins <= 4 * 60 + 30;
+      const isLateNightWindow = mins >= 23 * 60 || mins <= 4 * 60;
       const lateNightKey = `btech_mascot_late_night_${user?.uid || 'local'}_${todayIso}`;
       let lateNightAlreadyShown = false;
       try {
@@ -1455,7 +1820,7 @@ export function MascotProvider({
         } catch {
           // Ignore quota
         }
-        triggerMascot('greeting_late_night', { immediate: true });
+        triggerMascot('late_night', { immediate: true });
       } else if (todayInfo.mode === 'override') {
         triggerMascot('greeting_working_saturday', { immediate: true });
       } else if (
@@ -1465,7 +1830,7 @@ export function MascotProvider({
       ) {
         triggerMascot('greeting_holiday_or_sunday', { immediate: true });
       } else if (isLateNightWindow) {
-        triggerMascot('greeting_late_night', { immediate: true });
+        triggerMascot('late_night', { immediate: true });
       } else {
         triggerMascot('greeting_morning', { immediate: true });
       }
@@ -1506,10 +1871,92 @@ export function MascotProvider({
       }
       celebratedStreakRef.current = streak;
       if (!activeBubbleRef.current && !hubOpen) {
-        triggerMascot('streak_milestone', { streak, heartBurst: true });
+        const milestoneCat = streak >= 5 && streak % 2 === 0 ? 'celebrate' : 'streak_milestone';
+        triggerMascot(milestoneCat, { streak, heartBurst: true });
       }
     }
   }, [streak, isAppReady, isTourActive, companionMode, user?.uid, todayIso, hubOpen, triggerMascot]);
+
+  // Layer 3: Once-a-day silent background Gemini Fresh Pack sync (never blocks render or fails offline)
+  useEffect(() => {
+    if (!isAppReady || !user?.uid || companionMode === 'quiet') return undefined;
+    if (typeof navigator !== 'undefined' && navigator.onLine === false) return undefined;
+
+    pruneOldAiPacks(todayIso);
+
+    const runFetch = () => {
+      const entries = Array.isArray(subjectSummary?.subjectEntries)
+        ? subjectSummary.subjectEntries
+        : [];
+      const lowestDanger = (subjectSummary?.dangerSubjects || [])[0] || null;
+      const dangerSubject = lowestDanger
+        ? {
+            name: String(lowestDanger.subject?.code || lowestDanger.subject?.name || '').slice(0, 24),
+            pct: Math.round(Number(lowestDanger.stats?.percentage ?? 70)),
+          }
+        : null;
+      const safeCandidates = entries
+        .filter((e) => (e?.stats?.percentage ?? 0) >= 82)
+        .sort((a, b) => (b.stats?.percentage || 0) - (a.stats?.percentage || 0));
+      const topSafe = safeCandidates[0] || null;
+      const safeSubject = topSafe
+        ? {
+            name: String(topSafe.subject?.code || topSafe.subject?.name || '').slice(0, 24),
+            pct: Math.round(Number(topSafe.stats?.percentage ?? 85)),
+          }
+        : null;
+
+      const dayNames = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
+      const dayOfWeek = dayNames[new Date().getDay()] || 'Today';
+
+      fetchDailyAiPack({
+        companionId,
+        todayIso,
+        payload: {
+          companionId,
+          firstName: String(firstName || 'troublemaker').slice(0, 24),
+          bondLevel: bondInfo.level,
+          streak,
+          dayOfWeek,
+          dangerSubject,
+          safeSubject,
+          memorySummary: getMemorySummary(todayIso),
+        },
+      })
+        .then((res) => {
+          if (res?.ok) setAiPackVersion((v) => v + 1);
+        })
+        .catch(() => {});
+    };
+
+    let idleId = null;
+    let timeoutId = null;
+    if (typeof window !== 'undefined' && typeof window.requestIdleCallback === 'function') {
+      idleId = window.requestIdleCallback(runFetch, { timeout: 3000 });
+    } else if (typeof window !== 'undefined') {
+      timeoutId = window.setTimeout(runFetch, 2000);
+    }
+
+    return () => {
+      if (idleId !== null && typeof window?.cancelIdleCallback === 'function') {
+        window.cancelIdleCallback(idleId);
+      }
+      if (timeoutId !== null) {
+        clearTimeout(timeoutId);
+      }
+    };
+  }, [
+    isAppReady,
+    user?.uid,
+    companionMode,
+    companionId,
+    todayIso,
+    firstName,
+    bondInfo.level,
+    streak,
+    subjectSummary?.dangerSubjects,
+    subjectSummary?.subjectEntries,
+  ]);
 
   useEffect(() => {
     return () => {
@@ -1523,17 +1970,174 @@ export function MascotProvider({
   const themeReactionCooldownRef = useRef(0);
   const offlineNoticeTriggeredRef = useRef(false);
 
+  const canFireSpecialHook = useCallback(() => {
+    const now = Date.now();
+    if (now - lastSpecialHookAtRef.current < 90000) return false;
+    lastSpecialHookAtRef.current = now;
+    return true;
+  }, []);
+
   const notifyThemeChange = useCallback(
     (resolvedTheme) => {
       if (!isAppReady || isTourActive || companionMode === 'quiet') return;
       const now = Date.now();
       if (now - themeReactionCooldownRef.current < 2200) return;
       themeReactionCooldownRef.current = now;
+      if (resolvedTheme === 'dark') {
+        const hr = new Date().getHours();
+        if ((hr >= 21 || hr < 4) && canFireSpecialHook()) {
+          setActiveBubble({
+            id: `dark_cozy_${Date.now()}`,
+            category: 'theme_dark',
+            mascot: getMascotSrc(companionId, 'blush_peek.png'),
+            title: 'Lights Dimmed? Cozy.~ 🌙',
+            copy: `Lights dimmed? Cozy, ${firstName}~ Checking attendance after dark with me feels dangerously warm.`,
+            xpGained: 0,
+            heartBurst: true,
+            quickReplies: null,
+            banterScene: null,
+          });
+          scheduleDismiss(5000);
+          return;
+        }
+      }
       triggerMascot(resolvedTheme === 'dark' ? 'theme_dark' : 'theme_light', {
         immediate: true,
       });
     },
-    [isAppReady, isTourActive, companionMode, triggerMascot]
+    [isAppReady, isTourActive, companionMode, companionId, firstName, canFireSpecialHook, scheduleDismiss, triggerMascot]
+  );
+
+  const notifyWhatIfSim = useCallback(
+    ({ skippedCount = 0, dangerSubjectCode = null } = {}) => {
+      if (!isAppReady || isTourActive || companionMode === 'quiet') return;
+      if (skippedCount >= 2 && canFireSpecialHook()) {
+        triggerMascot('whatif_heist', {
+          count: skippedCount,
+          subjectName: dangerSubjectCode || undefined,
+          immediate: false,
+        });
+      }
+    },
+    [isAppReady, isTourActive, companionMode, canFireSpecialHook, triggerMascot]
+  );
+
+  const completeEpisode = useCallback(
+    (episode) => {
+      if (!episode?.id) return { xpAwarded: 0 };
+      const curr = bondRef.current;
+      const existing = Array.isArray(curr.completedEpisodeIds) ? curr.completedEpisodeIds : [];
+      const alreadyDone = existing.includes(episode.id);
+      const reward = alreadyDone ? 0 : Number(episode.xpReward) || 25;
+      if (!alreadyDone) {
+        awardBondXp(
+          reward,
+          { completedEpisodeIds: [...existing, episode.id] },
+          { delayLevelUpMs: 1200 }
+        );
+      }
+      fireHeartBurst();
+      triggerCelebrationHaptic();
+      return { xpAwarded: reward, alreadyDone };
+    },
+    [awardBondXp, fireHeartBurst]
+  );
+
+  const chatQuotaRemaining = useMemo(
+    () => getChatQuotaRemaining(todayIso),
+    [todayIso, chatQuotaVersion]
+  );
+
+  const dailyDare = useMemo(
+    () => getCachedDailyDare({ companionId, todayIso, vars: buildInterpVars() }),
+    [companionId, todayIso, aiPackVersion, buildInterpVars]
+  );
+
+  const episodes = useMemo(() => getEpisodesForCompanion(companionId), [companionId]);
+  const completedEpisodeIds = useMemo(
+    () => (Array.isArray(bond.completedEpisodeIds) ? bond.completedEpisodeIds : []),
+    [bond.completedEpisodeIds]
+  );
+
+  const sendQuickChat = useCallback(
+    async (rawText) => {
+      const text = String(rawText || '').trim();
+      if (!text || isChatSending) return null;
+      setIsChatSending(true);
+      const userTurn = { role: 'user', text, ts: Date.now() };
+      const nextHistPreview = [...chatHistory.slice(-3), userTurn];
+      setChatHistory(nextHistPreview);
+
+      const lowest = subjectSummary?.lowestSubject;
+      const attendanceContext = {
+        streak,
+        todayDone: todayProgress.todayLogged,
+        todayTotal: todayProgress.todayTotal || todayProgress.todayAnyLogsCount,
+        dangerCount: subjectSummary?.dangerCount || 0,
+        lowestSubject: lowest
+          ? {
+              code: lowest.subject?.code || '',
+              pct: Math.round(Number(lowest.stats?.percentage ?? 75)),
+            }
+          : null,
+      };
+
+      const res = await sendQuickChatTurn({
+        companionId,
+        firstName,
+        bondLevel: bondInfo.level,
+        userMessage: text,
+        history: chatHistory.slice(-4).map((t) => ({ role: t.role, text: t.text })),
+        attendanceContext,
+        memorySummary: getMemorySummary(todayIso),
+        todayIso,
+        vars: buildInterpVars(),
+      });
+
+      setChatQuotaVersion((v) => v + 1);
+      setIsChatSending(false);
+
+      if (res?.reply) {
+        const companionTurn = {
+          role: 'companion',
+          text: res.reply,
+          mascot: res.mascot || getMascotSrc(companionId, 'smile.png'),
+          ts: Date.now(),
+        };
+        setChatHistory((prev) => [...prev.slice(-3), companionTurn]);
+        setCurrentMessage({
+          id: `chat_${Date.now()}`,
+          sceneId: null,
+          mascot: companionTurn.mascot,
+          title: res.quotaExhausted ? 'Catch You Tomorrow~' : firstName ? `${firstName} ↔ Chat` : 'Quick Chat',
+          text: res.reply,
+          xpBadge: null,
+          replyChoices: [],
+          threadDepth: 0,
+          source: 'chat',
+        });
+        if (res.ok) {
+          fireHeartBurst();
+        }
+      }
+      return res;
+    },
+    [
+      isChatSending,
+      chatHistory,
+      subjectSummary?.lowestSubject,
+      subjectSummary?.dangerCount,
+      streak,
+      todayProgress.todayLogged,
+      todayProgress.todayTotal,
+      todayProgress.todayAnyLogsCount,
+      companionId,
+      firstName,
+      bondInfo.level,
+      todayIso,
+      buildInterpVars,
+      fireHeartBurst,
+    ]
   );
 
   const notifyNetworkChange = useCallback(
@@ -1583,8 +2187,19 @@ export function MascotProvider({
       hubContent,
       heartBurstKey,
       ambientPose,
+      hoverAnticipation,
+      hoverWhisper,
+      setHoverAnticipation,
       unreadAlertDot,
       missedSummary,
+      episodes,
+      completedEpisodeIds,
+      completeEpisode,
+      dailyDare,
+      chatHistory,
+      chatQuotaRemaining,
+      isChatSending,
+      sendQuickChat,
       tourRevealCompanion,
       setTourRevealCompanion,
       isVisible:
@@ -1595,6 +2210,7 @@ export function MascotProvider({
           (!isTourActive && companionMode === 'flirty')),
       triggerMascot,
       recordAttendanceEvent,
+      notifyWhatIfSim,
       notifyThemeChange,
       notifyNetworkChange,
       revealReplies,
@@ -1640,8 +2256,19 @@ export function MascotProvider({
       hubContent,
       heartBurstKey,
       ambientPose,
+      hoverAnticipation,
+      hoverWhisper,
+      setHoverAnticipation,
       unreadAlertDot,
       missedSummary,
+      episodes,
+      completedEpisodeIds,
+      completeEpisode,
+      dailyDare,
+      chatHistory,
+      chatQuotaRemaining,
+      isChatSending,
+      sendQuickChat,
       tourRevealCompanion,
       isAppReady,
       isTourActive,
@@ -1649,6 +2276,7 @@ export function MascotProvider({
       externalBusyCount,
       triggerMascot,
       recordAttendanceEvent,
+      notifyWhatIfSim,
       notifyThemeChange,
       notifyNetworkChange,
       revealReplies,

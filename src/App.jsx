@@ -75,7 +75,38 @@ import {
   normalizeTrackerState,
   saveTrackerState,
 } from './utils/storage';
+import {
+  buildFullUserFirestorePayload,
+  getLogEntryStorageKey,
+  normalizeLogsWithMetadata,
+  safePatchUserDoc,
+  syncBatchLogMarks,
+  syncLogEntryDelete,
+  syncLogEntryMark,
+} from './utils/firestoreSync';
 import { buildDemoBTechState } from './data/demoSchedule';
+
+const NON_LOG_SYNC_KEYS = [
+  'profile',
+  'studentProfile',
+  'subjects',
+  'timeSlots',
+  'timetable',
+  'holidays',
+  'dayOverrides',
+  'calendarEvents',
+  'readNoticeIds',
+  'dismissedPinnedIds',
+  'notifications',
+];
+
+function captureNonLogSnapshot(trackerState) {
+  const snap = {};
+  NON_LOG_SYNC_KEYS.forEach((k) => {
+    snap[k] = trackerState?.[k];
+  });
+  return snap;
+}
 
 const BASE_TABS = [
   { id: 'dashboard', label: 'Dashboard', mobileLabel: 'Home', icon: LayoutDashboard, tourId: 'nav-dashboard' },
@@ -141,8 +172,13 @@ export default function App() {
   activeTabRef.current = activeTab;
   const isOnlineRef = useRef(isOnline);
   isOnlineRef.current = isOnline;
+  const userRefState = useRef(user);
+  userRefState.current = user;
   const offlineMarksCountRef = useRef(0);
   const prevOnlineRef = useRef(typeof navigator !== 'undefined' ? navigator.onLine : true);
+  const legacyArrayDatesRef = useRef(new Set());
+  const lastSyncedSnapshotRef = useRef(null);
+  const pendingFullWriteRef = useRef(false);
 
   useEffect(() => {
     if (isOnline) setOfflinePopoverOpen(false);
@@ -265,6 +301,7 @@ export default function App() {
       if (typeof navigator !== 'undefined' && navigator.onLine === false) {
         if (hasCachedState) {
           saveTrackerState(fallbackForUser, firebaseUser.uid);
+          lastSyncedSnapshotRef.current = captureNonLogSnapshot(fallbackForUser);
           setState(fallbackForUser);
           setSyncStatus('offline');
           setSyncError('');
@@ -276,11 +313,16 @@ export default function App() {
           if (db) {
             const cachedSnap = await getDocFromCache(doc(db, 'users', firebaseUser.uid));
             if (cachedSnap?.exists() && isMounted && hydrationSeq === activeHydrationSeq) {
-              const cloudData = normalizeTrackerState(cachedSnap.data() || {});
+              const rawCachedDoc = cachedSnap.data() || {};
+              legacyArrayDatesRef.current = normalizeLogsWithMetadata(
+                rawCachedDoc.logs
+              ).legacyArrayDates;
+              const cloudData = normalizeTrackerState(rawCachedDoc);
               if (!cloudData.profile.studentName && firebaseUser.displayName) {
                 cloudData.profile.studentName = firebaseUser.displayName;
               }
               saveTrackerState(cloudData, firebaseUser.uid);
+              lastSyncedSnapshotRef.current = captureNonLogSnapshot(cloudData);
               setState(cloudData);
               setSyncStatus('offline');
               setSyncError('');
@@ -305,6 +347,7 @@ export default function App() {
 
         if (snap.exists()) {
           const rawCloud = snap.data() || {};
+          legacyArrayDatesRef.current = normalizeLogsWithMetadata(rawCloud.logs).legacyArrayDates;
           const cloudData = normalizeTrackerState(rawCloud);
           const shouldPushLocal =
             cloudData.subjects.length === 0 && cachedState.subjects.length > 0;
@@ -325,6 +368,7 @@ export default function App() {
           }
 
           saveTrackerState(resolvedData, firebaseUser.uid);
+          lastSyncedSnapshotRef.current = captureNonLogSnapshot(resolvedData);
           setState(resolvedData);
           setSyncStatus('synced');
           setSyncError('');
@@ -333,62 +377,30 @@ export default function App() {
             withTimeout(
               setDoc(
                 userRef,
-                {
-                  profile: resolvedData.profile,
-                  studentProfile: resolvedData.studentProfile,
-                  subjects: resolvedData.subjects,
-                  timeSlots: resolvedData.timeSlots,
-                  timetable: resolvedData.timetable,
-                  logs: resolvedData.logs,
-                  holidays: resolvedData.holidays || [],
-                  dayOverrides: resolvedData.dayOverrides || {},
-                  calendarEvents: resolvedData.calendarEvents || [],
-                  readNoticeIds: resolvedData.readNoticeIds || [],
-                  dismissedPinnedIds: resolvedData.dismissedPinnedIds || [],
-                  mascotBond: resolvedData.mascotBond || {},
-                  notifications: resolvedData.notifications,
-                  email: firebaseUser.email || '',
-                  displayName:
-                    firebaseUser.displayName || resolvedData.profile.studentName || '',
-                  photoURL: firebaseUser.photoURL || '',
-                  lastUpdated: serverTimestamp(),
-                },
+                buildFullUserFirestorePayload(resolvedData, firebaseUser),
                 { merge: true }
               ),
               5000,
               'Firestore profile backfill'
-            ).catch((writeErr) => {
-              console.warn('Firestore backfill failed; continuing with hydrated state:', writeErr);
-            });
+            )
+              .then(() => {
+                legacyArrayDatesRef.current.clear();
+              })
+              .catch((writeErr) => {
+                console.warn('Firestore backfill failed; continuing with hydrated state:', writeErr);
+              });
           }
         } else {
+          legacyArrayDatesRef.current = new Set();
           saveTrackerState(fallbackForUser, firebaseUser.uid);
+          lastSyncedSnapshotRef.current = captureNonLogSnapshot(fallbackForUser);
           setState(fallbackForUser);
           setSyncStatus('syncing');
 
           withTimeout(
             setDoc(
               userRef,
-              {
-                profile: fallbackForUser.profile,
-                studentProfile: fallbackForUser.studentProfile,
-                subjects: fallbackForUser.subjects,
-                timeSlots: fallbackForUser.timeSlots,
-                timetable: fallbackForUser.timetable,
-                logs: fallbackForUser.logs,
-                holidays: fallbackForUser.holidays || [],
-                dayOverrides: fallbackForUser.dayOverrides || {},
-                calendarEvents: fallbackForUser.calendarEvents || [],
-                readNoticeIds: fallbackForUser.readNoticeIds || [],
-                dismissedPinnedIds: fallbackForUser.dismissedPinnedIds || [],
-                mascotBond: fallbackForUser.mascotBond || {},
-                notifications: fallbackForUser.notifications,
-                email: firebaseUser.email || '',
-                displayName:
-                  firebaseUser.displayName || fallbackForUser.profile.studentName || '',
-                photoURL: firebaseUser.photoURL || '',
-                lastUpdated: serverTimestamp(),
-              },
+              buildFullUserFirestorePayload(fallbackForUser, firebaseUser),
               { merge: true }
             ),
             5000,
@@ -421,6 +433,7 @@ export default function App() {
         }
         if (!isMounted || hydrationSeq !== activeHydrationSeq) return;
         saveTrackerState(resolvedFallback, firebaseUser.uid);
+        lastSyncedSnapshotRef.current = captureNonLogSnapshot(resolvedFallback);
         setState(resolvedFallback);
         setSyncStatus('offline');
         setSyncError(
@@ -460,6 +473,21 @@ export default function App() {
       saveTrackerState(state, user.uid);
       if (!cloudHydratedRef.current || !db) return undefined;
 
+      const forceFullWrite = pendingFullWriteRef.current;
+      const prevSnap = lastSyncedSnapshotRef.current || {};
+      const diffPatch = {};
+      let hasNonLogChanges = false;
+
+      NON_LOG_SYNC_KEYS.forEach((key) => {
+        if (prevSnap[key] !== state[key]) {
+          diffPatch[key] = state[key];
+          hasNonLogChanges = true;
+        }
+      });
+
+      // Attendance logs & mascotBond sync via their own atomic FieldPath / increment / arrayUnion ops.
+      if (!forceFullWrite && !hasNonLogChanges) return undefined;
+
       setSyncStatus('syncing');
       if (debounceTimerRef.current) clearTimeout(debounceTimerRef.current);
 
@@ -467,36 +495,34 @@ export default function App() {
       debounceTimerRef.current = setTimeout(async () => {
         try {
           const userRef = doc(db, 'users', uidSnapshot);
-          await setDoc(
-            userRef,
-            {
-              profile: state.profile,
-              studentProfile: state.studentProfile,
-              subjects: state.subjects,
-              timeSlots: state.timeSlots,
-              timetable: state.timetable,
-              logs: state.logs,
-              holidays: state.holidays || [],
-              dayOverrides: state.dayOverrides || {},
-              calendarEvents: state.calendarEvents || [],
-              readNoticeIds: state.readNoticeIds || [],
-              dismissedPinnedIds: state.dismissedPinnedIds || [],
-              mascotBond: state.mascotBond || {},
-              notifications: state.notifications,
-              email: user.email || '',
-              displayName: user.displayName || state.profile?.studentName || '',
-              photoURL: user.photoURL || '',
-              lastUpdated: serverTimestamp(),
-            },
-            { merge: true }
-          );
+          if (pendingFullWriteRef.current) {
+            pendingFullWriteRef.current = false;
+            await setDoc(userRef, buildFullUserFirestorePayload(stateRef.current, user), {
+              merge: true,
+            });
+            legacyArrayDatesRef.current.clear();
+          } else {
+            await safePatchUserDoc(
+              userRef,
+              {
+                ...diffPatch,
+                email: user.email || '',
+                displayName: user.displayName || stateRef.current.profile?.studentName || '',
+                photoURL: user.photoURL || '',
+                lastSyncedAt: serverTimestamp(),
+                lastUpdated: serverTimestamp(),
+              },
+              () => buildFullUserFirestorePayload(stateRef.current, user)
+            );
+          }
+          lastSyncedSnapshotRef.current = captureNonLogSnapshot(stateRef.current);
           setSyncStatus('synced');
           setSyncError('');
         } catch (err) {
           setSyncStatus('offline');
           setSyncError(err?.message || 'Cloud sync blocked or offline.');
         }
-      }, 800);
+      }, 650);
 
       return () => {
         if (debounceTimerRef.current) clearTimeout(debounceTimerRef.current);
@@ -510,7 +536,8 @@ export default function App() {
     return undefined;
   }, [state, user, localPreviewMode]);
 
-  // Flush offline mutations on reconnect & notify mascot dead-zone / recovery reactions
+  // Firestore persistentLocalCache automatically replays queued updateDoc/deleteField/increment
+  // mutations on reconnect; stamp lastSyncedAt cleanly without overwriting concurrent logs.
   useEffect(() => {
     const wasOnline = prevOnlineRef.current;
     prevOnlineRef.current = isOnline;
@@ -533,35 +560,15 @@ export default function App() {
     });
 
     if (user && cloudHydratedRef.current && db) {
-      if (debounceTimerRef.current) {
-        clearTimeout(debounceTimerRef.current);
-        debounceTimerRef.current = null;
-      }
-      const latest = stateRef.current;
       setSyncStatus('syncing');
       const userRef = doc(db, 'users', user.uid);
-      setDoc(
+      safePatchUserDoc(
         userRef,
         {
-          profile: latest.profile,
-          studentProfile: latest.studentProfile,
-          subjects: latest.subjects,
-          timeSlots: latest.timeSlots,
-          timetable: latest.timetable,
-          logs: latest.logs,
-          holidays: latest.holidays || [],
-          dayOverrides: latest.dayOverrides || {},
-          calendarEvents: latest.calendarEvents || [],
-          readNoticeIds: latest.readNoticeIds || [],
-          dismissedPinnedIds: latest.dismissedPinnedIds || [],
-          mascotBond: latest.mascotBond || {},
-          notifications: latest.notifications,
-          email: user.email || '',
-          displayName: user.displayName || latest.profile?.studentName || '',
-          photoURL: user.photoURL || '',
+          lastSyncedAt: serverTimestamp(),
           lastUpdated: serverTimestamp(),
         },
-        { merge: true }
+        () => buildFullUserFirestorePayload(stateRef.current, user)
       )
         .then(() => {
           setSyncStatus('synced');
@@ -742,6 +749,25 @@ export default function App() {
       const afterAttended = Math.max(0, (beforeStats?.attended || 0) - prevAtt + nextAtt);
       const afterTotal = Math.max(0, (beforeStats?.total || 0) - prevCond + nextCond);
       const afterPct = afterTotal > 0 ? (afterAttended / afterTotal) * 100 : null;
+      const p = targetPct / 100;
+      const unitWeight = Math.max(1, Number(subject.weight || weight) || 1);
+      const safeBunks =
+        afterTotal > 0 && afterAttended / afterTotal >= p - 1e-9
+          ? Math.max(0, Math.floor((afterAttended / p - afterTotal) / unitWeight + 1e-9))
+          : 0;
+      const neededClasses =
+        afterTotal > 0 && afterAttended / afterTotal < p - 1e-9
+          ? Math.max(
+              1,
+              Math.ceil(
+                (p * afterTotal - afterAttended) / Math.max(1e-9, 1 - p) / unitWeight - 1e-9
+              )
+            )
+          : 0;
+      const prevAbsentCount = (curr.logs?.[dateIso] || []).filter(
+        (l) => l?.status === 'absent' && (!prevSnapshot || l.id !== prevSnapshot.id)
+      ).length;
+      const sameDayAbsentCount = prevAbsentCount + (newStatus === 'absent' ? 1 : 0);
 
       const wasSulkingYesterday =
         (mascotApiRef.current.missedSummary?.missedYesterdayCount || 0) > 0 &&
@@ -753,6 +779,8 @@ export default function App() {
           dateIso,
           subjectCode: subject.code,
           afterPct,
+          safeBunks,
+          neededClasses,
           wasSulkingYesterday: true,
         });
         return;
@@ -764,6 +792,8 @@ export default function App() {
           dateIso,
           subjectCode: subject.code,
           afterPct,
+          safeBunks,
+          neededClasses,
         });
         return;
       }
@@ -805,6 +835,8 @@ export default function App() {
           dateIso,
           subjectCode: subject.code,
           afterPct,
+          safeBunks,
+          neededClasses,
           justRecovered75,
           allTodayDone,
         });
@@ -814,11 +846,64 @@ export default function App() {
           dateIso,
           subjectCode: subject.code,
           afterPct,
+          safeBunks,
+          neededClasses,
+          sameDayAbsentCount,
         });
       }
     },
     [todayIso, subjectSummary.subjectStatsMap]
   );
+
+  const dispatchAtomicLogWrite = useCallback((dateIso, entry, updatedDayLogs = null) => {
+    const activeUser = userRefState.current;
+    if (!activeUser || !db || !dateIso || !entry) return;
+    const isLegacyDay = legacyArrayDatesRef.current.has(dateIso);
+    if (isLegacyDay) legacyArrayDatesRef.current.delete(dateIso);
+    setSyncStatus(isOnlineRef.current ? 'syncing' : 'offline');
+
+    syncLogEntryMark({
+      db,
+      uid: activeUser.uid,
+      dateIso,
+      entry,
+      promoteDayLogs: isLegacyDay ? updatedDayLogs || stateRef.current.logs?.[dateIso] || [entry] : null,
+      buildFallbackPayload: () => buildFullUserFirestorePayload(stateRef.current, activeUser),
+    })
+      .then(() => {
+        setSyncStatus('synced');
+        setSyncError('');
+      })
+      .catch((err) => {
+        setSyncStatus('offline');
+        setSyncError(err?.message || 'Cloud log update pending.');
+      });
+  }, []);
+
+  const dispatchAtomicLogDelete = useCallback((dateIso, entry, remainingDayLogs = null) => {
+    const activeUser = userRefState.current;
+    if (!activeUser || !db || !dateIso || !entry) return;
+    const isLegacyDay = legacyArrayDatesRef.current.has(dateIso);
+    if (isLegacyDay) legacyArrayDatesRef.current.delete(dateIso);
+    setSyncStatus(isOnlineRef.current ? 'syncing' : 'offline');
+
+    syncLogEntryDelete({
+      db,
+      uid: activeUser.uid,
+      dateIso,
+      entry,
+      promoteDayLogs: isLegacyDay ? remainingDayLogs || stateRef.current.logs?.[dateIso] || [] : null,
+      buildFallbackPayload: () => buildFullUserFirestorePayload(stateRef.current, activeUser),
+    })
+      .then(() => {
+        setSyncStatus('synced');
+        setSyncError('');
+      })
+      .catch((err) => {
+        setSyncStatus('offline');
+        setSyncError(err?.message || 'Cloud delete pending.');
+      });
+  }, []);
 
   const handleLogScheduledClass = (dateIso, ttEntry, subject, weight, newStatus) => {
     const currDayLogs = stateRef.current.logs?.[dateIso] || [];
@@ -832,6 +917,31 @@ export default function App() {
     const targetLogId = prevSnapshot
       ? prevSnapshot.id
       : `log_${dateIso}_${ttEntry.id}_${Date.now()}`;
+    const nowMs = Date.now();
+    const entryObj =
+      newStatus === null
+        ? null
+        : {
+            id: targetLogId,
+            timetableEntryId: ttEntry.id,
+            subjectId: subject.id,
+            slotId: ttEntry.slotId,
+            weight,
+            status: newStatus,
+            isExtra: false,
+            firestoreKey: prevSnapshot?.firestoreKey || getLogEntryStorageKey({ timetableEntryId: ttEntry.id, isExtra: false }),
+            createdAt: nowMs,
+            timestamp: nowMs,
+          };
+
+    const nextDayPreview = [...currDayLogs];
+    if (newStatus === null) {
+      if (prevIdx !== -1) nextDayPreview.splice(prevIdx, 1);
+    } else if (prevIdx !== -1) {
+      nextDayPreview[prevIdx] = entryObj;
+    } else {
+      nextDayPreview.push(entryObj);
+    }
 
     setOrbPulseKey((k) => k + 1);
     setState((prev) => {
@@ -846,18 +956,6 @@ export default function App() {
       if (newStatus === null) {
         if (existingIdx !== -1) dayLogs.splice(existingIdx, 1);
       } else {
-        const nowMs = Date.now();
-        const entryObj = {
-          id: existingIdx !== -1 ? dayLogs[existingIdx].id : targetLogId,
-          timetableEntryId: ttEntry.id,
-          subjectId: subject.id,
-          slotId: ttEntry.slotId,
-          weight,
-          status: newStatus,
-          isExtra: false,
-          createdAt: nowMs,
-          timestamp: nowMs,
-        };
         if (existingIdx !== -1) dayLogs[existingIdx] = entryObj;
         else dayLogs.push(entryObj);
       }
@@ -871,12 +969,25 @@ export default function App() {
       };
     });
 
+    if (newStatus === null) {
+      if (prevSnapshot) {
+        dispatchAtomicLogDelete(dateIso, prevSnapshot, nextDayPreview);
+      }
+    } else {
+      dispatchAtomicLogWrite(dateIso, entryObj, nextDayPreview);
+    }
+
     if (newStatus !== null) {
       if (!isOnlineRef.current) {
         offlineMarksCountRef.current += 1;
       }
       const undoFn = () => {
         setOrbPulseKey((k) => k + 1);
+        const currUndoLogs = [...(stateRef.current.logs?.[dateIso] || [])].filter(
+          (l) => l.id !== targetLogId
+        );
+        if (prevSnapshot) currUndoLogs.push(prevSnapshot);
+
         setState((prev) => {
           const dayLogs = [...(prev.logs[dateIso] || [])].filter((l) => l.id !== targetLogId);
           if (prevSnapshot) {
@@ -887,6 +998,11 @@ export default function App() {
             logs: { ...prev.logs, [dateIso]: dayLogs },
           };
         });
+        if (prevSnapshot) {
+          dispatchAtomicLogWrite(dateIso, prevSnapshot, currUndoLogs);
+        } else {
+          dispatchAtomicLogDelete(dateIso, entryObj, currUndoLogs);
+        }
         setToast(null);
         if (!tourOpenRef.current) {
           mascotApiRef.current?.recordAttendanceEvent({ actionType: 'undo' });
@@ -959,7 +1075,7 @@ export default function App() {
         : `quick_${todayIso}_${subject.id}_${Date.now()}`;
 
       const nowMs = Date.now();
-      const newEntry = targetSlot
+      const rawEntry = targetSlot
         ? {
             id: newLogId,
             timetableEntryId: targetSlot.id,
@@ -983,7 +1099,12 @@ export default function App() {
             createdAt: nowMs,
             timestamp: nowMs,
           };
+      const newEntry = {
+        ...rawEntry,
+        firestoreKey: getLogEntryStorageKey(rawEntry),
+      };
 
+      const nextTodayLogs = [...existingTodayLogs, newEntry];
       setState((prev) => {
         const dayLogs = [...(prev.logs[todayIso] || []), newEntry];
         return {
@@ -991,6 +1112,7 @@ export default function App() {
           logs: { ...prev.logs, [todayIso]: dayLogs },
         };
       });
+      dispatchAtomicLogWrite(todayIso, newEntry, nextTodayLogs);
 
       const statusLabel = status === 'present' ? 'Present' : 'Absent';
       if (!isOnlineRef.current) {
@@ -998,6 +1120,9 @@ export default function App() {
       }
       const undoFn = () => {
         setOrbPulseKey((k) => k + 1);
+        const remainingLogs = (stateRef.current.logs?.[todayIso] || []).filter(
+          (l) => l.id !== newLogId
+        );
         setState((prev) => ({
           ...prev,
           logs: {
@@ -1005,6 +1130,7 @@ export default function App() {
             [todayIso]: (prev.logs[todayIso] || []).filter((l) => l.id !== newLogId),
           },
         }));
+        dispatchAtomicLogDelete(todayIso, newEntry, remainingLogs);
         setToast(null);
         if (!tourOpenRef.current) {
           mascotApiRef.current?.recordAttendanceEvent({ actionType: 'undo' });
@@ -1056,6 +1182,7 @@ export default function App() {
       if (!bestEntry || !bestDate) return;
 
       setOrbPulseKey((k) => k + 1);
+      const remainingLogs = (curr.logs?.[bestDate] || []).filter((l) => l.id !== bestEntry.id);
       setState((prev) => ({
         ...prev,
         logs: {
@@ -1063,6 +1190,7 @@ export default function App() {
           [bestDate]: (prev.logs[bestDate] || []).filter((l) => l.id !== bestEntry.id),
         },
       }));
+      dispatchAtomicLogDelete(bestDate, bestEntry, remainingLogs);
 
       showToast(
         `Undid ${bestEntry.status} · ${subject.code} (${bestEntry.weight || 1}h)`,
@@ -1070,6 +1198,8 @@ export default function App() {
         '↺ Redo',
         () => {
           setOrbPulseKey((k) => k + 1);
+          const restoredDay = [...(stateRef.current.logs?.[bestDate] || [])];
+          if (!restoredDay.some((l) => l.id === bestEntry.id)) restoredDay.push(bestEntry);
           setState((prev) => {
             const dayLogs = [...(prev.logs[bestDate] || [])];
             if (!dayLogs.some((l) => l.id === bestEntry.id)) {
@@ -1080,6 +1210,7 @@ export default function App() {
               logs: { ...prev.logs, [bestDate]: dayLogs },
             };
           });
+          dispatchAtomicLogWrite(bestDate, bestEntry, restoredDay);
           setToast(null);
         }
       );
@@ -1092,23 +1223,27 @@ export default function App() {
 
   const handleSaveExtraClass = ({ date, subjectId, weight, status, label }) => {
     setOrbPulseKey((k) => k + 1);
+    const nowMs = Date.now();
+    const extraEntry = {
+      id: `extra_${date}_${subjectId}_${nowMs}`,
+      subjectId,
+      weight,
+      status,
+      isExtra: true,
+      label,
+      createdAt: nowMs,
+      timestamp: nowMs,
+    };
+    extraEntry.firestoreKey = getLogEntryStorageKey(extraEntry);
+    const nextDay = [...(stateRef.current.logs?.[date] || []), extraEntry];
     setState((prev) => {
-      const dayLogs = [...(prev.logs[date] || [])];
-      dayLogs.push({
-        id: `extra_${date}_${subjectId}_${Date.now()}`,
-        subjectId,
-        weight,
-        status,
-        isExtra: true,
-        label,
-        createdAt: Date.now(),
-        timestamp: Date.now(),
-      });
+      const dayLogs = [...(prev.logs[date] || []), extraEntry];
       return {
         ...prev,
         logs: { ...prev.logs, [date]: dayLogs },
       };
     });
+    dispatchAtomicLogWrite(date, extraEntry, nextDay);
     showToast(
       status === 'scheduled'
         ? 'Upcoming extra class scheduled — semester forecast updated.'
@@ -1148,6 +1283,9 @@ export default function App() {
 
   const handleDeleteExtraLog = (dateIso, logId) => {
     setOrbPulseKey((k) => k + 1);
+    const currDay = stateRef.current.logs?.[dateIso] || [];
+    const targetEntry = currDay.find((l) => l.id === logId) || null;
+    const remaining = currDay.filter((l) => l.id !== logId);
     setState((prev) => ({
       ...prev,
       logs: {
@@ -1155,6 +1293,9 @@ export default function App() {
         [dateIso]: (prev.logs[dateIso] || []).filter((l) => l.id !== logId),
       },
     }));
+    if (targetEntry) {
+      dispatchAtomicLogDelete(dateIso, targetEntry, remaining);
+    }
   };
 
   const handleResolveUnmarked = (item, status) => {
@@ -1169,28 +1310,60 @@ export default function App() {
 
   const handleResolveAllUnmarkedPresent = () => {
     setOrbPulseKey((k) => k + 1);
+    const batchItems = [];
+    const nextLogsPreview = { ...(stateRef.current.logs || {}) };
+    const nowMs = Date.now();
+    unmarkedClasses.forEach((item, idx) => {
+      const rawEntry = {
+        id: `resolved_${item.date}_${item.timetableEntry.id}_${nowMs}_${idx}`,
+        timetableEntryId: item.timetableEntry.id,
+        subjectId: item.subject.id,
+        slotId: item.timetableEntry.slotId,
+        weight: item.weight,
+        status: 'present',
+        isExtra: false,
+        createdAt: nowMs + idx,
+        timestamp: nowMs + idx,
+      };
+      rawEntry.firestoreKey = getLogEntryStorageKey(rawEntry);
+      nextLogsPreview[item.date] = [...(nextLogsPreview[item.date] || []), rawEntry];
+      batchItems.push({ dateIso: item.date, entry: rawEntry });
+    });
+
     setState((prev) => {
       const nextLogs = { ...prev.logs };
-      unmarkedClasses.forEach((item) => {
-        const dayLogs = [...(nextLogs[item.date] || [])];
-        dayLogs.push({
-          id: `resolved_${item.date}_${item.timetableEntry.id}_${Date.now()}`,
-          timetableEntryId: item.timetableEntry.id,
-          subjectId: item.subject.id,
-          slotId: item.timetableEntry.slotId,
-          weight: item.weight,
-          status: 'present',
-          isExtra: false,
-          timestamp: Date.now(),
-        });
-        nextLogs[item.date] = dayLogs;
+      batchItems.forEach(({ dateIso, entry }) => {
+        nextLogs[dateIso] = [...(nextLogs[dateIso] || []), entry];
       });
       return { ...prev, logs: nextLogs };
     });
+
+    const activeUser = userRefState.current;
+    if (activeUser && db && batchItems.length > 0) {
+      setSyncStatus(isOnlineRef.current ? 'syncing' : 'offline');
+      syncBatchLogMarks({
+        db,
+        uid: activeUser.uid,
+        items: batchItems,
+        legacyArrayDates: legacyArrayDatesRef.current,
+        stateLogs: nextLogsPreview,
+        buildFallbackPayload: () => buildFullUserFirestorePayload(stateRef.current, activeUser),
+      })
+        .then(() => {
+          batchItems.forEach(({ dateIso }) => legacyArrayDatesRef.current.delete(dateIso));
+          setSyncStatus('synced');
+          setSyncError('');
+        })
+        .catch((err) => {
+          setSyncStatus('offline');
+          setSyncError(err?.message || 'Cloud batch update pending.');
+        });
+    }
     showToast(`Marked ${unmarkedClasses.length} unmarked classes as Present.`);
   };
 
   const handleLoadDemo = () => {
+    pendingFullWriteRef.current = true;
     const demoState = buildDemoBTechState();
     if (user?.displayName && !demoState.profile.studentName) {
       demoState.profile.studentName = user.displayName;
@@ -1229,6 +1402,7 @@ export default function App() {
   };
 
   const handleResetOnboarding = () => {
+    pendingFullWriteRef.current = true;
     const fresh = createInitialState();
     if (user?.displayName) fresh.profile.studentName = user.displayName;
     setState(fresh);
@@ -1311,6 +1485,7 @@ export default function App() {
             // Ignore storage quota
           }
           if (presetScheduleState) {
+            pendingFullWriteRef.current = true;
             setState((prev) => {
               const isBrandNewCompletion =
                 !prev.profile?.onboardingCompleted &&
@@ -1374,6 +1549,7 @@ export default function App() {
           initialState={state}
           user={user}
           onComplete={(completedState) => {
+            pendingFullWriteRef.current = true;
             setState((prev) => {
               const isBrandNewCompletion =
                 !prev.profile?.onboardingCompleted &&
@@ -2044,7 +2220,16 @@ export default function App() {
                   syncStatus={syncStatus}
                   reducedGlass={reducedGlass}
                   onToggleReducedGlass={() => setReducedGlass((v) => !v)}
-                  onUpdateState={setState}
+                  onUpdateState={(nextOrUpdater) => {
+                    if (
+                      typeof nextOrUpdater !== 'function' &&
+                      nextOrUpdater &&
+                      nextOrUpdater.logs !== stateRef.current.logs
+                    ) {
+                      pendingFullWriteRef.current = true;
+                    }
+                    setState(nextOrUpdater);
+                  }}
                   onLoadDemo={handleLoadDemo}
                   onResetOnboarding={handleResetOnboarding}
                   onSignOut={handleSignOut}

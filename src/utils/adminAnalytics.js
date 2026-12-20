@@ -2,6 +2,7 @@ import { calculateAttendanceStreak, getSubjectWiseSummary } from './attendanceMa
 import { formatLocalDate, formatPrettyDate, getTodayLocal } from './dateUtils';
 import { getBondLevelInfo } from '../data/mascotBondData';
 import { getBatchOptionsForBranch, VNIT_S2027_BRANCHES } from '../data/vnitS2027Preset';
+import { normalizeLogsWithMetadata } from './firestoreSync';
 
 const VNIT_BRANCH_CODE_SET = new Set(VNIT_S2027_BRANCHES.map((b) => b.code));
 
@@ -128,7 +129,7 @@ export function normalizeStudentRecord(docOrObj, todayIso = getTodayLocal()) {
     raw.mascotBond && typeof raw.mascotBond === 'object' ? raw.mascotBond : {};
 
   const subjects = Array.isArray(raw.subjects) ? raw.subjects.filter(Boolean) : [];
-  const logs = raw.logs && typeof raw.logs === 'object' ? raw.logs : {};
+  const logs = normalizeLogsWithMetadata(raw.logs).logs;
   const timetable = raw.timetable && typeof raw.timetable === 'object' ? raw.timetable : {};
   const holidays = Array.isArray(raw.holidays) ? raw.holidays : [];
   const dayOverrides =

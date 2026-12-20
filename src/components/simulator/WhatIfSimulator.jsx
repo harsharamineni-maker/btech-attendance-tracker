@@ -226,7 +226,12 @@ export default function WhatIfSimulator({ state, baselineSummary }) {
     if (skippedCount > prevSkippedCountRef.current && mascotCtx) {
       const targetSub =
         newlyAtRiskSubjects[0] || simulatedSummary.dangerSubjects[0]?.subject;
-      if (targetSub) {
+      if (skippedCount >= 2 && mascotCtx.notifyWhatIfSim) {
+        mascotCtx.notifyWhatIfSim({
+          skippedCount,
+          dangerSubjectCode: targetSub?.code || null,
+        });
+      } else if (targetSub) {
         mascotCtx.triggerMascot('whatif_danger', { subjectName: targetSub.code });
       } else {
         mascotCtx.triggerMascot('whatif_safe');

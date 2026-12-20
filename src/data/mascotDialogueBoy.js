@@ -5,6 +5,7 @@
  * Utilizes all 18 sliced sprites in /mascot/boy/*.png. Zero "flirt"/"flirty" strings.
  */
 import { DAILY_SECRETS_BOY } from './mascotBondDataBoy';
+import { BOY_EXPANDED_DIALOGUE } from './mascotExpandedBoy';
 
 export const MASCOT_DIALOGUE_BANK_BOY = {
   missed_yesterday: [
@@ -161,6 +162,7 @@ export const MASCOT_DIALOGUE_BANK_BOY = {
       title: 'Back-Row Royalty 😏',
       copy: '{subject} sitting crisp at {pct}%! Reliable looks weirdly good on you, {name}.',
     },
+    ...BOY_EXPANDED_DIALOGUE.present_normal_extra,
   ],
 
   present_all_done_today: [
@@ -246,6 +248,7 @@ export const MASCOT_DIALOGUE_BANK_BOY = {
       title: 'Zero Harm Done~',
       copy: 'Clean tactical skip! {subject} is still sitting comfortably at {pct}%, {name}.',
     },
+    ...BOY_EXPANDED_DIALOGUE.absent_safe_extra,
   ],
 
   absent_danger: [
@@ -285,6 +288,7 @@ export const MASCOT_DIALOGUE_BANK_BOY = {
       title: 'Recovery Mode Time!',
       copy: '{subject} dipped to {pct}%. Come back next lecture with me and we’ll turn that number green again.',
     },
+    ...BOY_EXPANDED_DIALOGUE.absent_danger_extra,
   ],
 
   undo_action: [
@@ -1152,6 +1156,7 @@ export const MASCOT_DIALOGUE_BANK_BOY = {
         },
       ],
     },
+    ...BOY_EXPANDED_DIALOGUE.headpat_compliment_extra,
   ],
 
   level_up: [
@@ -1314,6 +1319,17 @@ export const MASCOT_DIALOGUE_BANK_BOY = {
       copy: 'Didn’t even miss a beat, {name}~ Everything you unlocked is still right here waiting.',
     },
   ],
+
+  present_early: BOY_EXPANDED_DIALOGUE.present_early,
+  present_afternoon: BOY_EXPANDED_DIALOGUE.present_afternoon,
+  absent_edge: BOY_EXPANDED_DIALOGUE.absent_edge,
+  absent_streak: BOY_EXPANDED_DIALOGUE.absent_streak,
+  late_night: BOY_EXPANDED_DIALOGUE.late_night,
+  idle: BOY_EXPANDED_DIALOGUE.idle,
+  celebrate: BOY_EXPANDED_DIALOGUE.celebrate,
+  welcome_back: BOY_EXPANDED_DIALOGUE.welcome_back,
+  companion_switch_tease: BOY_EXPANDED_DIALOGUE.companion_switch_tease,
+  whatif_heist: BOY_EXPANDED_DIALOGUE.whatif_heist,
 };
 
 export { DAILY_SECRETS_BOY };

@@ -6,30 +6,47 @@
  * and 18 Rotating Daily Full-Log Secret Notes.
  */
 
-export const ALL_MASCOT_STICKERS = [
-  '/mascot/wave.png',
-  '/mascot/walk.png',
-  '/mascot/smile.png',
-  '/mascot/pout.png',
-  '/mascot/wink.png',
-  '/mascot/surprised.png',
-  '/mascot/sleepy.png',
-  '/mascot/excited.png',
-  '/mascot/thinking.png',
-  '/mascot/shy.png',
-  '/mascot/kiss.png',
-  '/mascot/heart.png',
-  '/mascot/smirk.png',
-  '/mascot/blush_peek.png',
-  '/mascot/secret.png',
-  '/mascot/jealous.png',
-  '/mascot/starry.png',
-  '/mascot/beckon.png',
+import { drawFromBag } from '../utils/dialogueBag';
+
+export const VALID_SPRITE_KEYS = [
+  'wave',
+  'walk',
+  'smile',
+  'pout',
+  'wink',
+  'surprised',
+  'sleepy',
+  'excited',
+  'thinking',
+  'shy',
+  'kiss',
+  'heart',
+  'smirk',
+  'blush_peek',
+  'secret',
+  'jealous',
+  'starry',
+  'beckon',
 ];
+
+export const VALID_SPRITE_SET = new Set(VALID_SPRITE_KEYS);
+
+export const ALL_MASCOT_STICKERS = VALID_SPRITE_KEYS.map((key) => `/mascot/${key}.png`);
+
+export function normalizeSpriteKey(spriteOrPath = 'smile') {
+  const clean = String(spriteOrPath || 'smile')
+    .trim()
+    .replace(/^\/?mascot\/(?:boy\/)?/, '')
+    .replace(/\.png$/i, '');
+  return VALID_SPRITE_SET.has(clean) ? clean : 'smile';
+}
 
 export function getMascotSrc(companionId = 'girl', filenameOrPath = 'wave.png') {
   const raw = String(filenameOrPath || 'wave.png').trim();
-  const clean = raw.replace(/^\/?mascot\/(?:boy\/)?/, '') || 'wave.png';
+  let clean = raw.replace(/^\/?mascot\/(?:boy\/)?/, '') || 'wave.png';
+  if (!clean.toLowerCase().endsWith('.png')) {
+    clean = `${clean}.png`;
+  }
   return companionId === 'boy' ? `/mascot/boy/${clean}` : `/mascot/${clean}`;
 }
 
@@ -45,18 +62,26 @@ export const BOND_LEVELS = [
   { level: 5, minXp: 550, title: 'Officially Hers ✨' },
 ];
 
+export const EXTENDED_BOND_LEVELS = [
+  ...BOND_LEVELS,
+  { level: 6, minXp: 750, title: 'Unbreakable Trio? No, Duo ✨' },
+  { level: 7, minXp: 1000, title: 'Campus Legend ✨' },
+  { level: 8, minXp: 1300, title: 'Totally Inseparable ♥' },
+  { level: 9, minXp: 1650, title: 'Forever Endgame 💋' },
+];
+
 export function getBondLevelInfo(rawXp = 0, companionId = 'girl') {
   const xp = Math.max(0, Math.round(Number(rawXp) || 0));
   const resolveTitle = (lvl, defaultTitle) =>
     lvl === 5 && companionId === 'boy' ? 'Officially His ✨' : defaultTitle;
 
-  let current = BOND_LEVELS[0];
-  let next = BOND_LEVELS[1];
+  let current = EXTENDED_BOND_LEVELS[0];
+  let next = EXTENDED_BOND_LEVELS[1];
 
-  for (let i = 0; i < BOND_LEVELS.length; i += 1) {
-    if (xp >= BOND_LEVELS[i].minXp) {
-      current = BOND_LEVELS[i];
-      next = BOND_LEVELS[i + 1] || null;
+  for (let i = 0; i < EXTENDED_BOND_LEVELS.length; i += 1) {
+    if (xp >= EXTENDED_BOND_LEVELS[i].minXp) {
+      current = EXTENDED_BOND_LEVELS[i];
+      next = EXTENDED_BOND_LEVELS[i + 1] || null;
     }
   }
 
@@ -95,22 +120,28 @@ export function extractFirstName(studentName = '', displayName = '') {
 
 export function interpolateMascotText(text, vars = {}) {
   const countNum = Number(vars.count ?? 0);
+  const rawPct =
+    vars.pct !== undefined && vars.pct !== null ? String(vars.pct).replace(/%+$/, '') : '75';
+  const bondLvl = String(vars.bondLevel ?? vars.level ?? 1);
   const resolved = {
-    name: vars.name || 'cutie',
+    name: vars.name || 'troublemaker',
     subject: vars.subject || 'this course',
-    pct: vars.pct !== undefined && vars.pct !== null ? String(vars.pct) : '75%',
+    pct: rawPct,
+    safeBunks: String(vars.safeBunks ?? 0),
+    neededClasses: String(vars.neededClasses ?? 0),
     done: String(vars.done ?? 0),
     total: String(vars.total ?? 0),
     streak: String(vars.streak ?? 0),
     count: String(vars.count ?? 0),
     days: String(vars.days ?? 0),
     plural: countNum === 1 ? '' : 's',
-    level: String(vars.level ?? 1),
+    level: bondLvl,
+    bondLevel: bondLvl,
     levelTitle: vars.levelTitle || 'Favorite Distraction',
   };
-  return String(text || '').replace(/\{(\w+)\}/g, (_, key) =>
-    resolved[key] !== undefined ? resolved[key] : ''
-  );
+  return String(text || '')
+    .replace(/\{(\w+)\}/g, (_, key) => (resolved[key] !== undefined ? resolved[key] : ''))
+    .replace(/%%/g, '%');
 }
 
 export function formatBanterChoices(choices = [], vars = {}) {
@@ -1852,6 +1883,7 @@ export const BANTER_SCENES = [
 ];
 
 export function pickBanterScene({
+  companionId = 'girl',
   level = 1,
   hasDanger = false,
   streak = 0,
@@ -1860,29 +1892,50 @@ export function pickBanterScene({
   banterPool = BANTER_SCENES,
 } = {}) {
   const activePool = Array.isArray(banterPool) && banterPool.length > 0 ? banterPool : BANTER_SCENES;
-  const eligible = activePool.filter((s) => (s.minLevel || 1) <= level);
+  const eligible = activePool.filter((s) => (s.minBondLevel || s.minLevel || 1) <= level);
+  const safeEligible = eligible.length > 0 ? eligible : activePool;
   const seenSet = new Set(Array.isArray(seenBanterIds) ? seenBanterIds : []);
-  const contextMatches = eligible.filter(
+  const contextMatches = safeEligible.filter(
     (s) =>
       (hasDanger && s.contextHint === 'danger') ||
       (streak >= 3 && s.contextHint === 'streak') ||
       (isWeekend && s.contextHint === 'weekend')
   );
 
-  const unseenContext = contextMatches.filter((s) => !seenSet.has(s.id));
-  if (unseenContext.length > 0) {
-    return unseenContext[Math.floor(Math.random() * unseenContext.length)];
+  // Favor newly unlocked bond-tier scenes first when unseen
+  const unseenNewlyUnlocked = safeEligible.filter(
+    (s) => (s.minBondLevel || s.minLevel || 1) === level && level > 1 && !seenSet.has(s.id)
+  );
+  if (unseenNewlyUnlocked.length > 0) {
+    return drawFromBag(`${companionId}:banter_lv${level}_new`, unseenNewlyUnlocked, {
+      getId: (s, idx) => s.id || String(idx),
+      getText: (s) => s.prompt,
+    });
   }
 
-  const unseenGeneral = eligible.filter((s) => !seenSet.has(s.id));
+  const unseenContext = contextMatches.filter((s) => !seenSet.has(s.id));
+  if (unseenContext.length > 0) {
+    return drawFromBag(`${companionId}:banter_ctx_lv${level}`, unseenContext, {
+      getId: (s, idx) => s.id || String(idx),
+      getText: (s) => s.prompt,
+    });
+  }
+
+  const unseenGeneral = safeEligible.filter((s) => !seenSet.has(s.id));
   if (unseenGeneral.length > 0) {
-    return unseenGeneral[Math.floor(Math.random() * unseenGeneral.length)];
+    return drawFromBag(`${companionId}:banter_lv${level}`, unseenGeneral, {
+      getId: (s, idx) => s.id || String(idx),
+      getText: (s) => s.prompt,
+    });
   }
 
   const lastSeen = Array.isArray(seenBanterIds) ? seenBanterIds[seenBanterIds.length - 1] : null;
-  const nonRepeatPool = eligible.filter((s) => s.id !== lastSeen);
-  const pool = nonRepeatPool.length > 0 ? nonRepeatPool : eligible;
-  return pool[Math.floor(Math.random() * pool.length)];
+  const nonRepeatPool = safeEligible.filter((s) => s.id !== lastSeen);
+  const pool = nonRepeatPool.length > 0 ? nonRepeatPool : safeEligible;
+  return drawFromBag(`${companionId}:banter_lv${level}`, pool, {
+    getId: (s, idx) => s.id || String(idx),
+    getText: (s) => s.prompt,
+  });
 }
 
 export const DAILY_SECRETS = [

@@ -62,6 +62,8 @@ function localVisionApiPlugin(mode) {
       const routeMap = {
         '/api/parse-timetable': '/api/parse-timetable.js',
         '/api/parse-calendar': '/api/parse-calendar.js',
+        '/api/mascot-daily': '/api/mascot-daily.js',
+        '/api/mascot-chat': '/api/mascot-chat.js',
       };
 
       server.middlewares.use(async (req, res, next) => {

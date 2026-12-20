@@ -1,9 +1,25 @@
-import { useEffect } from 'react';
+import { useEffect, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { AnimatePresence, motion } from 'framer-motion';
-import { ArrowLeftRight, ArrowRight, Flame, Gift, Heart, MessageCircleHeart, Sparkles, Unlock, X } from 'lucide-react';
+import {
+  ArrowLeft,
+  ArrowLeftRight,
+  ArrowRight,
+  BookHeart,
+  CheckCircle2,
+  Flame,
+  Gift,
+  Heart,
+  Lock,
+  MessageCircleHeart,
+  Send,
+  Sparkles,
+  Unlock,
+  X,
+} from 'lucide-react';
 import { useMascot } from '../context/MascotContext';
-import { getAllMascotStickers, getMascotSrc } from '../data/mascotBondData';
+import { getAllMascotStickers, getMascotSrc, interpolateMascotText } from '../data/mascotBondData';
+import { QUICK_CHAT_STARTERS } from '../utils/quickChat';
 
 const HEART_VFX_SEEDS = [
   { left: '16%', top: '38%', hx: '-10px', hx2: '-18px', delay: '0ms', size: 12, color: '#D96B84' },
@@ -49,6 +65,15 @@ function HeartBurstOverlay({ burstKey }) {
 export default function MascotCompanion() {
   const mascotCtx = useMascot();
   const activeCompanionId = mascotCtx?.companionId || 'girl';
+  const [hubTab, setHubTab] = useState('chat'); // 'chat' | 'moments'
+  const [activeEpisodeId, setActiveEpisodeId] = useState(null);
+  const [episodeTurnIdx, setEpisodeTurnIdx] = useState(0);
+  const [episodeReaction, setEpisodeReaction] = useState(null);
+  const [episodeCompletedNow, setEpisodeCompletedNow] = useState(null);
+  const [chatInput, setChatInput] = useState('');
+  const [isOnline, setIsOnline] = useState(() =>
+    typeof navigator !== 'undefined' ? navigator.onLine !== false : true
+  );
 
   // Upfront preload & decode all 18 active mascot sprites so swaps are instantaneous
   useEffect(() => {
@@ -59,6 +84,18 @@ export default function MascotCompanion() {
     });
   }, [activeCompanionId]);
 
+  useEffect(() => {
+    if (typeof window === 'undefined') return undefined;
+    const goOnline = () => setIsOnline(true);
+    const goOffline = () => setIsOnline(false);
+    window.addEventListener('online', goOnline);
+    window.addEventListener('offline', goOffline);
+    return () => {
+      window.removeEventListener('online', goOnline);
+      window.removeEventListener('offline', goOffline);
+    };
+  }, []);
+
   if (typeof document === 'undefined' || !mascotCtx) return null;
 
   const {
@@ -67,6 +104,7 @@ export default function MascotCompanion() {
     winBackPhrase,
     talkToLabel,
     bondInfo,
+    firstName,
     mood,
     streak,
     todayProgress,
@@ -79,8 +117,16 @@ export default function MascotCompanion() {
     repliesExpanded,
     heartBurstKey,
     ambientPose,
+    hoverWhisper,
     unreadAlertDot,
     missedSummary,
+    episodes = [],
+    completedEpisodeIds = [],
+    completeEpisode,
+    dailyDare,
+    chatQuotaRemaining = 6,
+    isChatSending = false,
+    sendQuickChat,
     isVisible,
     revealReplies,
     startNextBanter,
@@ -94,6 +140,46 @@ export default function MascotCompanion() {
     setBubbleHovered,
     jumpToYesterday,
   } = mascotCtx;
+
+  const activeEpisode = activeEpisodeId
+    ? episodes.find((ep) => ep.id === activeEpisodeId) || null
+    : null;
+  const completedEpSet = new Set(completedEpisodeIds || []);
+
+  const handleOpenEpisode = (ep) => {
+    if (!ep || bondInfo.level < ep.unlockLevel) return;
+    setActiveEpisodeId(ep.id);
+    setEpisodeTurnIdx(0);
+    setEpisodeReaction(null);
+    setEpisodeCompletedNow(null);
+  };
+
+  const handleEpisodeChoice = (choice) => {
+    if (!activeEpisode || !choice) return;
+    const interpVars = { name: firstName, streak, level: bondInfo.level };
+    setEpisodeReaction({
+      sprite: choice.sprite,
+      text: interpolateMascotText(choice.reply, interpVars),
+    });
+  };
+
+  const handleAdvanceEpisode = () => {
+    if (!activeEpisode) return;
+    if (episodeTurnIdx + 1 < activeEpisode.turns.length) {
+      setEpisodeTurnIdx((idx) => idx + 1);
+      setEpisodeReaction(null);
+      return;
+    }
+    const rewardRes = completeEpisode?.(activeEpisode);
+    setEpisodeCompletedNow(rewardRes || { xpAwarded: 0 });
+  };
+
+  const handleQuickChatSubmit = async (rawText) => {
+    const trimmed = String(rawText ?? chatInput).trim();
+    if (!trimmed || isChatSending) return;
+    setChatInput('');
+    await sendQuickChat?.(trimmed);
+  };
 
   const medallionSprite =
     (hubOpen && currentMessage?.mascot) ||
@@ -207,6 +293,229 @@ export default function MascotCompanion() {
               </div>
             </div>
 
+            {/* Interactive Mascot Stage + Speech + Segmented Chat / Moments Tabs */}
+            <div className="flex items-center gap-1 p-1 rounded-full bg-[#161A11]/6 border border-[#3F4F24]/15">
+              <button
+                type="button"
+                onClick={() => {
+                  setHubTab('chat');
+                  setActiveEpisodeId(null);
+                }}
+                className={`flex-1 py-1 px-2.5 rounded-full text-[11px] font-semibold transition-all cursor-pointer ${
+                  hubTab === 'chat'
+                    ? 'glass-jewel-olive shadow-xs'
+                    : 'text-[#434A3C] hover:text-[#161A11]'
+                }`}
+              >
+                Chat & Check-In
+              </button>
+              <button
+                type="button"
+                onClick={() => setHubTab('moments')}
+                className={`flex-1 py-1 px-2.5 rounded-full text-[11px] font-semibold inline-flex items-center justify-center gap-1 transition-all cursor-pointer ${
+                  hubTab === 'moments'
+                    ? 'glass-jewel-olive shadow-xs'
+                    : 'text-[#434A3C] hover:text-[#161A11]'
+                }`}
+              >
+                <BookHeart className="w-3 h-3" />
+                <span>Moments</span>
+                <span className="font-mono-num text-[9px] opacity-80">
+                  {completedEpisodeIds.length}/{episodes.length}
+                </span>
+              </button>
+            </div>
+
+            {hubTab === 'moments' ? (
+              <div className="space-y-2.5">
+                {activeEpisode ? (
+                  <div className="space-y-2.5">
+                    <div className="flex items-center justify-between gap-2">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setActiveEpisodeId(null);
+                          setEpisodeReaction(null);
+                          setEpisodeCompletedNow(null);
+                        }}
+                        className="inline-flex items-center gap-1 text-[11px] font-semibold text-[#3F4F24] hover:underline cursor-pointer"
+                      >
+                        <ArrowLeft className="w-3 h-3" />
+                        <span>All Moments</span>
+                      </button>
+                      <span className="font-mono-num text-[10px] font-semibold text-[#5C6152]">
+                        {episodeCompletedNow
+                          ? 'Complete'
+                          : `Turn ${episodeTurnIdx + 1} / ${activeEpisode.turns.length}`}
+                      </span>
+                    </div>
+
+                    {episodeCompletedNow ? (
+                      <div className="space-y-2.5">
+                        <div className="flex items-center gap-3">
+                          <img
+                            src={getMascotSrc(companionId, activeEpisode.closingSprite)}
+                            alt={activeEpisode.title}
+                            className="animate-mascot-breathe mascot-sprite-fade w-[80px] h-[86px] object-contain shrink-0 select-none"
+                          />
+                          <div className="min-w-0 space-y-1">
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              <p className="font-display font-medium text-sm text-[#161A11]">
+                                {activeEpisode.title}
+                              </p>
+                              {episodeCompletedNow.xpAwarded > 0 && (
+                                <span className="font-mono-num text-[9px] font-semibold px-1.5 py-0.5 rounded-full bg-[#3F4F24]/15 text-[#3F4F24]">
+                                  +{episodeCompletedNow.xpAwarded} XP
+                                </span>
+                              )}
+                            </div>
+                            <p className="text-xs text-[#434A3C] leading-snug">
+                              {interpolateMascotText(activeEpisode.closingLine, {
+                                name: firstName,
+                                streak,
+                                level: bondInfo.level,
+                              })}
+                            </p>
+                          </div>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => setActiveEpisodeId(null)}
+                          className="w-full glass-jewel-olive min-h-[36px] px-3 py-1.5 rounded-xl text-xs font-semibold cursor-pointer"
+                        >
+                          Back to Moments
+                        </button>
+                      </div>
+                    ) : (
+                      (() => {
+                        const turn = activeEpisode.turns[episodeTurnIdx];
+                        const spriteKey = episodeReaction?.sprite || turn.sprite;
+                        const textCopy =
+                          episodeReaction?.text ||
+                          interpolateMascotText(turn.line, {
+                            name: firstName,
+                            streak,
+                            level: bondInfo.level,
+                          });
+                        return (
+                          <div className="space-y-2.5">
+                            <div className="flex items-center gap-3">
+                              <div className="relative shrink-0">
+                                <HeartBurstOverlay burstKey={heartBurstKey} />
+                                <img
+                                  key={`ep_${spriteKey}`}
+                                  src={getMascotSrc(companionId, spriteKey)}
+                                  alt={activeEpisode.title}
+                                  className="animate-mascot-breathe mascot-sprite-fade w-[82px] h-[88px] object-contain select-none"
+                                />
+                              </div>
+                              <div className="min-w-0 flex-1 space-y-1">
+                                <p className="font-display font-medium text-xs text-[#3F4F24]">
+                                  {activeEpisode.title}
+                                </p>
+                                <p className="text-xs text-[#161A11] leading-snug">{textCopy}</p>
+                              </div>
+                            </div>
+
+                            {episodeReaction ? (
+                              <button
+                                type="button"
+                                onClick={handleAdvanceEpisode}
+                                className="w-full glass-jewel-olive min-h-[38px] px-3 py-2 rounded-xl text-xs font-semibold inline-flex items-center justify-center gap-1.5 cursor-pointer"
+                              >
+                                <span>
+                                  {episodeTurnIdx + 1 < activeEpisode.turns.length
+                                    ? 'Continue'
+                                    : 'Finish Moment (+25 XP)'}
+                                </span>
+                                <ArrowRight className="w-3.5 h-3.5" />
+                              </button>
+                            ) : (
+                              <div className="flex flex-col gap-1.5">
+                                {turn.choices.map((ch) => (
+                                  <button
+                                    key={ch.label}
+                                    type="button"
+                                    onClick={() => handleEpisodeChoice(ch)}
+                                    className="w-full min-h-[36px] glass-liquid-pill px-3 py-1.5 rounded-xl text-left text-xs font-semibold text-[#161A11] hover:border-[#3F4F24]/55 cursor-pointer"
+                                  >
+                                    {ch.label}
+                                  </button>
+                                ))}
+                              </div>
+                            )}
+                          </div>
+                        );
+                      })()
+                    )}
+                  </div>
+                ) : (
+                  <div className="space-y-2 max-h-[42dvh] overflow-y-auto pr-0.5">
+                    {episodes.map((ep) => {
+                      const isUnlocked = bondInfo.level >= ep.unlockLevel;
+                      const isCompleted = completedEpSet.has(ep.id);
+                      return (
+                        <button
+                          key={ep.id}
+                          type="button"
+                          disabled={!isUnlocked}
+                          onClick={() => handleOpenEpisode(ep)}
+                          className={`w-full text-left p-2.5 rounded-2xl border flex items-center gap-2.5 transition-all ${
+                            isUnlocked
+                              ? 'glass-liquid-pill border-[#3F4F24]/25 hover:border-[#3F4F24]/55 cursor-pointer'
+                              : 'bg-[#161A11]/5 border-[#161A11]/10 opacity-75 cursor-not-allowed'
+                          }`}
+                        >
+                          <img
+                            src={getMascotSrc(companionId, ep.coverSprite)}
+                            alt={ep.title}
+                            className={`w-11 h-11 object-contain shrink-0 select-none ${
+                              !isUnlocked ? 'blur-[2.5px] opacity-60' : ''
+                            }`}
+                          />
+                          <div className="min-w-0 flex-1">
+                            <div className="flex items-center justify-between gap-1.5">
+                              <p
+                                className={`font-display text-xs font-medium truncate ${
+                                  isUnlocked ? 'text-[#161A11]' : 'text-[#5C6152]'
+                                }`}
+                              >
+                                {isUnlocked ? ep.title : `Locked Moment · Lv.${ep.unlockLevel}`}
+                              </p>
+                              {isUnlocked ? (
+                                isCompleted ? (
+                                  <span className="inline-flex items-center gap-0.5 text-[9px] font-semibold text-[#3F4F24] shrink-0">
+                                    <CheckCircle2 className="w-3 h-3" />
+                                    <span>Replay</span>
+                                  </span>
+                                ) : (
+                                  <span className="font-mono-num text-[9px] font-semibold px-1.5 py-0.5 rounded-full bg-[#3F4F24]/15 text-[#3F4F24] shrink-0">
+                                    +{ep.xpReward} XP
+                                  </span>
+                                )
+                              ) : (
+                                <span className="inline-flex items-center gap-0.5 text-[9px] font-semibold text-[#5C6152] shrink-0">
+                                  <Lock className="w-2.5 h-2.5" />
+                                  <span>Unlock at Bond Lv. {ep.unlockLevel}</span>
+                                </span>
+                              )}
+                            </div>
+                            <p
+                              className={`text-[11px] leading-snug line-clamp-2 ${
+                                !isUnlocked ? 'blur-[2px] select-none text-[#5C6152]' : 'text-[#434A3C]'
+                              }`}
+                            >
+                              {ep.teaser}
+                            </p>
+                          </div>
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+            ) : (
+              <>
             {/* Interactive Mascot Stage + Speech */}
             <div className="flex items-center gap-3">
               <div className="relative shrink-0 flex items-center justify-center">
@@ -218,7 +527,7 @@ export default function MascotCompanion() {
                   <img
                     src={hubSprite}
                     alt={hubTitle}
-                    className="tour-mascot-float w-[88px] h-[94px] object-contain select-none"
+                    className="animate-mascot-breathe mascot-sprite-fade w-[88px] h-[94px] object-contain select-none"
                     style={{
                       filter:
                         'drop-shadow(0 2px 0 rgba(255,253,248,0.95)) drop-shadow(0 8px 14px rgba(28,34,20,0.16))',
@@ -241,6 +550,15 @@ export default function MascotCompanion() {
                 <p className="text-xs text-[#434A3C] leading-snug">{hubCopy}</p>
               </div>
             </div>
+
+            {dailyDare && !showExpandedReplies && (
+              <div className="px-2.5 py-2 rounded-xl bg-[#3F4F24]/8 border border-[#3F4F24]/18 text-[11px] text-[#2F3A1C] leading-snug">
+                <span className="font-semibold uppercase tracking-wider text-[9px] text-[#3F4F24] mr-1.5">
+                  Today&apos;s Dare:
+                </span>
+                <span>{dailyDare.text}</span>
+              </div>
+            )}
 
             {/* Sulking Recovery CTA when yesterday has missed logs */}
             {mood === 'sulking' && missedSummary.missedYesterdayCount > 0 && (
@@ -347,6 +665,70 @@ export default function MascotCompanion() {
                   )}
                 </button>
               </div>
+            )}
+
+            {/* Capped Daily Quick Chat Bar (6/day online, silent local fallback, hidden offline) */}
+            {!showExpandedReplies && (
+              <div className="pt-2 border-t border-[#161A11]/10 space-y-2">
+                {!isOnline ? (
+                  <p className="text-[11px] text-[#5C6152] text-center py-1">
+                    Available online — use Reply &amp; Moments offline
+                  </p>
+                ) : (
+                  <>
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="flex flex-wrap items-center gap-1 min-w-0">
+                        {QUICK_CHAT_STARTERS.map((starter) => (
+                          <button
+                            key={starter}
+                            type="button"
+                            disabled={isChatSending || chatQuotaRemaining <= 0}
+                            onClick={() => handleQuickChatSubmit(starter)}
+                            className="px-2 py-0.5 rounded-full text-[10px] font-medium bg-[#3F4F24]/10 text-[#3F4F24] hover:bg-[#3F4F24]/18 disabled:opacity-45 cursor-pointer truncate transition-colors"
+                          >
+                            {starter}
+                          </button>
+                        ))}
+                      </div>
+                      <span className="font-mono-num text-[9px] font-semibold px-1.5 py-0.5 rounded-full bg-[#161A11]/7 text-[#5C6152] shrink-0 whitespace-nowrap">
+                        {chatQuotaRemaining} left today
+                      </span>
+                    </div>
+
+                    <form
+                      onSubmit={(e) => {
+                        e.preventDefault();
+                        handleQuickChatSubmit();
+                      }}
+                      className="flex items-center gap-1.5"
+                    >
+                      <input
+                        type="text"
+                        value={chatInput}
+                        onChange={(e) => setChatInput(e.target.value)}
+                        maxLength={180}
+                        disabled={isChatSending || chatQuotaRemaining <= 0}
+                        placeholder={
+                          chatQuotaRemaining > 0
+                            ? 'Say something...'
+                            : 'Save some charm for tomorrow~'
+                        }
+                        className="flex-1 min-w-0 px-3 py-1.5 rounded-full text-xs bg-white/70 border border-[#3F4F24]/20 text-[#161A11] placeholder:text-[#6B7062] focus:outline-none focus:border-[#3F4F24]/50 disabled:opacity-55"
+                      />
+                      <button
+                        type="submit"
+                        disabled={!chatInput.trim() || isChatSending || chatQuotaRemaining <= 0}
+                        aria-label="Send quick chat"
+                        className="p-2 rounded-full glass-jewel-olive disabled:opacity-40 cursor-pointer shrink-0 transition-opacity"
+                      >
+                        <Send className="w-3.5 h-3.5" />
+                      </button>
+                    </form>
+                  </>
+                )}
+              </div>
+            )}
+              </>
             )}
           </motion.div>
         )}
@@ -477,7 +859,16 @@ export default function MascotCompanion() {
         )}
       </AnimatePresence>
 
-      {/* 3. Compact Floating Medallion with Bond Level Progress Ring */}
+      {/* 3. Compact Floating Medallion with Hover Micro-Whisper & Bond Progress Ring */}
+      {isVisible && !hubOpen && !activeBubble && hoverWhisper && (
+        <div
+          aria-live="polite"
+          className="pointer-events-none fixed right-3.5 md:right-6 bottom-[calc(9.5rem+env(safe-area-inset-bottom,0px))] md:bottom-[6.25rem] max-w-[200px] px-2.5 py-1 rounded-full glass-liquid-pill shadow-md text-[11px] font-medium text-[#161A11] whitespace-nowrap animate-mascot-breathe"
+        >
+          {hoverWhisper}
+        </div>
+      )}
+
       <button
         type="button"
         data-tour="mascot-medallion"
@@ -519,7 +910,7 @@ export default function MascotCompanion() {
         <img
           src={medallionSprite}
           alt="Anime companion"
-          className="tour-mascot-float w-11 h-11 md:w-12 md:h-12 object-contain select-none"
+          className="animate-mascot-breathe mascot-sprite-fade w-11 h-11 md:w-12 md:h-12 object-contain select-none"
           style={{
             filter:
               'drop-shadow(0 1px 0 rgba(255,253,248,0.92)) drop-shadow(0 4px 8px rgba(28,34,20,0.16))',

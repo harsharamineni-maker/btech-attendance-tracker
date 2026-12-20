@@ -50,6 +50,7 @@ export default function StatusPillGroup({
   onSelect,
   compact = false,
   tourPresentTarget = false,
+  onHoverOption = null,
 }) {
   return (
     <div className="grid grid-cols-4 sm:inline-flex sm:flex-wrap items-center gap-1.5 w-full sm:w-auto sm:p-1 sm:rounded-full sm:glass-liquid-inset">
@@ -65,6 +66,8 @@ export default function StatusPillGroup({
             whileHover={{ y: -1, scale: 1.02 }}
             transition={{ type: 'spring', stiffness: 450, damping: 20 }}
             onClick={() => onSelect(isActive ? null : opt.id)}
+            onMouseEnter={onHoverOption ? () => onHoverOption(opt.id) : undefined}
+            onMouseLeave={onHoverOption ? () => onHoverOption(null) : undefined}
             title={isActive ? `Clear ${opt.label}` : `Mark ${opt.label}`}
             className={`inline-flex items-center justify-center gap-1 rounded-xl sm:rounded-full border text-xs font-semibold transition-all cursor-pointer active:scale-95 ${
               compact

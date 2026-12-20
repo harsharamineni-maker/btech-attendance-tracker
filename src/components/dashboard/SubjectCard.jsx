@@ -4,6 +4,7 @@ import { Check, X, ShieldAlert, Compass, RotateCcw } from 'lucide-react';
 import TiltCard from '../ui/TiltCard';
 import ComponentTypeBadge from '../ui/ComponentTypeBadge';
 import { STATUS_COLORS } from '../../utils/attendanceMath';
+import { useMascot } from '../../context/MascotContext';
 
 function SubjectCard({
   subject,
@@ -16,6 +17,7 @@ function SubjectCard({
   onUndoLast = null,
 }) {
   const [flashStatus, setFlashStatus] = useState(null);
+  const mascotCtx = useMascot();
   const statusMeta = STATUS_COLORS[stats.status] || STATUS_COLORS.unlogged;
   const pctDisplay = stats.percentage !== null ? `${stats.percentage.toFixed(1)}%` : '—';
   const fillPct = stats.percentage !== null ? Math.min(100, Math.max(0, stats.percentage)) : 0;
@@ -253,6 +255,14 @@ function SubjectCard({
             whileTap={{ scale: 0.94 }}
             whileHover={{ y: -1 }}
             transition={{ type: 'spring', stiffness: 420, damping: 22 }}
+            onMouseEnter={() =>
+              mascotCtx?.setHoverAnticipation({
+                status: 'present',
+                subjectCode: subject.code,
+                pct: stats.percentage,
+              })
+            }
+            onMouseLeave={() => mascotCtx?.setHoverAnticipation(null)}
             onClick={(e) => handleQuickAction(e, 'present')}
             className={`min-h-[40px] sm:min-h-0 inline-flex items-center justify-center gap-1 px-3.5 sm:px-2.5 py-1.5 sm:py-1 rounded-full text-xs font-semibold transition-all cursor-pointer ${
               flashStatus === 'present'
@@ -268,6 +278,14 @@ function SubjectCard({
             whileTap={{ scale: 0.94 }}
             whileHover={{ y: -1 }}
             transition={{ type: 'spring', stiffness: 420, damping: 22 }}
+            onMouseEnter={() =>
+              mascotCtx?.setHoverAnticipation({
+                status: 'absent',
+                subjectCode: subject.code,
+                pct: stats.percentage,
+              })
+            }
+            onMouseLeave={() => mascotCtx?.setHoverAnticipation(null)}
             onClick={(e) => handleQuickAction(e, 'absent')}
             className={`min-h-[40px] sm:min-h-0 inline-flex items-center justify-center gap-1 px-3.5 sm:px-2.5 py-1.5 sm:py-1 rounded-full text-xs font-semibold transition-all cursor-pointer ${
               flashStatus === 'absent'
