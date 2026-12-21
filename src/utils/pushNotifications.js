@@ -6,6 +6,45 @@
  */
 import { DAYS_MON_SAT, eachDateInRange, getTodayLocal } from './dateUtils.js';
 import { getFriendlyFirstName } from './companionMemory.js';
+import { calculateAttendanceStreak } from './attendanceMath.js';
+
+function formatClock12h(hhmm) {
+  const m = String(hhmm || '').trim().match(/^(\d{1,2}):(\d{2})/);
+  if (!m) return '';
+  let hh = Number(m[1]);
+  const mm = m[2];
+  if (Number.isNaN(hh) || hh < 0 || hh > 23) return '';
+  const suffix = hh >= 12 ? 'PM' : 'AM';
+  hh = hh % 12 || 12;
+  return `${hh}:${mm} ${suffix}`;
+}
+
+function buildWeekdayFirstClassMap(state) {
+  const slots = Array.isArray(state?.timeSlots) ? state.timeSlots : [];
+  const slotMap = Object.fromEntries(slots.map((s, idx) => [s.id, { ...s, idx }]));
+  const subjectMap = Object.fromEntries((state?.subjects || []).map((s) => [s.id, s]));
+  const out = {};
+
+  DAYS_MON_SAT.forEach((day) => {
+    const entries = Array.isArray(state?.timetable?.[day]) ? state.timetable[day] : [];
+    if (entries.length === 0) return;
+    const sorted = [...entries].sort((a, b) => {
+      const idxA = slotMap[a?.slotId]?.idx ?? 99;
+      const idxB = slotMap[b?.slotId]?.idx ?? 99;
+      return idxA - idxB;
+    });
+    const first = sorted[0];
+    const sub = subjectMap[first?.subjectId];
+    const slot = slotMap[first?.slotId];
+    const code = String(sub?.code || sub?.name || '').trim().slice(0, 18);
+    const timeStr = formatClock12h(first?.startTime || slot?.startTime || '');
+    if (code && timeStr) out[day] = `${code} at ${timeStr}`;
+    else if (code) out[day] = code;
+    else if (timeStr) out[day] = `first class at ${timeStr}`;
+  });
+
+  return out;
+}
 
 export function isPushSupported() {
   return (
@@ -99,12 +138,20 @@ export async function unsubscribeFromPush() {
  * Build minimal privacy-safe metadata stored in `pushSubscriptions/{uid}`
  * (never sends full attendance logs).
  */
-export function buildPushMetadata({ state, subjectSummary = null, user = null, lastCompletedDate = null }) {
+export function buildPushMetadata({
+  state,
+  subjectSummary = null,
+  user = null,
+  lastCompletedDate = null,
+  streak = null,
+}) {
   const weekdayClassCounts = {};
   DAYS_MON_SAT.forEach((d) => {
     weekdayClassCounts[d] = Array.isArray(state?.timetable?.[d]) ? state.timetable[d].length : 0;
   });
   weekdayClassCounts.Sun = 0;
+
+  const weekdayFirstClass = buildWeekdayFirstClassMap(state);
 
   const dangerSubjectsSummary = (subjectSummary?.dangerSubjects || [])
     .slice(0, 3)
@@ -114,7 +161,25 @@ export function buildPushMetadata({ state, subjectSummary = null, user = null, l
     }))
     .filter((d) => d.code);
 
+  const lowestDanger = (subjectSummary?.dangerSubjects || [])[0] || null;
+  const dangerSubject = lowestDanger?.subject
+    ? {
+        name: String(lowestDanger.subject.code || lowestDanger.subject.name || '').slice(0, 28),
+        code: String(lowestDanger.subject.code || '').slice(0, 20),
+        percentage: Math.max(0, Math.min(100, Math.round(Number(lowestDanger.stats?.percentage ?? 0)))),
+        mustAttendHours: Math.max(
+          0,
+          Math.round(Number(lowestDanger.stats?.mustAttendHours ?? lowestDanger.stats?.mustAttendSessions ?? 0))
+        ),
+      }
+    : null;
+
   const todayIso = getTodayLocal();
+  const resolvedStreak =
+    streak !== null && Number.isFinite(Number(streak))
+      ? Math.max(0, Math.round(Number(streak)))
+      : calculateAttendanceStreak(state?.logs || {}, todayIso);
+
   const holidayDates = [];
   (state?.holidays || []).forEach((h) => {
     if (h?.startDate && h?.endDate && h.endDate >= todayIso) {
@@ -136,7 +201,10 @@ export function buildPushMetadata({ state, subjectSummary = null, user = null, l
       user?.displayName
     ),
     weekdayClassCounts,
+    weekdayFirstClass,
     dangerSubjectsSummary,
+    dangerSubject,
+    presentStreak: resolvedStreak,
     holidayDates: holidayDates.slice(0, 60),
     lastCompletedDate: lastCompletedDate || notif.lastCompletedDate || null,
   };

@@ -9,6 +9,7 @@ import * as webpushMod from 'web-push';
 const webpush = webpushMod.default || webpushMod;
 import {
   deletePushSubscriptionDoc,
+  getPushSubscriptionDoc,
   isFirestoreAdminConfigured,
   setPushSubscriptionDoc,
 } from './_firestoreAdmin.js';
@@ -48,19 +49,23 @@ export default async function handler(req, res) {
           lockScreenStyle: body.lockScreenStyle === 'discreet' ? 'discreet' : 'companion',
           companionId: body.companionId === 'boy' ? 'boy' : 'girl',
           companionMode: body.companionMode === 'quiet' ? 'quiet' : 'flirty',
-          friendlyName: String(body.friendlyName || 'troublemaker').slice(0, 24),
+          friendlyName: String(body.friendlyName || '').trim().slice(0, 24),
+          weekdayFirstClass: body.weekdayFirstClass || {},
           dangerSubjectsSummary: Array.isArray(body.dangerSubjectsSummary)
             ? body.dangerSubjectsSummary.slice(0, 3)
             : [],
+          dangerSubject: body.dangerSubject || null,
+          presentStreak: Math.max(0, Math.round(Number(body.presentStreak ?? 0))),
         },
         'morning',
         { istDate, istWeekday, classesToday: 2 }
       );
+      const { nextRecentIds: _nr, templateId: _tid, ...wireCopy } = copy;
       await webpush.sendNotification(
         sub,
         JSON.stringify({
-          ...copy,
-          title: body.lockScreenStyle === 'discreet' ? 'Bunkly' : `${copy.title} (Test)`,
+          ...wireCopy,
+          title: body.lockScreenStyle === 'discreet' ? 'Bunkly' : `${wireCopy.title} (Test)`,
           tag: 'bunkly-test',
         })
       );
@@ -87,8 +92,11 @@ export default async function handler(req, res) {
     }
 
     const weekdayCounts = {};
+    const weekdayFirstClass = {};
     ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'].forEach((d) => {
       weekdayCounts[d] = Math.max(0, Math.round(Number(body.weekdayClassCounts?.[d]) || 0));
+      const fc = String(body.weekdayFirstClass?.[d] || '').trim().slice(0, 40);
+      if (fc) weekdayFirstClass[d] = fc;
     });
 
     const dangerSubjectsSummary = Array.isArray(body.dangerSubjectsSummary)
@@ -100,6 +108,21 @@ export default async function handler(req, res) {
           }))
           .filter((d) => d.code)
       : [];
+
+    const rawDanger = body.dangerSubject;
+    const dangerSubject =
+      rawDanger && (rawDanger.name || rawDanger.code)
+        ? {
+            name: String(rawDanger.name || rawDanger.code).trim().slice(0, 28),
+            code: String(rawDanger.code || '').trim().slice(0, 20),
+            percentage: Math.max(0, Math.min(100, Math.round(Number(rawDanger.percentage ?? 0)))),
+            mustAttendHours: Math.max(0, Math.round(Number(rawDanger.mustAttendHours ?? 0))),
+          }
+        : null;
+
+    // Preserve server-owned anti-repetition history & daily send counters across settings syncs
+    const existingRes = await getPushSubscriptionDoc(uid).catch(() => ({ ok: false, doc: null }));
+    const existing = existingRes?.ok ? existingRes.doc : null;
 
     const docData = {
       subscription: {
@@ -114,15 +137,27 @@ export default async function handler(req, res) {
       lockScreenStyle: body.lockScreenStyle === 'discreet' ? 'discreet' : 'companion',
       companionId: body.companionId === 'boy' ? 'boy' : 'girl',
       companionMode: body.companionMode === 'quiet' ? 'quiet' : 'flirty',
-      friendlyName: String(body.friendlyName || 'troublemaker').slice(0, 24),
+      friendlyName: String(body.friendlyName || '').trim().slice(0, 24),
       weekdayClassCounts: weekdayCounts,
+      weekdayFirstClass,
       dangerSubjectsSummary,
+      dangerSubject,
+      presentStreak: Math.max(0, Math.round(Number(body.presentStreak ?? 0))),
       holidayDates: Array.isArray(body.holidayDates)
         ? body.holidayDates.slice(0, 60).map((d) => String(d).slice(0, 12))
         : [],
       lastCompletedDate: body.lastCompletedDate ? String(body.lastCompletedDate).slice(0, 12) : null,
-      ...(body.lastSentDate ? { lastSentDate: String(body.lastSentDate).slice(0, 12) } : {}),
-      ...(Array.isArray(body.sentSlotsToday) ? { sentSlotsToday: body.sentSlotsToday.slice(0, 3) } : {}),
+      ...(existing?.recentTemplateIds ? { recentTemplateIds: existing.recentTemplateIds } : {}),
+      ...(body.lastSentDate
+        ? { lastSentDate: String(body.lastSentDate).slice(0, 12) }
+        : existing?.lastSentDate
+        ? { lastSentDate: existing.lastSentDate }
+        : {}),
+      ...(Array.isArray(body.sentSlotsToday)
+        ? { sentSlotsToday: body.sentSlotsToday.slice(0, 3) }
+        : Array.isArray(existing?.sentSlotsToday)
+        ? { sentSlotsToday: existing.sentSlotsToday.slice(0, 3) }
+        : {}),
       updatedAt: Date.now(),
     };
 

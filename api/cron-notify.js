@@ -103,20 +103,28 @@ export default async function handler(req, res) {
       continue;
     }
 
-    const payload = pickPushCopy(sub, slot, {
+    const copy = pickPushCopy(sub, slot, {
       istDate,
       istWeekday,
       classesToday: decision.classesToday,
     });
+    const { nextRecentIds, templateId: _tid, ...wirePayload } = copy;
 
     try {
-      await webpush.sendNotification(sub.subscription, JSON.stringify(payload));
+      await webpush.sendNotification(sub.subscription, JSON.stringify(wirePayload));
       const nextSlots = [...decision.sentToday, slot].slice(0, 3);
+      const nextRecentMap = {
+        ...(sub.recentTemplateIds && typeof sub.recentTemplateIds === 'object'
+          ? sub.recentTemplateIds
+          : {}),
+        [slot]: nextRecentIds,
+      };
       await setPushSubscriptionDoc(sub.id, {
         ...sub,
         id: undefined,
         lastSentDate: istDate,
         sentSlotsToday: nextSlots,
+        recentTemplateIds: nextRecentMap,
         updatedAt: Date.now(),
       });
       sent += 1;

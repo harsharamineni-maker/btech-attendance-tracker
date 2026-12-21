@@ -52,11 +52,23 @@ function localVisionApiPlugin(mode) {
       if (rawKey) {
         process.env.GEMINI_API_KEY = rawKey;
       }
-      const rawModel = (env.GEMINI_MODEL || process.env.GEMINI_MODEL || '')
-        .trim()
-        .replace(/^["']|["']$/g, '');
-      if (rawModel) {
-        process.env.GEMINI_MODEL = rawModel;
+      const envKeys = [
+        'GEMINI_MODEL',
+        'VITE_FIREBASE_PROJECT_ID',
+        'FIREBASE_PROJECT_ID',
+        'VITE_ADMIN_UID',
+        'ADMIN_UID',
+        'ADMIN_EMAILS',
+        'VAPID_PUBLIC_KEY',
+        'VITE_VAPID_PUBLIC_KEY',
+        'VAPID_PRIVATE_KEY',
+        'VAPID_SUBJECT',
+        'CRON_SECRET',
+        'FIREBASE_SERVICE_ACCOUNT_JSON',
+      ];
+      for (const k of envKeys) {
+        const cleaned = (env[k] || process.env[k] || '').trim().replace(/^["']|["']$/g, '');
+        if (cleaned) process.env[k] = cleaned;
       }
 
       const routeMap = {
@@ -67,6 +79,7 @@ function localVisionApiPlugin(mode) {
         '/api/parse-prof-sheet': '/api/parse-prof-sheet.js',
         '/api/push-subscribe': '/api/push-subscribe.js',
         '/api/cron-notify': '/api/cron-notify.js',
+        '/api/admin-notify': '/api/admin-notify.js',
       };
 
       server.middlewares.use(async (req, res, next) => {

@@ -941,7 +941,7 @@ export default function SettingsPanel({
       </section>
 
       {/* SECTION 2B: DAILY REMINDERS (Standard Web Push VAPID) */}
-      <section aria-label="Daily Reminders">
+      <section id="daily-reminders" aria-label="Daily Reminders">
         <p className="text-[11px] font-semibold uppercase tracking-[0.12em] text-[#4A5042]/70 dark:text-[#A5AE98]/70 px-1 mb-2">
           Daily Reminders
         </p>

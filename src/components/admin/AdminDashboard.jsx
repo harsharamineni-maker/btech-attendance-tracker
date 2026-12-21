@@ -36,7 +36,7 @@ import {
   serverTimestamp,
   setDoc,
 } from 'firebase/firestore';
-import { db } from '../../firebase';
+import { auth, db } from '../../firebase';
 import { STATUS_COLORS } from '../../utils/attendanceMath';
 import { addDays, getTodayLocal } from '../../utils/dateUtils';
 import {
@@ -341,6 +341,7 @@ function StudentDirectoryList({
 }
 
 export default function AdminDashboard({
+  user = null,
   adminUid = '',
   adminName = 'Administrator',
   notices = [],
@@ -389,6 +390,7 @@ export default function AdminDashboard({
   const [noticeTargetBranch, setNoticeTargetBranch] = useState('ALL');
   const [noticeExpiresOn, setNoticeExpiresOn] = useState('');
   const [noticePinned, setNoticePinned] = useState(false);
+  const [sendPushAlso, setSendPushAlso] = useState(true);
   const [attachHoliday, setAttachHoliday] = useState(false);
   const [holLabel, setHolLabel] = useState('');
   const [holStart, setHolStart] = useState(todayIso);
@@ -769,6 +771,7 @@ service cloud.firestore {
     setNoticeTargetBranch('ALL');
     setNoticeExpiresOn('');
     setNoticePinned(false);
+    setSendPushAlso(true);
     setAttachHoliday(false);
     setHolLabel('');
     setHolStart(todayIso);
@@ -843,13 +846,53 @@ service cloud.firestore {
     };
 
     try {
+      let savedNoticeId = editingNoticeId;
       if (editingNoticeId) {
         await updateNotice(editingNoticeId, payload);
-        onShowToast?.('Broadcast notice updated.');
       } else {
-        await createNotice(payload);
-        onShowToast?.('Notice broadcasted to students.');
+        const createdRef = await createNotice(payload);
+        savedNoticeId = createdRef?.id || '';
       }
+
+      const baseToast = editingNoticeId ? 'Broadcast notice updated' : 'Notice posted';
+      if (sendPushAlso) {
+        try {
+          const activeUser = user || auth?.currentUser;
+          const idToken = activeUser?.getIdToken ? await activeUser.getIdToken() : '';
+          if (!idToken) {
+            onShowToast?.(`${baseToast} • Push skipped (missing auth token)`);
+          } else {
+            const pushResp = await fetch('/api/admin-notify', {
+              method: 'POST',
+              headers: {
+                'Content-Type': 'application/json',
+                Authorization: `Bearer ${idToken}`,
+              },
+              body: JSON.stringify({
+                noticeId: savedNoticeId,
+                title: payload.title,
+                body: payload.body,
+                url: '/',
+              }),
+            });
+            const pushJson = await pushResp.json().catch(() => null);
+            if (pushResp.ok && pushJson?.ok) {
+              const sentCount = Number(pushJson.sent || 0);
+              const devLabel = sentCount === 1 ? '1 device' : `${sentCount} devices`;
+              onShowToast?.(`${baseToast} • Push sent to ${devLabel}`);
+            } else if (pushJson?.reason === 'missing_vapid_or_service_account') {
+              onShowToast?.(`${baseToast} • Push skipped (server keys missing)`);
+            } else {
+              onShowToast?.(`${baseToast} • Push delivery unavailable`);
+            }
+          }
+        } catch {
+          onShowToast?.(`${baseToast} • Push delivery unavailable`);
+        }
+      } else {
+        onShowToast?.(editingNoticeId ? 'Broadcast notice updated.' : 'Notice broadcasted to students.');
+      }
+
       resetNoticeForm();
     } catch (err) {
       setNoticeFormError(err?.message || 'Failed to publish notice.');
@@ -880,6 +923,7 @@ service cloud.firestore {
     }
     setNoticeExpiresOn(n.expiresOn || '');
     setNoticePinned(Boolean(n.pinned));
+    setSendPushAlso(false);
     if (n.holidaySync) {
       setAttachHoliday(true);
       setHolLabel(n.holidaySync.label || '');
@@ -1887,34 +1931,46 @@ service cloud.firestore {
               )}
             </div>
 
-            {/* Pin + Submit */}
-            <div className="flex flex-wrap items-center justify-between gap-3">
-              <label className="inline-flex items-center gap-2 text-xs font-semibold text-[#2E3B18] cursor-pointer">
+            {/* Pin + Push + Submit */}
+            <div className="space-y-2.5">
+              <label className="flex items-center gap-2 text-xs font-semibold text-[#2E3B18] cursor-pointer">
                 <input
                   type="checkbox"
-                  checked={noticePinned}
-                  onChange={(e) => setNoticePinned(e.target.checked)}
+                  checked={sendPushAlso}
+                  onChange={(e) => setSendPushAlso(e.target.checked)}
                 />
-                <Pin className="w-3.5 h-3.5 text-[#B5741A]" />
-                <span>Pin banner to student dashboard</span>
+                <Megaphone className="w-3.5 h-3.5 text-[#3F4F24]" />
+                <span>Also send push notification to subscribed users</span>
               </label>
 
-              <button
-                type="submit"
-                disabled={savingNotice || !isOnline}
-                className="w-full sm:w-auto inline-flex items-center justify-center gap-1.5 px-5 py-2.5 min-h-[44px] rounded-full bg-[#3A4620] hover:bg-[#2E3B18] text-[#FCF9F2] text-xs font-semibold disabled:opacity-60 cursor-pointer disabled:cursor-not-allowed"
-              >
-                <Send className="w-3.5 h-3.5" />
-                <span>
-                  {!isOnline
-                    ? 'Offline — Cannot Broadcast'
-                    : savingNotice
-                    ? 'Publishing…'
-                    : editingNoticeId
-                    ? 'Update Notice'
-                    : 'Send Broadcast'}
-                </span>
-              </button>
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <label className="inline-flex items-center gap-2 text-xs font-semibold text-[#2E3B18] cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={noticePinned}
+                    onChange={(e) => setNoticePinned(e.target.checked)}
+                  />
+                  <Pin className="w-3.5 h-3.5 text-[#B5741A]" />
+                  <span>Pin banner to student dashboard</span>
+                </label>
+
+                <button
+                  type="submit"
+                  disabled={savingNotice || !isOnline}
+                  className="w-full sm:w-auto inline-flex items-center justify-center gap-1.5 px-5 py-2.5 min-h-[44px] rounded-full bg-[#3A4620] hover:bg-[#2E3B18] text-[#FCF9F2] text-xs font-semibold disabled:opacity-60 cursor-pointer disabled:cursor-not-allowed"
+                >
+                  <Send className="w-3.5 h-3.5" />
+                  <span>
+                    {!isOnline
+                      ? 'Offline — Cannot Broadcast'
+                      : savingNotice
+                      ? 'Publishing…'
+                      : editingNoticeId
+                      ? 'Update Notice'
+                      : 'Send Broadcast'}
+                  </span>
+                </button>
+              </div>
             </div>
 
             {noticeFormError && (

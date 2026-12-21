@@ -7,7 +7,10 @@
 import crypto from 'node:crypto';
 
 const COLLECTION = 'pushSubscriptions';
+const GOOGLE_CERTS_URL =
+  'https://www.googleapis.com/robot/v1/metadata/x509/securetoken@system.gserviceaccount.com';
 let cachedToken = { token: '', expiresAt: 0 };
+let cachedGoogleCerts = { certs: null, expiresAt: 0 };
 
 function parseServiceAccount() {
   const raw = String(process.env.FIREBASE_SERVICE_ACCOUNT_JSON || '').trim();
@@ -29,6 +32,137 @@ function parseServiceAccount() {
 
 export function isFirestoreAdminConfigured() {
   return Boolean(parseServiceAccount());
+}
+
+export function getConfiguredProjectId() {
+  const sa = parseServiceAccount();
+  return String(
+    sa?.project_id || process.env.FIREBASE_PROJECT_ID || process.env.VITE_FIREBASE_PROJECT_ID || ''
+  ).trim();
+}
+
+function decodeBase64UrlJson(segment) {
+  const padded = segment + '='.repeat((4 - (segment.length % 4)) % 4);
+  const json = Buffer.from(padded.replace(/-/g, '+').replace(/_/g, '/'), 'base64').toString('utf8');
+  return JSON.parse(json);
+}
+
+async function fetchGoogleSecureTokenCerts() {
+  const nowMs = Date.now();
+  if (cachedGoogleCerts.certs && cachedGoogleCerts.expiresAt > nowMs) {
+    return cachedGoogleCerts.certs;
+  }
+  const res = await fetch(GOOGLE_CERTS_URL);
+  if (!res.ok) {
+    throw new Error(`Could not fetch Google public certs (${res.status})`);
+  }
+  const certs = await res.json();
+  const cc = String(res.headers.get('cache-control') || '');
+  const maxAgeMatch = cc.match(/max-age=(\d+)/i);
+  const ttlSec = maxAgeMatch ? Math.min(3600 * 6, Math.max(60, Number(maxAgeMatch[1]))) : 3600;
+  cachedGoogleCerts = { certs, expiresAt: nowMs + ttlSec * 1000 };
+  return certs;
+}
+
+/**
+ * Verify a Firebase Auth ID token RS256 signature against Google's published x509 certs
+ * using only Node's built-in `node:crypto` (no heavy firebase-admin bundle).
+ */
+export async function verifyFirebaseIdToken(idToken, expectedProjectId = getConfiguredProjectId()) {
+  const raw = String(idToken || '').trim();
+  const parts = raw.split('.');
+  if (parts.length !== 3) {
+    return { ok: false, reason: 'malformed_token' };
+  }
+  if (!expectedProjectId) {
+    return { ok: false, reason: 'missing_project_id' };
+  }
+
+  let header;
+  let payload;
+  try {
+    header = decodeBase64UrlJson(parts[0]);
+    payload = decodeBase64UrlJson(parts[1]);
+  } catch {
+    return { ok: false, reason: 'invalid_json' };
+  }
+
+  if (header?.alg !== 'RS256' || !header?.kid) {
+    return { ok: false, reason: 'unsupported_alg' };
+  }
+
+  const nowSec = Math.floor(Date.now() / 1000);
+  if (Number(payload?.exp || 0) <= nowSec) {
+    return { ok: false, reason: 'token_expired' };
+  }
+  if (Number(payload?.iat || 0) > nowSec + 60) {
+    return { ok: false, reason: 'token_future_iat' };
+  }
+  if (payload?.aud !== expectedProjectId) {
+    return { ok: false, reason: 'invalid_audience' };
+  }
+  if (payload?.iss !== `https://securetoken.google.com/${expectedProjectId}`) {
+    return { ok: false, reason: 'invalid_issuer' };
+  }
+  const uid = String(payload?.sub || payload?.user_id || '').trim();
+  if (!uid) {
+    return { ok: false, reason: 'missing_uid' };
+  }
+
+  let certs;
+  try {
+    certs = await fetchGoogleSecureTokenCerts();
+  } catch (err) {
+    return { ok: false, reason: err?.message || 'cert_fetch_failed' };
+  }
+  const certPem = certs?.[header.kid];
+  if (!certPem) {
+    return { ok: false, reason: 'unknown_kid' };
+  }
+
+  const sigBuf = Buffer.from(
+    (parts[2] + '='.repeat((4 - (parts[2].length % 4)) % 4))
+      .replace(/-/g, '+')
+      .replace(/_/g, '/'),
+    'base64'
+  );
+  const verifier = crypto.createVerify('RSA-SHA256');
+  verifier.update(`${parts[0]}.${parts[1]}`);
+  const validSig = verifier.verify(certPem, sigBuf);
+  if (!validSig) {
+    return { ok: false, reason: 'invalid_signature' };
+  }
+
+  return {
+    ok: true,
+    claims: {
+      uid,
+      email: String(payload?.email || '').trim().toLowerCase(),
+      emailVerified: Boolean(payload?.email_verified),
+    },
+  };
+}
+
+/**
+ * Match verified Firebase Auth claims against configured admin UID(s) or optional ADMIN_EMAILS.
+ */
+export function isAdminClaims(claims) {
+  if (!claims?.uid) return false;
+  const uidAllowList = [process.env.ADMIN_UID, process.env.VITE_ADMIN_UID]
+    .flatMap((v) => String(v || '').split(','))
+    .map((s) => s.trim())
+    .filter(Boolean);
+  if (uidAllowList.includes(claims.uid)) return true;
+
+  const emailAllowList = String(process.env.ADMIN_EMAILS || '')
+    .split(',')
+    .map((s) => s.trim().toLowerCase())
+    .filter(Boolean);
+  if (claims.email && claims.emailVerified !== false && emailAllowList.includes(claims.email)) {
+    return true;
+  }
+
+  return false;
 }
 
 function base64Url(input) {
@@ -142,6 +276,21 @@ function decodeDoc(doc) {
     data[k] = fromFirestoreValue(v);
   });
   return { id, ...data };
+}
+
+export async function getPushSubscriptionDoc(uid) {
+  const sa = parseServiceAccount();
+  if (!sa) return { ok: false, reason: 'missing_service_account', doc: null };
+  const token = await getAccessToken(sa);
+  const safeUid = encodeURIComponent(String(uid).trim());
+  const url = `https://firestore.googleapis.com/v1/projects/${sa.project_id}/databases/(default)/documents/${COLLECTION}/${safeUid}`;
+  const res = await fetch(url, {
+    headers: { Authorization: `Bearer ${token}` },
+  });
+  if (res.status === 404) return { ok: true, doc: null };
+  if (!res.ok) return { ok: false, status: res.status, doc: null };
+  const json = await res.json();
+  return { ok: true, doc: decodeDoc(json) };
 }
 
 export async function setPushSubscriptionDoc(uid, data) {

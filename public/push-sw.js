@@ -25,6 +25,7 @@ self.addEventListener('push', (event) => {
   const badge = payload.badge || '/icon-192.png';
   const tag = payload.tag || 'bunkly-daily-reminder';
   const url = payload.url || '/';
+  const type = payload.type || 'reminder';
 
   event.waitUntil(
     self.registration.showNotification(title, {
@@ -33,7 +34,7 @@ self.addEventListener('push', (event) => {
       badge,
       tag,
       renotify: true,
-      data: { url },
+      data: { url, type },
     })
   );
 });

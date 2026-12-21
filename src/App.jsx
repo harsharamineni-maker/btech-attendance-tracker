@@ -92,6 +92,7 @@ import {
 import {
   buildPushMetadata,
   getActivePushSubscription,
+  subscribeToPush,
   syncPushSubscription,
 } from './utils/pushNotifications';
 import { buildDemoBTechState } from './data/demoSchedule';
@@ -800,6 +801,61 @@ export default function App() {
     [state.logs, todayIso]
   );
 
+  const handleEnableNotificationsFromPromo = useCallback(async () => {
+    const res = await subscribeToPush();
+    if (res.ok && res.subscription) {
+      let nextState = stateRef.current;
+      setState((prev) => {
+        nextState = {
+          ...prev,
+          notifications: { ...prev.notifications, enabled: true, pushSubscribed: true },
+        };
+        return nextState;
+      });
+      if (userRefState.current?.uid) {
+        const meta = buildPushMetadata({
+          state: nextState,
+          subjectSummary,
+          user: userRefState.current,
+          streak,
+        });
+        await syncPushSubscription({
+          uid: userRefState.current.uid,
+          subscription: res.subscription,
+          metadata: meta,
+          action: 'upsert',
+        });
+      }
+      showToast('Daily reminders turned on!');
+      return true;
+    }
+    if (res.reason === 'missing_vapid') {
+      setState((prev) => ({
+        ...prev,
+        notifications: { ...prev.notifications, enabled: true, pushSubscribed: false },
+      }));
+      showToast('Reminders saved (server push keys pending).');
+      return true;
+    }
+    if (res.reason === 'permission_denied') {
+      showToast('Allow notifications in browser settings to enable reminders.', 'error');
+      return false;
+    }
+    showToast('Open Settings → Daily Reminders to configure notifications.', 'info');
+    setActiveTab('settings');
+    window.setTimeout(() => {
+      document.getElementById('daily-reminders')?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    }, 180);
+    return false;
+  }, [showToast, subjectSummary, streak]);
+
+  const handleOpenNotificationSettings = useCallback(() => {
+    setActiveTab('settings');
+    window.setTimeout(() => {
+      document.getElementById('daily-reminders')?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    }, 180);
+  }, []);
+
   // Keep lightweight pushSubscriptions/{uid} metadata synced when opted-in
   const lastPushSyncHashRef = useRef('');
   useEffect(() => {
@@ -810,7 +866,7 @@ export default function App() {
       try {
         const sub = await getActivePushSubscription();
         if (!sub) return;
-        const meta = buildPushMetadata({ state, subjectSummary, user });
+        const meta = buildPushMetadata({ state, subjectSummary, user, streak });
         const hash = JSON.stringify(meta);
         if (hash === lastPushSyncHashRef.current) return;
         lastPushSyncHashRef.current = hash;
@@ -837,6 +893,7 @@ export default function App() {
     state.timetable,
     state.holidays,
     subjectSummary?.dangerSubjects,
+    streak,
   ]);
 
   const riskAlerts = useMemo(
@@ -2393,6 +2450,8 @@ export default function App() {
                   onResolveAllUnmarkedPresent={handleResolveAllUnmarkedPresent}
                   onOpenExtraModal={() => setExtraModalDate(todayIso)}
                   onJumpToCalendarDate={handleJumpToCalendarDate}
+                  onEnableNotifications={handleEnableNotificationsFromPromo}
+                  onOpenNotificationSettings={handleOpenNotificationSettings}
                 />
               </motion.div>
             )}
@@ -2488,6 +2547,7 @@ export default function App() {
                 transition={{ duration: 0.2 }}
               >
                 <AdminDashboard
+                  user={user}
                   adminUid={user?.uid}
                   adminName={user?.displayName || state.profile?.studentName || 'Administrator'}
                   notices={allNotices}

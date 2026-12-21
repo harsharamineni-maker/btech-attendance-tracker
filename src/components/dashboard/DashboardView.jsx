@@ -8,6 +8,7 @@ import {
   CalendarDays,
   ChevronDown,
   X,
+  BellRing,
 } from 'lucide-react';
 import AttendanceOrbCanvas from '../three/AttendanceOrbCanvas';
 import SubjectCard from './SubjectCard';
@@ -16,6 +17,7 @@ import StatusPillGroup from '../ui/StatusPill';
 import ComponentTypeBadge from '../ui/ComponentTypeBadge';
 import { useMascot } from '../../context/MascotContext';
 import { getMascotSrc } from '../../data/mascotBondData';
+import { isIosNonStandalone } from '../../utils/pushNotifications';
 import {
   diffDaysLocal,
   formatPrettyDate,
@@ -28,6 +30,26 @@ import {
   getSlotSpanCount,
 } from '../../utils/scheduleEngine';
 import { getEntryWeight, STATUS_COLORS } from '../../utils/attendanceMath';
+
+export const NOTIFICATIONS_PROMO_KEY = 'bunkly_seen_notifications_promo_v1';
+
+export function shouldShowNotificationsPromo({
+  state = null,
+  dismissed = false,
+  permission = null,
+} = {}) {
+  if (dismissed) return false;
+  if (state?.notifications?.enabled) return false;
+  if (state?.notifications?.pushSubscribed) return false;
+  const resolvedPerm =
+    permission !== null
+      ? permission
+      : typeof Notification !== 'undefined'
+      ? Notification.permission
+      : 'default';
+  if (resolvedPerm === 'granted' && state?.notifications?.pushSubscribed) return false;
+  return true;
+}
 
 export default function DashboardView({
   state,
@@ -44,13 +66,56 @@ export default function DashboardView({
   onResolveAllUnmarkedPresent,
   onOpenExtraModal,
   onJumpToCalendarDate,
+  onEnableNotifications = null,
+  onOpenNotificationSettings = null,
 }) {
   const [inspectedSubjectId, setInspectedSubjectId] = useState(null);
   const [courseFilter, setCourseFilter] = useState('All');
   const [briefExpandedMobile, setBriefExpandedMobile] = useState(false);
   const [comebackDismissed, setComebackDismissed] = useState(false);
+  const [notifPromoEnabling, setNotifPromoEnabling] = useState(false);
+  const [notifPromoDismissed, setNotifPromoDismissed] = useState(() => {
+    try {
+      return localStorage.getItem(NOTIFICATIONS_PROMO_KEY) === 'true';
+    } catch {
+      return false;
+    }
+  });
   const orbSectionRef = useRef(null);
   const mascotCtx = useMascot();
+
+  const dismissNotifPromo = useCallback(() => {
+    setNotifPromoDismissed(true);
+    try {
+      localStorage.setItem(NOTIFICATIONS_PROMO_KEY, 'true');
+    } catch {
+      // Ignore storage error
+    }
+  }, []);
+
+  const handleTurnOnReminders = useCallback(async () => {
+    if (isIosNonStandalone()) {
+      dismissNotifPromo();
+      onOpenNotificationSettings?.();
+      return;
+    }
+    if (!onEnableNotifications) {
+      onOpenNotificationSettings?.();
+      return;
+    }
+    setNotifPromoEnabling(true);
+    try {
+      const ok = await onEnableNotifications();
+      if (ok) dismissNotifPromo();
+    } finally {
+      setNotifPromoEnabling(false);
+    }
+  }, [dismissNotifPromo, onEnableNotifications, onOpenNotificationSettings]);
+
+  const showNotifPromo = shouldShowNotificationsPromo({
+    state,
+    dismissed: notifPromoDismissed,
+  });
 
   const todayIso = getTodayLocal();
   const todayInfo = getEffectiveDayInfo(todayIso, state);
@@ -328,6 +393,47 @@ export default function DashboardView({
               className="glass-jewel-olive min-h-[38px] px-4 py-1.5 rounded-full text-xs font-semibold cursor-pointer whitespace-nowrap"
             >
               {mascotCtx.companionId === 'boy' ? 'Switch to Her' : 'Switch to Him'}
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* One-Time Dismissible Daily Reminders Promo Card */}
+      {showNotifPromo && (
+        <div
+          data-testid="notifications-promo-card"
+          className="glass-liquid-card rounded-2xl px-4 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3 border border-[#3F4F24]/25"
+        >
+          <div className="flex items-start sm:items-center gap-3 min-w-0">
+            <div className="w-10 h-10 rounded-full bg-[#3F4F24]/12 text-[#3F4F24] flex items-center justify-center shrink-0">
+              <BellRing className="w-4 h-4" />
+            </div>
+            <div className="min-w-0">
+              <p className="font-display text-sm font-medium text-[#161A11]">
+                Daily Reminders Available
+              </p>
+              <p className="text-xs text-[#434A3C] leading-snug">
+                Get 2–3 smart pings around your timetable — pick Companion or Discreet lock-screen style anytime.
+              </p>
+            </div>
+          </div>
+
+          <div className="flex items-center gap-2 shrink-0 justify-end">
+            <button
+              type="button"
+              onClick={handleTurnOnReminders}
+              disabled={notifPromoEnabling}
+              className="glass-jewel-olive min-h-[38px] px-4 py-1.5 rounded-full text-xs font-semibold cursor-pointer whitespace-nowrap disabled:opacity-60"
+            >
+              {notifPromoEnabling ? 'Enabling…' : 'Turn On Reminders'}
+            </button>
+            <button
+              type="button"
+              onClick={dismissNotifPromo}
+              aria-label="Dismiss daily reminders announcement"
+              className="glass-liquid-pill min-h-[38px] px-3 py-1.5 rounded-full text-xs font-semibold text-[#434A3C] hover:text-[#161A11] cursor-pointer whitespace-nowrap"
+            >
+              Later
             </button>
           </div>
         </div>
