@@ -38,6 +38,7 @@ export function createInitialState() {
       onboardingCompleted: false,
       companionId: 'girl',
       hasSeenCompanionChoice: false,
+      enrollmentNumber: '',
     },
     studentProfile: {
       name: '',
@@ -48,6 +49,7 @@ export function createInitialState() {
       batch: null,
       isVnitS2027: false,
       electiveName: '',
+      enrollmentNumber: '',
       completed: false,
     },
     subjects: [],
@@ -61,6 +63,7 @@ export function createInitialState() {
       Sat: [],
     },
     logs: {},
+    officialBaselines: {},
     holidays: [],
     dayOverrides: {},
     calendarEvents: [],
@@ -84,6 +87,10 @@ export function createInitialState() {
       enabled: false,
       reminderTime: '18:30',
       lastNotifiedDate: null,
+      frequency: '2x',
+      lockScreenStyle: 'companion',
+      pushSubscribed: false,
+      lastCompletedDate: null,
     },
   };
 }
@@ -119,6 +126,11 @@ export function normalizeTrackerState(parsed) {
   }
   resolvedProfile.companionId = parsed.profile?.companionId === 'boy' ? 'boy' : 'girl';
   resolvedProfile.hasSeenCompanionChoice = Boolean(parsed.profile?.hasSeenCompanionChoice);
+  resolvedProfile.enrollmentNumber = String(
+    parsed.profile?.enrollmentNumber ?? parsed.studentProfile?.enrollmentNumber ?? ''
+  )
+    .trim()
+    .toUpperCase();
 
   const rawStudentProfile =
     parsed.studentProfile && typeof parsed.studentProfile === 'object'
@@ -136,6 +148,11 @@ export function normalizeTrackerState(parsed) {
         : null,
     isVnitS2027: Boolean(rawStudentProfile.isVnitS2027),
     electiveName: String(rawStudentProfile.electiveName ?? '').trim(),
+    enrollmentNumber: String(
+      rawStudentProfile.enrollmentNumber ?? parsed.profile?.enrollmentNumber ?? ''
+    )
+      .trim()
+      .toUpperCase(),
     completed: Boolean(rawStudentProfile.completed),
   };
   if (resolvedStudentProfile.name && !resolvedProfile.studentName) {
@@ -153,10 +170,24 @@ export function normalizeTrackerState(parsed) {
     profile: resolvedProfile,
     studentProfile: resolvedStudentProfile,
     timetable: normalizedTimetable,
-    notifications: { ...base.notifications, ...(parsed.notifications || {}) },
+    notifications: {
+      ...base.notifications,
+      ...(parsed.notifications || {}),
+      frequency: parsed.notifications?.frequency === '3x' ? '3x' : '2x',
+      lockScreenStyle:
+        parsed.notifications?.lockScreenStyle === 'discreet' ? 'discreet' : 'companion',
+      pushSubscribed: Boolean(parsed.notifications?.pushSubscribed),
+      lastCompletedDate: parsed.notifications?.lastCompletedDate || null,
+    },
     subjects: Array.isArray(parsed.subjects) ? parsed.subjects : base.subjects,
     timeSlots: resolvedTimeSlots,
     logs: normalizeLogsWithMetadata(parsed.logs).logs,
+    officialBaselines:
+      parsed.officialBaselines &&
+      typeof parsed.officialBaselines === 'object' &&
+      !Array.isArray(parsed.officialBaselines)
+        ? { ...parsed.officialBaselines }
+        : {},
     holidays: Array.isArray(parsed.holidays) ? parsed.holidays : [],
     dayOverrides:
       parsed.dayOverrides && typeof parsed.dayOverrides === 'object' && !Array.isArray(parsed.dayOverrides)

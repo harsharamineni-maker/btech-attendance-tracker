@@ -125,6 +125,14 @@ export function serializeLogsToFirestoreMap(logs) {
 /**
  * Build a full initial/replacement user document payload (serializing logs as nested Maps).
  */
+export function getSubjectComponentKey(subjectOrId) {
+  const raw =
+    typeof subjectOrId === 'string'
+      ? subjectOrId
+      : subjectOrId?.id || subjectOrId?.subjectId || '';
+  return sanitizeKeyToken(raw || 'unknown_subject');
+}
+
 export function buildFullUserFirestorePayload(trackerState, user) {
   return {
     profile: trackerState.profile,
@@ -133,6 +141,7 @@ export function buildFullUserFirestorePayload(trackerState, user) {
     timeSlots: trackerState.timeSlots,
     timetable: trackerState.timetable,
     logs: serializeLogsToFirestoreMap(trackerState.logs),
+    officialBaselines: trackerState.officialBaselines || {},
     holidays: trackerState.holidays || [],
     dayOverrides: trackerState.dayOverrides || {},
     calendarEvents: trackerState.calendarEvents || [],
@@ -388,4 +397,57 @@ export async function syncMascotBondDelta({
   }
 
   await safePatchUserDoc(userRef, patch, buildFallbackPayload);
+}
+
+/**
+ * Atomically persist or remove a single subject/component official baseline via FieldPath `updateDoc`.
+ */
+export async function syncOfficialBaseline({
+  db,
+  uid,
+  subjectKey,
+  baseline,
+  buildFallbackPayload = null,
+}) {
+  if (!db || !uid || !subjectKey) return;
+  const safeKey = sanitizeKeyToken(subjectKey);
+  const userRef = doc(db, 'users', uid);
+
+  await safePatchUserDoc(
+    userRef,
+    [
+      new FieldPath('officialBaselines', safeKey),
+      baseline ? baseline : deleteField(),
+      'lastSyncedAt',
+      serverTimestamp(),
+      'lastUpdated',
+      serverTimestamp(),
+    ],
+    buildFallbackPayload
+  );
+}
+
+/**
+ * Atomically update the user's single VNIT enrollmentNumber via dot-notation `updateDoc`.
+ */
+export async function syncEnrollmentNumber({
+  db,
+  uid,
+  enrollmentNumber,
+  buildFallbackPayload = null,
+}) {
+  if (!db || !uid) return;
+  const clean = String(enrollmentNumber ?? '').trim().toUpperCase();
+  const userRef = doc(db, 'users', uid);
+
+  await safePatchUserDoc(
+    userRef,
+    {
+      'profile.enrollmentNumber': clean,
+      'studentProfile.enrollmentNumber': clean,
+      lastSyncedAt: serverTimestamp(),
+      lastUpdated: serverTimestamp(),
+    },
+    buildFallbackPayload
+  );
 }

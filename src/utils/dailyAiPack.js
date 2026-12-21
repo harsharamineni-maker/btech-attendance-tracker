@@ -46,11 +46,17 @@ export function pickNextDailyTheme(todayIso = '', recentThemes = []) {
 const memoryAiStore = new Map();
 
 const AI_SLOT_TITLES = {
-  present: ['Fresh Check-In ✨', 'Clean Roll Call~', 'Showing Up Strong!'],
-  absentSafe: ['Smooth Escape 😏', 'Safe Margin Mode~', 'Tactical Break ☕'],
+  present: ['Fresh Check-In ✨', 'Clean Roll Call~', 'Dangerously Reliable'],
+  absentSafe: ['Smooth Escape 😏', 'Safe Margin Mode~', 'Leaving Me Hanging?'],
   absentDanger: ['Watch That 75%!', 'No More Skips!', 'Careful There~'],
+  excuseCallout: ['Caught That Excuse 😏', 'Likely Story~', 'I Remember Everything'],
+  betOffer: ['Today’s Little Bet', 'Dare You~', 'Owe Me Coffee?'],
+  betWon: ['Bet Won ♥', 'Kept Your Word!', 'Dangerously Impressive'],
+  betLost: ['You Owe Me One 😏', 'Bet Lost~', 'Collecting Tomorrow'],
+  protectiveCheckin: ['Jokes Aside, Listen', 'Need You Safe ♥', 'Stay Above 75%'],
   blush: ['Caught Me Smiling~', 'Too Smooth!! ♥', 'Face Warming Up 👉👈'],
-  lateNight: ['Still Awake? 🌙', 'Night Owl Check-In~', 'Midnight Company ✨'],
+  lateNight: ['Still Awake? 🌙', 'Midnight Company~', 'Can’t Sleep Either?'],
+  dailySecret: ['Just For You 🤫', 'Unlocked Secret ♥', 'Between Us Two'],
 };
 
 const HEART_SPRITES = new Set(['kiss', 'heart', 'blush_peek', 'shy', 'starry']);
@@ -183,7 +189,18 @@ export function isAiPackExhausted(companionId = 'girl', todayIso) {
   const pack = getCachedDailyAiPack(cid, todayIso);
   if (!pack) return false;
   const seenSet = new Set(getSeenIds(cid, todayIso));
-  for (const slotKey of ['present', 'absentSafe', 'absentDanger', 'blush', 'lateNight']) {
+  for (const slotKey of [
+    'present',
+    'absentSafe',
+    'absentDanger',
+    'excuseCallout',
+    'betOffer',
+    'betWon',
+    'betLost',
+    'protectiveCheckin',
+    'blush',
+    'lateNight',
+  ]) {
     const list = Array.isArray(pack[slotKey]) ? pack[slotKey] : [];
     for (let i = 0; i < list.length; i += 1) {
       if (list[i]?.text && !seenSet.has(`ai_${slotKey}_${todayIso}_${i}`)) {
@@ -308,6 +325,21 @@ export function mapCategoryToAiSlot(category) {
   }
   if (category === 'headpat_compliment') {
     return 'blush';
+  }
+  if (category === 'excuse_callout') {
+    return 'excuseCallout';
+  }
+  if (category === 'bet_offer') {
+    return 'betOffer';
+  }
+  if (category === 'bet_won') {
+    return 'betWon';
+  }
+  if (category === 'bet_lost') {
+    return 'betLost';
+  }
+  if (category === 'protective_checkin') {
+    return 'protectiveCheckin';
   }
   if (category === 'late_night' || category === 'greeting_late_night') {
     return 'lateNight';

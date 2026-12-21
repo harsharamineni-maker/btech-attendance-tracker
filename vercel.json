@@ -18,5 +18,19 @@
         }
       ]
     }
+  ],
+  "crons": [
+    {
+      "path": "/api/cron-notify?slot=morning",
+      "schedule": "15 2 * * 1-6"
+    },
+    {
+      "path": "/api/cron-notify?slot=midday",
+      "schedule": "45 7 * * 1-6"
+    },
+    {
+      "path": "/api/cron-notify?slot=evening",
+      "schedule": "0 15 * * 1-6"
+    }
   ]
 }

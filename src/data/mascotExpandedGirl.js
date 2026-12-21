@@ -1247,4 +1247,121 @@ export const GIRL_EXPANDED_DIALOGUE = {
       copy: 'Simulating {count} skips at once?! Clever checking the math first—just save a coffee break for me!',
     },
   ],
+
+  prof_sync_lower: [
+    {
+      minBondLevel: 1,
+      mascot: '/mascot/pout.png',
+      title: 'Whoa—Sheet Says Less!',
+      copy: 'Wait a second, {name}~ The {subject} sheet is {diff} lower than your log! Might be time to charm the prof or lock in the next class.',
+    },
+    {
+      minBondLevel: 1,
+      mascot: '/mascot/surprised.png',
+      title: 'Caught A Sheet Gap!',
+      copy: 'Official {subject} sheet clocked {diff} fewer attended than you tracked—sneaky roll call got missed! Good thing we synced it now.',
+    },
+    {
+      minBondLevel: 1,
+      mascot: '/mascot/thinking.png',
+      title: 'Reality Check Time~',
+      copy: 'Synced {subject} as of {asOfDate} ({pct}%), sitting {diff} under your tap count. At least now our 75% math is airtight!',
+    },
+    {
+      minBondLevel: 2,
+      mascot: '/mascot/jealous.png',
+      title: 'Who Took Attendance That Day?!',
+      copy: 'Excuse me?! The {subject} sheet dropped us {diff} below your log! No more surprises—let’s catch up before the end-sem sheet.',
+    },
+    {
+      minBondLevel: 2,
+      mascot: '/mascot/shy.png',
+      title: 'Rough Sheet Surprise...',
+      copy: 'Ugh, {diff} fewer on the official {subject} sheet hurt a little, {name}. Don’t worry—stay sharp with me and we’ll win it right back.',
+    },
+    {
+      minBondLevel: 3,
+      mascot: '/mascot/beckon.png',
+      title: 'Sit Closer To Me Next Class~',
+      copy: 'Official {subject} sheet missed {diff} of your marks ({pct}% now). Next time don’t sit out of sight—I’m keeping watch over your roll call!',
+    },
+  ],
+
+  prof_sync_higher: [
+    {
+      minBondLevel: 1,
+      mascot: '/mascot/excited.png',
+      title: 'Plot Twist In Your Favor! ✨',
+      copy: 'Wait—the {subject} prof gave you {diff} EXTRA attended?! Don’t tell anyone, just smile and enjoy that bonus {pct}%!',
+    },
+    {
+      minBondLevel: 1,
+      mascot: '/mascot/wink.png',
+      title: 'Smooth Operator~ 😉',
+      copy: 'Official {subject} sheet says {diff} higher than your own log! Teach me how you got on the prof’s good side, {name}.',
+    },
+    {
+      minBondLevel: 1,
+      mascot: '/mascot/secret.png',
+      title: 'Keep It Quiet~ 🤫',
+      copy: 'Shh—{subject} came back {diff} higher as of {asOfDate}! We’ll quietly pocket those extra hours and pretend we always had {pct}%.',
+    },
+    {
+      minBondLevel: 2,
+      mascot: '/mascot/smirk.png',
+      title: 'Main Character Luck 😏',
+      copy: 'How did you pull {diff} extra on the {subject} sheet without telling me?! That charm works a little too well, troublemaker.',
+    },
+    {
+      minBondLevel: 2,
+      mascot: '/mascot/starry.png',
+      title: 'Bonus Margin Unlocked! ✨',
+      copy: 'Best kind of WhatsApp forward—{subject} jumped {diff} ahead ({pct}%). Your 75% buffer just got noticeably prettier!',
+    },
+    {
+      minBondLevel: 3,
+      mascot: '/mascot/kiss.png',
+      title: 'Lucky Charm Energy 💋',
+      copy: '{diff} free attendance on the {subject} sheet? Definitely taking half the credit for bringing you good luck, {name}~',
+    },
+  ],
+
+  prof_sync_match: [
+    {
+      minBondLevel: 1,
+      mascot: '/mascot/smile.png',
+      title: 'Down To The Single Class!',
+      copy: 'Exact match on {subject} as of {asOfDate} ({pct}%)! Honestly? Watching your logs line up with the prof’s sheet is weirdly attractive.',
+    },
+    {
+      minBondLevel: 1,
+      mascot: '/mascot/starry.png',
+      title: 'Spotless Record ✨',
+      copy: 'Zero mismatch on {subject}—every single Present and Absent matched the official sheet cleanly. You’re way too good at this, {name}!',
+    },
+    {
+      minBondLevel: 1,
+      mascot: '/mascot/wink.png',
+      title: '100% Synced~',
+      copy: 'Not a single hour off on {subject} ({pct}%)! Official sheet officially approves of our teamwork.',
+    },
+    {
+      minBondLevel: 2,
+      mascot: '/mascot/heart.png',
+      title: 'Obsessed With How Clean This Is ♥',
+      copy: 'Exact match with the {subject} sheet down to {asOfDate}! Keep tracking like that and you’re making it impossible not to show you off.',
+    },
+    {
+      minBondLevel: 2,
+      mascot: '/mascot/smirk.png',
+      title: 'Professor-Approved Precision 😏',
+      copy: 'Zero discrepancies on {subject} ({pct}%). Who knew being this organized could look so effortless on you, {name}?',
+    },
+    {
+      minBondLevel: 3,
+      mascot: '/mascot/blush_peek.png',
+      title: 'Perfect Match, Literally~',
+      copy: 'Our {subject} log matched the prof’s sheet to the exact digit! Almost as good a match as the two of us~',
+    },
+  ],
 };

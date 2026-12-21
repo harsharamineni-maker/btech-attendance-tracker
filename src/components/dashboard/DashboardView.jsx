@@ -887,14 +887,14 @@ export default function DashboardView({
 
       {/* Subject-wise Tactile 3D Cards */}
       <section className="space-y-3">
-        <div className="flex items-center justify-between">
-          <div className="flex items-center gap-2">
-            <BookOpen className="w-4 h-4 text-[#4F5D2F]" />
-            <h2 className="font-display text-lg sm:text-xl font-semibold text-[#1F2418]">
+        <div className="flex items-center justify-between gap-2">
+          <div className="flex items-center gap-2 min-w-0">
+            <BookOpen className="w-4 h-4 text-[#4F5D2F] shrink-0" />
+            <h2 className="font-display text-lg sm:text-xl font-semibold text-[#1F2418] truncate">
               Course Attendance & {targetPct}% Eligibility
             </h2>
           </div>
-          <span className="text-xs text-[#5C6152] font-mono-num">
+          <span className="text-xs text-[#5C6152] font-mono-num shrink-0">
             {filteredSubjects.length}/{state.subjects.length}
           </span>
         </div>
@@ -924,13 +924,20 @@ export default function DashboardView({
                     key={tab.id}
                     type="button"
                     onClick={() => setCourseFilter(tab.id)}
-                    className={`shrink-0 min-h-[34px] px-3 py-1 rounded-full text-[11px] font-semibold border transition-all cursor-pointer whitespace-nowrap ${
+                    className={`relative shrink-0 min-h-[34px] px-3 py-1 rounded-full text-[11px] font-semibold border transition-colors cursor-pointer whitespace-nowrap active:scale-[0.955] ${
                       active
-                        ? 'glass-jewel-olive'
+                        ? 'border-transparent text-[#FCF9F2]'
                         : 'glass-liquid-pill text-[#3A4620] hover:border-[#4F5D2F]/55'
                     }`}
                   >
-                    {tab.label}
+                    {active && (
+                      <motion.span
+                        layoutId="course-filter-pill"
+                        transition={{ type: 'spring', stiffness: 420, damping: 28, mass: 0.85 }}
+                        className="glass-jewel-olive absolute inset-0 rounded-full"
+                      />
+                    )}
+                    <span className="relative z-10">{tab.label}</span>
                   </button>
                 );
               })}

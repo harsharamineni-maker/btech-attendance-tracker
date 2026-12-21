@@ -1330,6 +1330,9 @@ export const MASCOT_DIALOGUE_BANK_BOY = {
   welcome_back: BOY_EXPANDED_DIALOGUE.welcome_back,
   companion_switch_tease: BOY_EXPANDED_DIALOGUE.companion_switch_tease,
   whatif_heist: BOY_EXPANDED_DIALOGUE.whatif_heist,
+  prof_sync_lower: BOY_EXPANDED_DIALOGUE.prof_sync_lower,
+  prof_sync_higher: BOY_EXPANDED_DIALOGUE.prof_sync_higher,
+  prof_sync_match: BOY_EXPANDED_DIALOGUE.prof_sync_match,
 };
 
 export { DAILY_SECRETS_BOY };

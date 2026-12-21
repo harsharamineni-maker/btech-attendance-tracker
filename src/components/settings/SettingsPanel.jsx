@@ -10,6 +10,7 @@ import {
   Cloud,
   Database,
   Download,
+  FileSpreadsheet,
   FileUp,
   Gauge,
   GraduationCap,
@@ -46,6 +47,17 @@ import {
   getTodayLocal,
 } from '../../utils/dateUtils';
 import { validateImportedState } from '../../utils/storage';
+import { getBaselineKey } from '../../utils/attendanceMath';
+import {
+  buildPushMetadata,
+  getVapidPublicKey,
+  isIosNonStandalone,
+  isPushSupported,
+  sendTestPushNotification,
+  subscribeToPush,
+  syncPushSubscription,
+  unsubscribeFromPush,
+} from '../../utils/pushNotifications';
 import {
   buildVnitSchedule,
   getBatchOptionsForBranch,
@@ -93,6 +105,9 @@ export default function SettingsPanel({
   onShowToast,
   onTestReminder,
   onReplayTour = null,
+  onOpenProfSync = null,
+  onSaveEnrollmentNumber = null,
+  onClearBaseline = null,
 }) {
   const fileInputRef = useRef(null);
   const savedTimerRef = useRef(null);
@@ -112,6 +127,9 @@ export default function SettingsPanel({
   );
   const [spYear, setSpYear] = useState(() => state.studentProfile?.year || '');
   const [spCollege, setSpCollege] = useState(() => state.studentProfile?.college || '');
+  const [spEnrollment, setSpEnrollment] = useState(
+    () => state.profile?.enrollmentNumber || state.studentProfile?.enrollmentNumber || ''
+  );
 
   // VNIT S2027 Switcher state
   const isVnitFirstYearUser = Boolean(
@@ -160,6 +178,9 @@ export default function SettingsPanel({
     setSpBranch(state.studentProfile?.branch || state.profile?.branch || '');
     setSpYear(state.studentProfile?.year || '');
     setSpCollege(state.studentProfile?.college || '');
+    setSpEnrollment(
+      state.profile?.enrollmentNumber || state.studentProfile?.enrollmentNumber || ''
+    );
     if (getBranchMeta(state.studentProfile?.branch)) {
       setVnitEditBranch(state.studentProfile.branch);
     }
@@ -174,6 +195,8 @@ export default function SettingsPanel({
     state.studentProfile?.college,
     state.studentProfile?.batch,
     state.studentProfile?.electiveName,
+    state.studentProfile?.enrollmentNumber,
+    state.profile?.enrollmentNumber,
     state.profile?.studentName,
     state.profile?.branch,
     user?.displayName,
@@ -213,12 +236,14 @@ export default function SettingsPanel({
     const cleanBranch = spBranch.trim();
     const cleanYear = spYear.trim();
     const cleanCollege = spCollege.trim();
+    const cleanEnrollment = spEnrollment.trim().toUpperCase();
     onUpdateState((prev) => ({
       ...prev,
       profile: {
         ...prev.profile,
         studentName: cleanName || prev.profile.studentName,
         branch: cleanBranch || prev.profile.branch,
+        enrollmentNumber: cleanEnrollment,
       },
       studentProfile: {
         ...(prev.studentProfile || {}),
@@ -226,12 +251,14 @@ export default function SettingsPanel({
         branch: cleanBranch,
         year: cleanYear,
         college: cleanCollege,
+        enrollmentNumber: cleanEnrollment,
         completed: Boolean(
           prev.studentProfile?.completed ||
             (cleanName && cleanBranch && cleanYear && cleanCollege)
         ),
       },
     }));
+    onSaveEnrollmentNumber?.(cleanEnrollment);
     setEditingProfile(false);
     setProfileSavedFlash(true);
     if (savedTimerRef.current) clearTimeout(savedTimerRef.current);
@@ -246,6 +273,9 @@ export default function SettingsPanel({
     setSpBranch(state.studentProfile?.branch || state.profile?.branch || '');
     setSpYear(state.studentProfile?.year || '');
     setSpCollege(state.studentProfile?.college || '');
+    setSpEnrollment(
+      state.profile?.enrollmentNumber || state.studentProfile?.enrollmentNumber || ''
+    );
     setEditingProfile(false);
   };
 
@@ -294,11 +324,70 @@ export default function SettingsPanel({
 
   const handleToggleNotifications = async () => {
     if (state.notifications.enabled) {
+      await unsubscribeFromPush();
+      if (user?.uid) {
+        syncPushSubscription({
+          uid: user.uid,
+          action: 'delete',
+        }).catch(() => {});
+      }
       onUpdateState((prev) => ({
         ...prev,
-        notifications: { ...prev.notifications, enabled: false },
+        notifications: { ...prev.notifications, enabled: false, pushSubscribed: false },
       }));
-      onShowToast?.('Daily reminder paused.');
+      onShowToast?.('Daily notifications paused.');
+      return;
+    }
+
+    if (isIosNonStandalone()) {
+      onShowToast?.(
+        'On iPhone, tap Share -> Add to Home Screen first to enable push notifications.',
+        'info'
+      );
+      return;
+    }
+
+    if (!isPushSupported() && typeof window !== 'undefined' && !('Notification' in window)) {
+      onShowToast?.('Push notifications are not supported in this browser.', 'error');
+      return;
+    }
+
+    const subRes = await subscribeToPush();
+    if (subRes.ok && subRes.subscription) {
+      if (user?.uid) {
+        const meta = buildPushMetadata({
+          state: {
+            ...state,
+            notifications: { ...state.notifications, enabled: true },
+          },
+          user,
+        });
+        syncPushSubscription({
+          uid: user.uid,
+          subscription: subRes.subscription,
+          metadata: meta,
+          action: 'upsert',
+        }).catch(() => {});
+      }
+      onUpdateState((prev) => ({
+        ...prev,
+        notifications: { ...prev.notifications, enabled: true, pushSubscribed: true },
+      }));
+      onShowToast?.('Daily push notifications enabled!');
+      return;
+    }
+
+    if (subRes.reason === 'permission_denied') {
+      onShowToast?.('Notification permission denied in browser settings.', 'error');
+      return;
+    }
+
+    if (subRes.reason === 'missing_vapid') {
+      onUpdateState((prev) => ({
+        ...prev,
+        notifications: { ...prev.notifications, enabled: true, pushSubscribed: false },
+      }));
+      onShowToast?.('Preferences saved. Add VITE_VAPID_PUBLIC_KEY to enable background push.');
       return;
     }
 
@@ -437,6 +526,12 @@ export default function SettingsPanel({
     metadataPills.push(
       `${state.studentProfile.section} · P${state.studentProfile.batch}/T${state.studentProfile.batch}`
     );
+  }
+  const savedEnrollmentDisplay = String(
+    state.profile?.enrollmentNumber || state.studentProfile?.enrollmentNumber || ''
+  ).trim();
+  if (savedEnrollmentDisplay) {
+    metadataPills.push(savedEnrollmentDisplay);
   }
 
   const companionId = mascotCtx?.companionId || 'girl';
@@ -583,6 +678,22 @@ export default function SettingsPanel({
                     className="w-full min-h-[42px] px-3 py-2 rounded-xl glass-liquid-inset border border-black/[0.08] dark:border-white/[0.12] text-sm text-[#161A11] dark:text-[#F2ECE0] focus:outline-none focus:border-[#3F4F24] dark:focus:border-[#8FB359]"
                   />
                 </div>
+                <div className="sm:col-span-2">
+                  <label className="block text-[11px] font-semibold uppercase tracking-wider text-[#4A5042] dark:text-[#A5AE98] mb-1">
+                    Enrollment Number
+                  </label>
+                  <input
+                    type="text"
+                    value={spEnrollment}
+                    onChange={(e) => setSpEnrollment(e.target.value.toUpperCase())}
+                    placeholder="BT26CSE061"
+                    autoCapitalize="characters"
+                    className="w-full min-h-[42px] px-3 py-2 rounded-xl glass-liquid-inset border border-black/[0.08] dark:border-white/[0.12] font-mono-num text-sm text-[#161A11] dark:text-[#F2ECE0] focus:outline-none focus:border-[#3F4F24] dark:focus:border-[#8FB359]"
+                  />
+                  <p className="text-[11px] text-[#4A5042]/75 dark:text-[#A5AE98]/75 mt-1">
+                    Used to match your row in WhatsApp professor attendance sheets (full ID or branch-wise 3-digit roll).
+                  </p>
+                </div>
               </div>
 
               <div className="flex items-center justify-end gap-2 pt-1">
@@ -604,6 +715,93 @@ export default function SettingsPanel({
           )}
         </div>
       </section>
+
+      {/* SECTION 1B: OFFICIAL ATTENDANCE SYNC (Single Clean Home) */}
+      {onOpenProfSync && (
+        <section aria-label="Sync Prof Attendance Sheet">
+          <p className="text-[11px] font-semibold uppercase tracking-[0.12em] text-[#4A5042]/70 dark:text-[#A5AE98]/70 px-1 mb-2">
+            Official Attendance Sheets
+          </p>
+
+          <div className="glass-liquid-card rounded-2xl border border-black/[0.06] dark:border-white/[0.10] overflow-hidden divide-y divide-black/[0.06] dark:divide-white/[0.08]">
+            <button
+              type="button"
+              onClick={() => onOpenProfSync(null)}
+              className="w-full min-h-[56px] px-4 py-3 flex items-center justify-between gap-3 text-left hover:bg-black/[0.02] dark:hover:bg-white/[0.03] transition-colors cursor-pointer"
+            >
+              <div className="flex items-center gap-3 min-w-0">
+                <span className="w-8 h-8 rounded-xl bg-[#3F4F24]/12 dark:bg-[#8FB359]/18 text-[#3F4F24] dark:text-[#9AC062] flex items-center justify-center shrink-0">
+                  <FileSpreadsheet className="w-4 h-4" />
+                </span>
+                <div className="min-w-0">
+                  <p className="text-sm font-semibold text-[#161A11] dark:text-[#F2ECE0] truncate">
+                    Sync Prof Attendance Sheet
+                  </p>
+                  <p className="text-[11px] text-[#4A5042]/75 dark:text-[#A5AE98]/80 truncate">
+                    Excel, CSV (offline), PDF or photo baseline sync
+                  </p>
+                </div>
+              </div>
+              <ChevronRight className="w-4 h-4 text-[#4A5042]/60 dark:text-[#A5AE98]/60 shrink-0" />
+            </button>
+
+            {(() => {
+              const baselines = state.officialBaselines || {};
+              const activeEntries = (state.subjects || [])
+                .map((sub) => {
+                  const key = getBaselineKey(sub);
+                  const b = baselines[key] || baselines[sub.id] || null;
+                  return b && b.asOfDate ? { sub, baseline: b } : null;
+                })
+                .filter(Boolean);
+              if (activeEntries.length === 0) return null;
+              return (
+                <div className="px-4 py-3 space-y-2 bg-black/[0.015] dark:bg-white/[0.02]">
+                  <p className="text-[10px] font-semibold uppercase tracking-[0.12em] text-[#4A5042]/70 dark:text-[#A5AE98]/70">
+                    Active Official Baselines ({activeEntries.length})
+                  </p>
+                  <div className="space-y-1.5">
+                    {activeEntries.map(({ sub, baseline }) => (
+                      <div
+                        key={sub.id}
+                        className="flex items-center justify-between gap-2 px-3 py-2 rounded-xl glass-liquid-inset text-xs"
+                      >
+                        <button
+                          type="button"
+                          onClick={() => onOpenProfSync(sub)}
+                          className="min-w-0 flex-1 text-left hover:underline cursor-pointer"
+                          title="Tap to update this baseline"
+                        >
+                          <span className="font-mono-num font-semibold text-[#161A11] dark:text-[#F2ECE0]">
+                            {sub.code}
+                          </span>
+                          <span className="text-[#4A5042] dark:text-[#A5AE98]">
+                            {' '}
+                            · {sub.type === 'Lab' ? 'Lab' : sub.type === 'Tutorial' ? 'Tut' : 'Lec'}
+                          </span>
+                          <span className="block text-[11px] text-[#4A5042]/80 dark:text-[#A5AE98]/85 font-mono-num truncate">
+                            {baseline.attended}/{baseline.held} · {formatPrettyDate(baseline.asOfDate)}
+                          </span>
+                        </button>
+                        {onClearBaseline && (
+                          <button
+                            type="button"
+                            onClick={() => onClearBaseline(sub)}
+                            className="glass-liquid-pill px-2.5 py-1 rounded-full text-[11px] font-semibold text-[#AE422B] dark:text-[#E57A6E] inline-flex items-center gap-1 hover:border-[#AE422B]/50 cursor-pointer shrink-0"
+                          >
+                            <Trash2 className="w-3 h-3" />
+                            <span>Remove Baseline</span>
+                          </button>
+                        )}
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              );
+            })()}
+          </div>
+        </section>
+      )}
 
       {/* SECTION 2: PREFERENCES (Slim Grouped iOS Card) */}
       <section aria-label="Preferences">
@@ -739,6 +937,156 @@ export default function SettingsPanel({
               />
             </div>
           )}
+        </div>
+      </section>
+
+      {/* SECTION 2B: DAILY REMINDERS (Standard Web Push VAPID) */}
+      <section aria-label="Daily Reminders">
+        <p className="text-[11px] font-semibold uppercase tracking-[0.12em] text-[#4A5042]/70 dark:text-[#A5AE98]/70 px-1 mb-2">
+          Daily Reminders
+        </p>
+
+        <div className="glass-liquid-card rounded-2xl border border-black/[0.06] dark:border-white/[0.10] overflow-hidden divide-y divide-black/[0.06] dark:divide-white/[0.08]">
+          {/* Master Toggle */}
+          <div className="min-h-[56px] px-4 py-3 flex items-center justify-between gap-3">
+            <div className="flex items-center gap-2.5 min-w-0">
+              <span className="w-7 h-7 rounded-lg bg-[#3F4F24]/12 dark:bg-[#8FB359]/18 text-[#3F4F24] dark:text-[#9AC062] flex items-center justify-center shrink-0">
+                <BellRing className="w-3.5 h-3.5" />
+              </span>
+              <div className="min-w-0">
+                <p className="text-sm font-medium text-[#161A11] dark:text-[#F2ECE0] truncate">
+                  Enable Daily Notifications
+                </p>
+                <p className="text-[11px] text-[#4A5042]/75 dark:text-[#A5AE98]/80 truncate">
+                  {isIosNonStandalone()
+                    ? 'Add to Home Screen on iPhone first'
+                    : state.notifications.enabled
+                    ? `${state.notifications.frequency === '3x' ? '3x' : '2x'} / day · ${
+                        state.notifications.lockScreenStyle === 'discreet' ? 'Discreet' : 'Companion'
+                      }`
+                    : 'Off · Max 2–3 smart nudges/day'}
+                </p>
+              </div>
+            </div>
+            <IosSwitch
+              checked={Boolean(state.notifications.enabled)}
+              label="Enable Daily Notifications"
+              onChange={handleToggleNotifications}
+            />
+          </div>
+
+          {/* iOS Non-Standalone Helper Tip */}
+          {isIosNonStandalone() && (
+            <div className="px-4 py-2.5 bg-[#B5741A]/10 dark:bg-[#E2A84B]/12 text-[11px] text-[#6B430C] dark:text-[#F3CA7E]">
+              On iPhone, tap Share -&gt; Add to Home Screen first to enable push notifications.
+            </div>
+          )}
+
+          {/* Frequency Picker (2x vs 3x per day) */}
+          <div className="min-h-[52px] px-4 py-3 flex items-center justify-between gap-2.5">
+            <span className="text-xs font-medium text-[#161A11] dark:text-[#F2ECE0]">
+              Frequency
+            </span>
+            <div className="inline-flex items-center rounded-full bg-black/[0.045] dark:bg-white/[0.08] p-0.5 shrink-0">
+              {[
+                { id: '2x', label: '2x / day' },
+                { id: '3x', label: '3x / day' },
+              ].map((opt) => {
+                const active = (state.notifications.frequency === '3x' ? '3x' : '2x') === opt.id;
+                return (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    onClick={() =>
+                      onUpdateState((prev) => ({
+                        ...prev,
+                        notifications: { ...prev.notifications, frequency: opt.id },
+                      }))
+                    }
+                    className={`px-3 py-1 rounded-full text-[11px] font-semibold transition-all cursor-pointer ${
+                      active
+                        ? 'glass-jewel-olive'
+                        : 'text-[#4A5042] dark:text-[#A5AE98] hover:text-[#161A11] dark:hover:text-[#F2ECE0]'
+                    }`}
+                  >
+                    {opt.label}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          {/* Lock-Screen Style Toggle (Companion vs Discreet) */}
+          <div className="min-h-[52px] px-4 py-3 flex items-center justify-between gap-2.5">
+            <div className="min-w-0">
+              <p className="text-xs font-medium text-[#161A11] dark:text-[#F2ECE0]">
+                Lock-Screen Style
+              </p>
+              <p className="text-[10px] text-[#4A5042]/75 dark:text-[#A5AE98]/75 truncate">
+                {state.notifications.lockScreenStyle === 'discreet'
+                  ? 'Neutral text for privacy'
+                  : 'Uses your active companion voice'}
+              </p>
+            </div>
+            <div className="inline-flex items-center rounded-full bg-black/[0.045] dark:bg-white/[0.08] p-0.5 shrink-0">
+              {[
+                { id: 'companion', label: 'Companion' },
+                { id: 'discreet', label: 'Discreet' },
+              ].map((opt) => {
+                const active =
+                  (state.notifications.lockScreenStyle === 'discreet' ? 'discreet' : 'companion') ===
+                  opt.id;
+                return (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    onClick={() =>
+                      onUpdateState((prev) => ({
+                        ...prev,
+                        notifications: { ...prev.notifications, lockScreenStyle: opt.id },
+                      }))
+                    }
+                    className={`px-3 py-1 rounded-full text-[11px] font-semibold transition-all cursor-pointer ${
+                      active
+                        ? 'glass-jewel-olive'
+                        : 'text-[#4A5042] dark:text-[#A5AE98] hover:text-[#161A11] dark:hover:text-[#F2ECE0]'
+                    }`}
+                  >
+                    {opt.label}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          {/* Send Test Notification */}
+          <div className="px-4 py-3 flex items-center justify-between gap-3">
+            <p className="text-[11px] text-[#4A5042]/75 dark:text-[#A5AE98]/80 truncate">
+              {getVapidPublicKey()
+                ? 'Morning · 7:45 AM · Evening · 8:30 PM IST'
+                : 'Local preview ready (set VAPID keys for cron)'}
+            </p>
+            <button
+              type="button"
+              onClick={async () => {
+                const res = await sendTestPushNotification({ uid: user?.uid, state, user });
+                if (res.ok) {
+                  onShowToast?.(
+                    res.mode === 'server'
+                      ? 'Test push notification sent!'
+                      : 'Test notification triggered!'
+                  );
+                } else if (res.reason === 'permission_denied') {
+                  onShowToast?.('Allow notifications in browser settings first.', 'error');
+                } else {
+                  onTestReminder?.();
+                }
+              }}
+              className="glass-liquid-pill px-3 py-1.5 rounded-full text-[11px] font-semibold text-[#3F4F24] dark:text-[#9AC062] shrink-0 cursor-pointer"
+            >
+              Send Test Notification
+            </button>
+          </div>
         </div>
       </section>
 

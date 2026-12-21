@@ -4,6 +4,7 @@ import { Check, X, ShieldAlert, Compass, RotateCcw } from 'lucide-react';
 import TiltCard from '../ui/TiltCard';
 import ComponentTypeBadge from '../ui/ComponentTypeBadge';
 import { STATUS_COLORS } from '../../utils/attendanceMath';
+import { formatPrettyDate } from '../../utils/dateUtils';
 import { useMascot } from '../../context/MascotContext';
 
 function SubjectCard({
@@ -63,7 +64,7 @@ function SubjectCard({
   return (
     <TiltCard
       data-tour={isFirstCard ? 'subject-ledger-card' : undefined}
-      className={`rounded-[20px] sm:rounded-[22px] p-4 sm:p-5 flex flex-col justify-between gap-3 sm:gap-4 ${
+      className={`rounded-[26px] sm:rounded-[28px] p-4 sm:p-5 flex flex-col justify-between gap-3 sm:gap-4 ${
         isInspected ? 'ring-2 ring-[#3F4F24]/55' : ''
       }`}
     >
@@ -135,7 +136,7 @@ function SubjectCard({
           key={adviceText}
           initial={{ opacity: 0.7 }}
           animate={{ opacity: 1 }}
-          className={`rounded-xl px-3 py-2 border text-xs font-medium flex items-start gap-2 ${statusMeta.badgeBg}`}
+          className={`rounded-2xl px-3 py-2 border text-xs font-medium flex items-start gap-2 ${statusMeta.badgeBg}`}
         >
           {stats.status === 'danger' && (
             <ShieldAlert className="w-4 h-4 shrink-0 mt-0.5" />
@@ -150,7 +151,7 @@ function SubjectCard({
 
       {/* Semester Forecast Strip: Remaining Till End-Sem & Total Semester Sessions (Tier 3 inset) */}
       {typeof stats.totalSemesterSessions === 'number' && stats.totalSemesterSessions > 0 && (
-        <div className="glass-liquid-inset rounded-xl px-3 py-2.5 space-y-2">
+        <div className="glass-liquid-inset rounded-2xl px-3 py-2.5 space-y-2">
           <div className="grid grid-cols-3 gap-2 text-center sm:text-left">
             <div className="min-w-0">
               <p className="text-[10px] uppercase tracking-wider text-[#5C6152]">Remaining</p>
@@ -202,9 +203,19 @@ function SubjectCard({
         </div>
       )}
 
+      {/* Minimal Official Baseline Tag (update/remove in Settings) */}
+      {stats.officialBaseline?.asOfDate && (
+        <p
+          className="text-[11px] font-medium text-[#3F4F24]/85 dark:text-[#9AC062]/90 px-0.5 truncate"
+          title={`Official baseline: ${stats.officialBaseline.attended}/${stats.officialBaseline.held}. Update or remove in Settings.`}
+        >
+          Official: {formatPrettyDate(stats.officialBaseline.asOfDate)}
+        </p>
+      )}
+
       {/* Quick Micro Log + Inspect in 3D */}
       <div className="pt-2 border-t border-[#E4DAC7]/75 flex items-center justify-between gap-2">
-        <div className="flex items-center gap-1.5 shrink-0">
+        <div className="flex items-center gap-1.5 shrink-0 flex-wrap">
           {onInspect3D ? (
             <motion.button
               type="button"

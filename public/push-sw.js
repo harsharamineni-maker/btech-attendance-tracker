@@ -1,0 +1,68 @@
+/**
+ * public/push-sw.js
+ *
+ * Lightweight Standard Web Push (VAPID) handler imported by Workbox generateSW.
+ * Keeps offline precaching untouched while handling background push & click events.
+ */
+
+self.addEventListener('push', (event) => {
+  let payload = {};
+  try {
+    if (event.data) {
+      payload = event.data.json();
+    }
+  } catch {
+    try {
+      payload = { body: event.data?.text() || '' };
+    } catch {
+      payload = {};
+    }
+  }
+
+  const title = payload.title || 'Bunkly';
+  const body = payload.body || "Time for a quick check-in on today's classes.";
+  const icon = payload.icon || '/icon-192.png';
+  const badge = payload.badge || '/icon-192.png';
+  const tag = payload.tag || 'bunkly-daily-reminder';
+  const url = payload.url || '/';
+
+  event.waitUntil(
+    self.registration.showNotification(title, {
+      body,
+      icon,
+      badge,
+      tag,
+      renotify: true,
+      data: { url },
+    })
+  );
+});
+
+self.addEventListener('notificationclick', (event) => {
+  event.notification.close();
+  const targetUrl = event.notification?.data?.url || '/';
+
+  event.waitUntil(
+    self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then((windowClients) => {
+      for (const client of windowClients) {
+        if ('focus' in client) {
+          try {
+            const clientUrl = new URL(client.url);
+            if (clientUrl.origin === self.location.origin) {
+              if (clientUrl.pathname !== targetUrl && 'navigate' in client) {
+                client.navigate(targetUrl).catch(() => {});
+              }
+              return client.focus();
+            }
+          } catch {
+            return client.focus();
+          }
+        }
+      }
+      if (self.clients.openWindow) {
+        return self.clients.openWindow(targetUrl);
+      }
+      return undefined;
+    })
+  );
+});

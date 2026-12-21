@@ -64,6 +64,9 @@ function localVisionApiPlugin(mode) {
         '/api/parse-calendar': '/api/parse-calendar.js',
         '/api/mascot-daily': '/api/mascot-daily.js',
         '/api/mascot-chat': '/api/mascot-chat.js',
+        '/api/parse-prof-sheet': '/api/parse-prof-sheet.js',
+        '/api/push-subscribe': '/api/push-subscribe.js',
+        '/api/cron-notify': '/api/cron-notify.js',
       };
 
       server.middlewares.use(async (req, res, next) => {
@@ -165,6 +168,7 @@ export default defineConfig(({ mode }) => ({
         ],
       },
       workbox: {
+        importScripts: ['/push-sw.js'],
         globPatterns: ['**/*.{js,css,html,ico,png,svg,webp,woff2}'],
         globIgnores: ['**/mascot/**/sheet*.*', '**/mascot/sheet*.*', '**/reference/**', '**/logo.png'],
         maximumFileSizeToCacheInBytes: 5 * 1024 * 1024,

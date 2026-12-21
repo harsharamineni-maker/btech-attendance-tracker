@@ -8,6 +8,32 @@ import { getEffectiveDayInfo } from './scheduleEngine.js';
 
 export const EPSILON = 1e-9;
 
+export function getBaselineKey(subjectOrId) {
+  const raw =
+    typeof subjectOrId === 'string'
+      ? subjectOrId
+      : subjectOrId?.id ||
+        `${subjectOrId?.code || 'sub'}_${subjectOrId?.type || 'Lecture'}`;
+  return String(raw).trim().replace(/[~*/[\].]/g, '_');
+}
+
+function normalizeActiveBaseline(raw) {
+  if (!raw || typeof raw !== 'object') return null;
+  const asOfDate = String(raw.asOfDate || '').trim();
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(asOfDate)) return null;
+  const held = Number(raw.held);
+  const attended = Number(raw.attended);
+  if (!Number.isFinite(held) || !Number.isFinite(attended) || held < 0 || attended < 0) {
+    return null;
+  }
+  return {
+    ...raw,
+    attended: Math.min(Math.round(attended), Math.round(held)),
+    held: Math.round(held),
+    asOfDate,
+  };
+}
+
 export const STATUS_COLORS = {
   safe: {
     hex: '#3F4F24',
@@ -70,10 +96,12 @@ export function getEntryWeight(ttEntry, subject) {
   return Math.max(1, Number(subject.weight) || 1);
 }
 
-function createEmptyAccumulator(subject, effectiveStart) {
+function createEmptyAccumulator(subject, effectiveStart, officialBaseline = null) {
   return {
     subject,
     effectiveStart,
+    officialBaseline,
+    baselineAsOfDate: officialBaseline?.asOfDate || null,
     conductedHours: 0,
     conductedSessions: 0,
     attendedHours: 0,
@@ -93,8 +121,13 @@ function finalizeSubjectForecast(subject, acc, profile = {}, overrides = null) {
   const p = targetPct / 100;
   const sessionWeight = Math.max(1, Number(subject.weight) || 1);
 
-  const initialAttended = Number(subject.initialAttended) || 0;
-  const initialTotal = Number(subject.initialTotal) || 0;
+  const officialBaseline = acc.officialBaseline || null;
+  const initialAttended = officialBaseline
+    ? Math.max(0, Number(officialBaseline.attended) || 0)
+    : Number(subject.initialAttended) || 0;
+  const initialTotal = officialBaseline
+    ? Math.max(0, Number(officialBaseline.held) || 0)
+    : Number(subject.initialTotal) || 0;
   const initialSessions =
     initialTotal > 0 ? Math.max(1, Math.round(initialTotal / sessionWeight)) : 0;
 
@@ -234,6 +267,7 @@ function finalizeSubjectForecast(subject, acc, profile = {}, overrides = null) {
     endSemSkipsLeftSessions,
     maxPossibleFinalPercent,
     isRecoveryImpossible,
+    officialBaseline,
   };
 }
 
@@ -254,6 +288,7 @@ export function buildSemesterForecastMap(
   const timetable = state.timetable || {};
   const holidays = state.holidays || [];
   const dayOverrides = state.dayOverrides || {};
+  const officialBaselines = state.officialBaselines || {};
 
   const odCountsAsPresent = profile.odCountsAsPresent !== false;
   const semesterStart = profile.semesterStart || todayIso;
@@ -264,11 +299,18 @@ export function buildSemesterForecastMap(
   let minEffectiveStart = '';
 
   subjects.forEach((subject) => {
+    const baseKey = getBaselineKey(subject);
+    const officialBaseline = normalizeActiveBaseline(
+      officialBaselines?.[baseKey] ?? officialBaselines?.[subject.id] ?? null
+    );
     const hasInitialCounts =
       (Number(subject.initialTotal) || 0) > 0 || (Number(subject.initialAttended) || 0) > 0;
-    const effectiveStart =
-      hasInitialCounts && trackingStart > semesterStart ? trackingStart : semesterStart;
-    accById.set(subject.id, createEmptyAccumulator(subject, effectiveStart));
+    const effectiveStart = officialBaseline
+      ? addDays(officialBaseline.asOfDate, 1)
+      : hasInitialCounts && trackingStart > semesterStart
+      ? trackingStart
+      : semesterStart;
+    accById.set(subject.id, createEmptyAccumulator(subject, effectiveStart, officialBaseline));
     if (!minEffectiveStart || (effectiveStart && effectiveStart < minEffectiveStart)) {
       minEffectiveStart = effectiveStart;
     }
@@ -345,6 +387,7 @@ export function buildSemesterForecastMap(
       if (!entry?.isExtra) continue;
       const acc = accById.get(entry.subjectId);
       if (!acc) continue;
+      if (acc.baselineAsOfDate && dateKey <= acc.baselineAsOfDate) continue;
 
       const sessionWeight = Math.max(1, Number(acc.subject.weight) || 1);
       const ew = Number(entry.weight ?? sessionWeight) || sessionWeight;
@@ -413,14 +456,114 @@ export function calculateSubjectStats(
   timetable = {},
   holidays = [],
   todayIso = getTodayLocal(),
-  dayOverrides = {}
+  dayOverrides = {},
+  officialBaselines = {}
 ) {
   return getSubjectSemesterForecast(
     subject,
-    { profile, logs, timetable, holidays, dayOverrides },
+    { profile, logs, timetable, holidays, dayOverrides, officialBaselines },
     todayIso,
     overrides
   );
+}
+
+/**
+ * Sum Bunkly's tracked attendance counts strictly up to and including `asOfDate`
+ * (using initialAttended/initialTotal + logs <= asOfDate, ignoring cancelled and uncounted OD).
+ * Used to compare an uploaded professor sheet against the student's own log.
+ */
+export function getBunklyCountsUpToDate(subject, state = {}, asOfDate) {
+  if (!subject || !asOfDate || !/^\d{4}-\d{2}-\d{2}$/.test(asOfDate)) {
+    return { attended: 0, held: 0, percentage: null };
+  }
+  const profile = state.profile || {};
+  const logs = state.logs || {};
+  const timetable = state.timetable || {};
+  const holidays = state.holidays || [];
+  const dayOverrides = state.dayOverrides || {};
+  const odCountsAsPresent = profile.odCountsAsPresent !== false;
+  const sessionWeight = Math.max(1, Number(subject.weight) || 1);
+
+  const initialAttended = Number(subject.initialAttended) || 0;
+  const initialTotal = Number(subject.initialTotal) || 0;
+  const hasInitialCounts = initialTotal > 0 || initialAttended > 0;
+  const semStart = profile.semesterStart || '';
+  const trackStart = profile.trackingStartDate || semStart;
+  const effectiveStart =
+    hasInitialCounts && semStart && trackStart > semStart ? trackStart : semStart;
+
+  let attended = initialAttended;
+  let held = initialTotal;
+
+  // Scheduled slots up to asOfDate (using effective weekday / holidays / overrides)
+  const loggedSchedKeys = new Set();
+  const scanStart =
+    effectiveStart && effectiveStart <= asOfDate
+      ? effectiveStart
+      : Object.keys(logs)
+          .filter((d) => /^\d{4}-\d{2}-\d{2}$/.test(d) && d <= asOfDate)
+          .sort()[0] || '';
+
+  if (scanStart && scanStart <= asOfDate) {
+    const dates = eachDateInRange(scanStart, asOfDate, 450);
+    for (let i = 0; i < dates.length; i += 1) {
+      const d = dates[i];
+      if (effectiveStart && d < effectiveStart) continue;
+      const dayLogs = Array.isArray(logs[d]) ? logs[d] : [];
+      if (dayLogs.length === 0) continue;
+      const dayInfo = getEffectiveDayInfo(d, {
+        profile,
+        timetable,
+        timeSlots: state.timeSlots,
+        holidays,
+        dayOverrides,
+      });
+      const daySlots = dayInfo.slots || [];
+      for (let j = 0; j < daySlots.length; j += 1) {
+        const ttEntry = daySlots[j];
+        if (ttEntry.subjectId !== subject.id) continue;
+        const w = getEntryWeight(ttEntry, subject);
+        const match = dayLogs.find(
+          (l) =>
+            !l.isExtra &&
+            (l.timetableEntryId === ttEntry.id ||
+              (l.slotId === ttEntry.slotId && l.subjectId === ttEntry.subjectId))
+        );
+        if (!match) continue;
+        loggedSchedKeys.add(`${d}__${match.id || match.timetableEntryId || match.slotId}`);
+        const logW = Number(match.weight ?? w) || w;
+        if (match.status === 'present' || (match.status === 'od' && odCountsAsPresent)) {
+          attended += logW;
+          held += logW;
+        } else if (match.status === 'absent') {
+          held += logW;
+        }
+      }
+    }
+  }
+
+  // Extra / quick-log entries + any non-extra logs on dates <= asOfDate not already matched to a slot
+  Object.entries(logs).forEach(([dateKey, dayLogs]) => {
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(dateKey) || dateKey > asOfDate) return;
+    if (effectiveStart && dateKey < effectiveStart) return;
+    if (!Array.isArray(dayLogs)) return;
+    for (let k = 0; k < dayLogs.length; k += 1) {
+      const entry = dayLogs[k];
+      if (!entry || entry.subjectId !== subject.id) continue;
+      const dedupeKey = `${dateKey}__${entry.id || entry.timetableEntryId || entry.slotId}`;
+      if (!entry.isExtra && loggedSchedKeys.has(dedupeKey)) continue;
+      const ew = Number(entry.weight ?? sessionWeight) || sessionWeight;
+      if (entry.status === 'present' || (entry.status === 'od' && odCountsAsPresent)) {
+        attended += ew;
+        held += ew;
+      } else if (entry.status === 'absent') {
+        held += ew;
+      }
+    }
+  });
+
+  const percentage = held === 0 ? null : (attended / held) * 100;
+  return { attended, held, percentage };
 }
 
 /**
@@ -434,13 +577,14 @@ export function getSubjectWiseSummary(
   timetable = {},
   holidays = [],
   todayIso = getTodayLocal(),
-  dayOverrides = {}
+  dayOverrides = {},
+  officialBaselines = {}
 ) {
   const targetPct = Number(profile.targetPercentage) || 75;
   const safeThreshold = targetPct <= 75 ? 80 : targetPct + 5;
 
   const subjectStatsMap = buildSemesterForecastMap(
-    { subjects, profile, logs, timetable, holidays, dayOverrides },
+    { subjects, profile, logs, timetable, holidays, dayOverrides, officialBaselines },
     todayIso,
     subjectOverrides
   );
@@ -538,7 +682,8 @@ export function getProactiveRiskAlerts(
   todayIso = getTodayLocal(),
   holidays = [],
   dayOverrides = {},
-  precomputedStatsMap = null
+  precomputedStatsMap = null,
+  officialBaselines = {}
 ) {
   const tomorrowIso = addDays(todayIso, 1);
   const tomorrowInfo = getEffectiveDayInfo(tomorrowIso, {
@@ -571,7 +716,7 @@ export function getProactiveRiskAlerts(
       precomputedStatsMap?.[subjectId] ||
       getSubjectSemesterForecast(
         sub,
-        { profile, logs, timetable, holidays, dayOverrides },
+        { profile, logs, timetable, holidays, dayOverrides, officialBaselines },
         todayIso
       );
     if (!stats || stats.total === 0) return;

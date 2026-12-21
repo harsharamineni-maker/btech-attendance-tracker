@@ -30,6 +30,7 @@ import DashboardView from './components/dashboard/DashboardView';
 import ExtraClassModal from './components/dashboard/ExtraClassModal';
 import FooterBadge from './components/ui/FooterBadge';
 import AmbientLightPools from './components/ui/AmbientLightPools';
+import LiquidGlassDefs from './components/ui/LiquidGlassDefs';
 import NoticesDrawer from './components/notices/NoticesDrawer';
 import InteractiveTour from './components/InteractiveTour';
 import TourErrorBoundary from './components/TourErrorBoundary';
@@ -47,6 +48,7 @@ const WhatIfSimulator = lazy(() => import('./components/simulator/WhatIfSimulato
 const CalendarHistory = lazy(() => import('./components/calendar/CalendarHistory'));
 const SettingsPanel = lazy(() => import('./components/settings/SettingsPanel'));
 const AdminDashboard = lazy(() => import('./components/admin/AdminDashboard'));
+const ProfSheetSyncModal = lazy(() => import('./components/modals/ProfSheetSyncModal'));
 
 function TabLoadingFallback() {
   return (
@@ -78,12 +80,20 @@ import {
 import {
   buildFullUserFirestorePayload,
   getLogEntryStorageKey,
+  getSubjectComponentKey,
   normalizeLogsWithMetadata,
   safePatchUserDoc,
   syncBatchLogMarks,
+  syncEnrollmentNumber,
   syncLogEntryDelete,
   syncLogEntryMark,
+  syncOfficialBaseline,
 } from './utils/firestoreSync';
+import {
+  buildPushMetadata,
+  getActivePushSubscription,
+  syncPushSubscription,
+} from './utils/pushNotifications';
 import { buildDemoBTechState } from './data/demoSchedule';
 
 const NON_LOG_SYNC_KEYS = [
@@ -143,10 +153,68 @@ export default function App() {
     }
   }, [reducedGlass]);
 
+  // Zero-re-render scroll-aware Liquid Glass chrome separation
+  useEffect(() => {
+    if (typeof window === 'undefined') return undefined;
+    let ticking = false;
+    const syncScroll = () => {
+      ticking = false;
+      document.documentElement.dataset.scrolled = window.scrollY > 12 ? 'true' : 'false';
+    };
+    syncScroll();
+    const onScroll = () => {
+      if (ticking) return;
+      ticking = true;
+      requestAnimationFrame(syncScroll);
+    };
+    window.addEventListener('scroll', onScroll, { passive: true });
+    return () => window.removeEventListener('scroll', onScroll);
+  }, []);
+
+  // rAF-throttled pointer specular glint strictly on desktop fine-pointer chrome
+  useEffect(() => {
+    if (typeof window === 'undefined' || !window.matchMedia) return undefined;
+    if (!window.matchMedia('(hover: hover) and (pointer: fine)').matches) return undefined;
+    let rafId = 0;
+    let lastTarget = null;
+    let lastX = 0;
+    let lastY = 0;
+    const flush = () => {
+      rafId = 0;
+      if (!lastTarget) return;
+      const rect = lastTarget.getBoundingClientRect();
+      const gx = ((lastX - rect.left) / Math.max(1, rect.width)) * 100;
+      const gy = ((lastY - rect.top) / Math.max(1, rect.height)) * 100;
+      lastTarget.style.setProperty('--gx', `${gx.toFixed(1)}%`);
+      lastTarget.style.setProperty('--gy', `${gy.toFixed(1)}%`);
+      lastTarget.style.setProperty('--glint-o', '1');
+    };
+    const onMove = (e) => {
+      const el = e.target?.closest?.('.glass-pointer-glint');
+      if (lastTarget && lastTarget !== el) {
+        lastTarget.style.setProperty('--glint-o', '0');
+      }
+      if (!el) {
+        lastTarget = null;
+        return;
+      }
+      lastTarget = el;
+      lastX = e.clientX;
+      lastY = e.clientY;
+      if (!rafId) rafId = requestAnimationFrame(flush);
+    };
+    document.addEventListener('pointermove', onMove, { passive: true });
+    return () => {
+      if (rafId) cancelAnimationFrame(rafId);
+      document.removeEventListener('pointermove', onMove);
+    };
+  }, []);
+
   const [state, setState] = useState(() => createInitialState());
   const [activeTab, setActiveTab] = useState('dashboard');
   const [calendarFocusDate, setCalendarFocusDate] = useState(null);
   const [extraModalDate, setExtraModalDate] = useState(null);
+  const [profSyncModal, setProfSyncModal] = useState({ open: false, subject: null });
   const [noticesOpen, setNoticesOpen] = useState(false);
   const [mobileProfileOpen, setMobileProfileOpen] = useState(false);
   const [allNotices, setAllNotices] = useState([]);
@@ -199,6 +267,93 @@ export default function App() {
       setToast((curr) => (curr && curr.id === id ? null : curr));
     }, duration);
   }, []);
+
+  const handleOpenProfSync = useCallback((subject = null) => {
+    setProfSyncModal({ open: true, subject: subject || null });
+  }, []);
+
+  const handleSaveEnrollmentNumber = useCallback(
+    (rawEnrollment) => {
+      const clean = String(rawEnrollment || '').trim().toUpperCase();
+      setState((prev) => ({
+        ...prev,
+        profile: { ...prev.profile, enrollmentNumber: clean },
+        studentProfile: { ...(prev.studentProfile || {}), enrollmentNumber: clean },
+      }));
+      if (user?.uid && db) {
+        syncEnrollmentNumber({
+          db,
+          uid: user.uid,
+          enrollmentNumber: clean,
+          buildFallbackPayload: () => buildFullUserFirestorePayload(user, stateRef.current),
+        }).catch(() => {});
+      }
+    },
+    [user]
+  );
+
+  const handleSaveOfficialBaseline = useCallback(
+    (subject, baseline, deltaInfo = {}) => {
+      if (!subject || !baseline) return;
+      const subjectKey = getSubjectComponentKey(subject);
+      setOrbPulseKey((k) => k + 1);
+      setState((prev) => {
+        const nextBaselines = {
+          ...(prev.officialBaselines || {}),
+          [subjectKey]: baseline,
+        };
+        const nextState = { ...prev, officialBaselines: nextBaselines };
+        stateRef.current = nextState;
+        return nextState;
+      });
+      if (user?.uid && db) {
+        syncOfficialBaseline({
+          db,
+          uid: user.uid,
+          subjectKey,
+          baseline,
+          buildFallbackPayload: () => buildFullUserFirestorePayload(user, stateRef.current),
+        }).catch(() => {});
+      }
+      showToast(
+        `Saved official baseline for ${subject.code} (${baseline.attended}/${baseline.held}).`
+      );
+      mascotApiRef.current?.notifyProfSheetSync?.({
+        delta: deltaInfo?.delta ?? 0,
+        subjectCode: subject.code,
+        pct: deltaInfo?.pct ?? null,
+        asOfDate: baseline.asOfDate,
+      });
+    },
+    [user, showToast]
+  );
+
+  const handleClearOfficialBaseline = useCallback(
+    (subject) => {
+      if (!subject) return;
+      const subjectKey = getSubjectComponentKey(subject);
+      setOrbPulseKey((k) => k + 1);
+      setState((prev) => {
+        const nextBaselines = { ...(prev.officialBaselines || {}) };
+        delete nextBaselines[subjectKey];
+        if (subject.id && nextBaselines[subject.id]) delete nextBaselines[subject.id];
+        const nextState = { ...prev, officialBaselines: nextBaselines };
+        stateRef.current = nextState;
+        return nextState;
+      });
+      if (user?.uid && db) {
+        syncOfficialBaseline({
+          db,
+          uid: user.uid,
+          subjectKey,
+          baseline: null,
+          buildFallbackPayload: () => buildFullUserFirestorePayload(user, stateRef.current),
+        }).catch(() => {});
+      }
+      showToast(`Removed official baseline for ${subject.code}.`);
+    },
+    [user, showToast]
+  );
 
   useEffect(() => {
     if (tourStepId === 'undo' && toastTimerRef.current) {
@@ -625,15 +780,64 @@ export default function App() {
         state.timetable,
         state.holidays || [],
         todayIso,
-        state.dayOverrides || {}
+        state.dayOverrides || {},
+        state.officialBaselines || {}
       ),
-    [state.subjects, state.logs, state.profile, state.timetable, state.holidays, state.dayOverrides, todayIso]
+    [
+      state.subjects,
+      state.logs,
+      state.profile,
+      state.timetable,
+      state.holidays,
+      state.dayOverrides,
+      state.officialBaselines,
+      todayIso,
+    ]
   );
 
   const streak = useMemo(
     () => calculateAttendanceStreak(state.logs, todayIso),
     [state.logs, todayIso]
   );
+
+  // Keep lightweight pushSubscriptions/{uid} metadata synced when opted-in
+  const lastPushSyncHashRef = useRef('');
+  useEffect(() => {
+    if (!user?.uid || !state.notifications?.enabled || !state.notifications?.pushSubscribed) return undefined;
+    if (typeof navigator !== 'undefined' && navigator.onLine === false) return undefined;
+
+    const timer = window.setTimeout(async () => {
+      try {
+        const sub = await getActivePushSubscription();
+        if (!sub) return;
+        const meta = buildPushMetadata({ state, subjectSummary, user });
+        const hash = JSON.stringify(meta);
+        if (hash === lastPushSyncHashRef.current) return;
+        lastPushSyncHashRef.current = hash;
+        await syncPushSubscription({
+          uid: user.uid,
+          subscription: sub.toJSON(),
+          metadata: meta,
+          action: 'upsert',
+        });
+      } catch {
+        // Silent background metadata refresh
+      }
+    }, 1200);
+    return () => clearTimeout(timer);
+  }, [
+    user,
+    state.notifications?.enabled,
+    state.notifications?.pushSubscribed,
+    state.notifications?.frequency,
+    state.notifications?.lockScreenStyle,
+    state.notifications?.lastCompletedDate,
+    state.profile?.companionId,
+    state.profile?.companionMode,
+    state.timetable,
+    state.holidays,
+    subjectSummary?.dangerSubjects,
+  ]);
 
   const riskAlerts = useMemo(
     () =>
@@ -645,7 +849,8 @@ export default function App() {
         todayIso,
         state.holidays || [],
         state.dayOverrides || {},
-        subjectSummary.subjectStatsMap
+        subjectSummary.subjectStatsMap,
+        state.officialBaselines || {}
       ),
     [
       state.subjects,
@@ -655,6 +860,7 @@ export default function App() {
       todayIso,
       state.holidays,
       state.dayOverrides,
+      state.officialBaselines,
       subjectSummary.subjectStatsMap,
     ]
   );
@@ -830,10 +1036,26 @@ export default function App() {
           }
         }
 
+        if (allTodayDone && dateIso === todayIso) {
+          setState((prev) =>
+            prev.notifications?.lastCompletedDate === todayIso
+              ? prev
+              : {
+                  ...prev,
+                  notifications: {
+                    ...prev.notifications,
+                    lastCompletedDate: todayIso,
+                  },
+                }
+          );
+        }
+
         mascotApiRef.current.recordAttendanceEvent({
           actionType: newStatus,
           dateIso,
           subjectCode: subject.code,
+          subjectId: subject.id,
+          slotId: justMarkedEntry?.slotId || justMarkedEntry?.id || null,
           afterPct,
           safeBunks,
           neededClasses,
@@ -845,6 +1067,8 @@ export default function App() {
           actionType: 'absent',
           dateIso,
           subjectCode: subject.code,
+          subjectId: subject.id,
+          slotId: justMarkedEntry?.slotId || justMarkedEntry?.id || null,
           afterPct,
           safeBunks,
           neededClasses,
@@ -1753,7 +1977,7 @@ export default function App() {
           !dataLoading
       )}
       isTourActive={tourOpen}
-      isBusyHidden={noticesOpen || Boolean(extraModalDate)}
+      isBusyHidden={noticesOpen || Boolean(extraModalDate) || profSyncModal.open}
       unreadNoticeCount={unreadActiveNotices.length}
       streak={streak}
       onJumpToCalendarDate={handleJumpToCalendarDate}
@@ -1783,6 +2007,7 @@ export default function App() {
     >
       <MascotBridge apiRef={mascotApiRef} />
       <div className="relative min-h-[100dvh] flex flex-col overflow-x-clip">
+      <LiquidGlassDefs />
       <AmbientLightPools />
       <div className="grain-overlay" />
 
@@ -1803,7 +2028,7 @@ export default function App() {
 
             {/* Desktop / Tablet Pinned Floating Header (md+) */}
             <header className="hidden md:block fixed top-3 inset-x-4 max-w-6xl mx-auto z-50">
-              <div className="glass-liquid-chrome rounded-full h-14 px-5 flex items-center justify-between gap-2.5">
+              <div className="glass-liquid-chrome glass-scroll-chrome glass-refract-chrome glass-pointer-glint rounded-full h-14 px-4 lg:px-5 flex items-center justify-between gap-2.5 overflow-hidden">
                 <div className="flex items-center gap-2.5 min-w-0">
                   <img
                     src="/icon-192.png"
@@ -1840,7 +2065,7 @@ export default function App() {
                         )
                       )}
                     </div>
-                    <p className="text-[11px] text-[#4A5042] dark:text-[#A5AE98] truncate max-w-[260px] leading-tight mt-0.5">
+                    <p className="text-[11px] text-[#4A5042] dark:text-[#A5AE98] truncate max-w-[160px] lg:max-w-[260px] leading-tight mt-0.5">
                       {headerSubtitle}
                     </p>
                     {!isOnline && offlinePopoverOpen && (
@@ -1865,7 +2090,7 @@ export default function App() {
                           type="button"
                           data-tour={tab.tourId || undefined}
                           onClick={() => setActiveTab(tab.id)}
-                          className={`relative inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-semibold whitespace-nowrap transition-colors cursor-pointer ${
+                          className={`relative inline-flex items-center gap-1.5 px-2.5 lg:px-3 py-1 rounded-full text-xs font-semibold whitespace-nowrap transition-colors cursor-pointer active:scale-[0.955] ${
                             isActive
                               ? 'text-[#FCF9F2]'
                               : 'text-[#3A4620] hover:text-[#161A11]'
@@ -1874,7 +2099,7 @@ export default function App() {
                           {isActive && (
                             <motion.span
                               layoutId="desktop-nav-droplet"
-                              transition={{ type: 'spring', stiffness: 380, damping: 26, mass: 0.9 }}
+                              transition={{ type: 'spring', stiffness: 420, damping: 28, mass: 0.85 }}
                               className="glass-jewel-olive absolute inset-0 rounded-full"
                             />
                           )}
@@ -1938,7 +2163,7 @@ export default function App() {
 
             {/* Mobile Pinned Top Header (< md) */}
             <header className="md:hidden fixed top-[max(0.5rem,env(safe-area-inset-top))] inset-x-3 z-50">
-              <div className="glass-liquid-chrome rounded-[22px] h-14 px-3.5 flex items-center justify-between gap-2.5">
+              <div className="glass-liquid-chrome glass-scroll-chrome rounded-[24px] h-14 px-3.5 flex items-center justify-between gap-2.5">
                 <div className="flex items-center gap-2.5 min-w-0">
                   <img
                     src="/icon-192.png"
@@ -2239,6 +2464,9 @@ export default function App() {
                     setActiveTab('dashboard');
                     setTourOpen(true);
                   }}
+                  onOpenProfSync={handleOpenProfSync}
+                  onSaveEnrollmentNumber={handleSaveEnrollmentNumber}
+                  onClearBaseline={handleClearOfficialBaseline}
                   onTestReminder={() =>
                     triggerNotification(
                       'Attendance Reminder',
@@ -2301,7 +2529,7 @@ export default function App() {
               bottom: 'calc(12px + env(safe-area-inset-bottom, 0px))',
               zIndex: 60,
             }}
-            className="md:hidden mx-auto max-w-md rounded-[26px] px-1.5 py-1.5 glass-liquid-chrome"
+            className="md:hidden mx-auto max-w-md rounded-full px-1.5 py-1.5 glass-liquid-chrome glass-scroll-chrome"
           >
             <div
               className="relative grid items-center gap-1"
@@ -2319,7 +2547,7 @@ export default function App() {
                     data-tour={tab.tourId || undefined}
                     whileTap={{ scale: 0.94 }}
                     onClick={() => setActiveTab(tab.id)}
-                    className={`relative min-h-[48px] flex flex-col items-center justify-center gap-0.5 py-1.5 px-1 rounded-[20px] transition-colors cursor-pointer ${
+                    className={`relative min-h-[48px] flex flex-col items-center justify-center gap-0.5 py-1.5 px-1 rounded-full transition-colors cursor-pointer ${
                       isActive
                         ? 'text-[#FAF7F0] font-semibold'
                         : 'text-[#434A3B] hover:text-[#171C11]'
@@ -2328,8 +2556,8 @@ export default function App() {
                     {isActive && (
                       <motion.span
                         layoutId="mobile-nav-droplet"
-                        transition={{ type: 'spring', stiffness: 380, damping: 26, mass: 0.9 }}
-                        className="glass-jewel-olive absolute inset-0 rounded-[20px]"
+                        transition={{ type: 'spring', stiffness: 420, damping: 28, mass: 0.85 }}
+                        className="glass-jewel-olive absolute inset-0 rounded-full"
                       />
                     )}
                     <Icon className="relative z-10 w-4 h-4" />
@@ -2357,6 +2585,22 @@ export default function App() {
         )}
       </AnimatePresence>
 
+      {/* Lazy-Loaded WhatsApp Prof Sheet Sync Modal */}
+      <Suspense fallback={null}>
+        <AnimatePresence>
+          {profSyncModal.open && (
+            <ProfSheetSyncModal
+              state={state}
+              initialSubject={profSyncModal.subject}
+              onClose={() => setProfSyncModal({ open: false, subject: null })}
+              onSaveEnrollmentNumber={handleSaveEnrollmentNumber}
+              onSaveBaseline={handleSaveOfficialBaseline}
+              onClearBaseline={handleClearOfficialBaseline}
+            />
+          )}
+        </AnimatePresence>
+      </Suspense>
+
       {/* Student Interactive Anime Mascot Tour */}
       <TourErrorBoundary>
         <InteractiveTour
@@ -2367,7 +2611,8 @@ export default function App() {
               state.profile.tourStatus === 'pending' &&
               !tourOpen &&
               !noticesOpen &&
-              !extraModalDate
+              !extraModalDate &&
+              !profSyncModal.open
           )}
           isOpen={tourOpen}
           onStartTour={() => setTourOpen(true)}

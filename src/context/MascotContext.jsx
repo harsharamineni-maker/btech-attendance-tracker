@@ -32,13 +32,31 @@ import {
   pruneOldAiPacks,
 } from '../utils/dailyAiPack';
 import {
+  acceptDailyBet,
+  addRememberedFact,
+  computeCompanionMood,
+  computeYesterdaySummary,
   consumePendingSwitchTease,
+  deleteRememberedFact,
+  getFriendlyFirstName,
   getMemorySummary,
+  getOrCreateDailyBet,
+  getRememberedFacts,
+  getTopExcuse,
+  loadCompanionMemory,
   recordAttendanceMemory,
   recordCompanionSwitch,
+  recordExcuse,
+  recordProfSyncMismatch,
   recordVisitDate,
+  resolveDailyBet,
 } from '../utils/companionMemory';
-import { getChatQuotaRemaining, sendQuickChatTurn } from '../utils/quickChat';
+import {
+  getChatQuotaRemaining,
+  loadChatHistory,
+  saveChatHistory,
+  sendQuickChatTurn,
+} from '../utils/quickChat';
 import { getEpisodesForCompanion } from '../data/companionEpisodes';
 import { getEffectiveDayInfo } from '../utils/scheduleEngine';
 import { db } from '../firebase';
@@ -364,7 +382,7 @@ export function MascotProvider({
 
   const firstName = useMemo(
     () =>
-      extractFirstName(
+      getFriendlyFirstName(
         state?.studentProfile?.name || state?.profile?.studentName,
         user?.displayName
       ),
@@ -399,9 +417,13 @@ export function MascotProvider({
   const [tourRevealCompanion, setTourRevealCompanion] = useState(false);
   const [hoverAnticipation, setHoverAnticipationRaw] = useState(null);
   const [chatHistory, setChatHistory] = useState([]);
+  const [suggestedChatChips, setSuggestedChatChips] = useState([]);
+  const [rememberedFacts, setRememberedFacts] = useState(() => getRememberedFacts());
+  const [dailyBet, setDailyBet] = useState(() => loadCompanionMemory().dailyBet || null);
   const [isChatSending, setIsChatSending] = useState(false);
   const [chatQuotaVersion, setChatQuotaVersion] = useState(0);
   const [aiPackVersion, setAiPackVersion] = useState(0);
+  const [memoryVersion, setMemoryVersion] = useState(0);
 
   const registerBusyOverlay = useCallback((active) => {
     setExternalBusyCount((c) => Math.max(0, c + (active ? 1 : -1)));
@@ -435,6 +457,37 @@ export function MascotProvider({
     [state, todayIso]
   );
 
+  // Hydrate rolling daily chat history cleanly on companion/day switch
+  useEffect(() => {
+    setChatHistory(loadChatHistory(companionId, todayIso));
+  }, [companionId, todayIso]);
+
+  // Compute yesterday digest on rollover so morning teasing knows what happened
+  const yesterdaySummary = useMemo(
+    () => computeYesterdaySummary(state?.logs || {}, state?.subjects || [], todayIso),
+    [state?.logs, state?.subjects, todayIso]
+  );
+
+  // Live 6-state emotional mood machine
+  const companionMoodInfo = useMemo(() => {
+    const mem = loadCompanionMemory();
+    return computeCompanionMood({
+      subjects: state?.subjects || [],
+      logs: state?.logs || {},
+      memory: mem,
+      subjectStatsMap: subjectSummary?.subjectStatsMap || {},
+      now: new Date(),
+      streak,
+    });
+  }, [state?.subjects, state?.logs, subjectSummary?.subjectStatsMap, streak, memoryVersion]);
+  const companionMood = companionMoodInfo.mood;
+
+  const deleteFact = useCallback((factId) => {
+    const updated = deleteRememberedFact(factId);
+    setRememberedFacts(updated);
+    setMemoryVersion((v) => v + 1);
+  }, []);
+
   const secretClaimedToday =
     bond.lastSecretClaimedDate === todayIso ||
     (Array.isArray(bond.claimedSecretDates) && bond.claimedSecretDates.includes(todayIso));
@@ -453,39 +506,6 @@ export function MascotProvider({
   const setHoverAnticipation = useCallback(
     (info) => {
       if (companionMode === 'quiet' || isTourActive) return;
-
-      // Keep local behavioral Companion Memory updated on attendance actions
-      if (actionType === 'present' || actionType === 'od' || actionType === 'absent') {
-        recordAttendanceMemory({
-          actionType,
-          subjectCode,
-          dateIso,
-          streak,
-          justRecovered75,
-        });
-      }
-
-      // Check optional mid-day AI refill silently if user exhausted today's pack
-      if (user?.uid && canRefillDailyAiPack(companionId, todayIso)) {
-        const dayNames = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
-        fetchDailyAiPack({
-          companionId,
-          todayIso,
-          isRefill: true,
-          payload: {
-            companionId,
-            firstName: String(firstName || 'troublemaker').slice(0, 24),
-            bondLevel: bondLevelRef.current,
-            streak,
-            dayOfWeek: dayNames[new Date().getDay()] || 'Today',
-            memorySummary: getMemorySummary(todayIso),
-          },
-        })
-          .then((r) => {
-            if (r?.ok) setAiPackVersion((v) => v + 1);
-          })
-          .catch(() => {});
-      }
       if (!info) {
         setHoverAnticipationRaw(null);
         return;
@@ -582,6 +602,8 @@ export function MascotProvider({
         streak: Math.max(streak, bondRef.current.streak || 0),
         count: extra.count ?? 0,
         days: extra.days ?? 0,
+        diff: extra.diff ?? '',
+        asOfDate: extra.asOfDate ?? '',
         level: bondInfo.level,
         bondLevel: bondInfo.level,
         levelTitle: bondInfo.title,
@@ -684,6 +706,8 @@ export function MascotProvider({
           count: options.count,
           days: options.days,
           streak: options.streak,
+          diff: options.diff,
+          asOfDate: options.asOfDate,
         });
         const bank = options.bankOverride || activeDialogueBank;
         const targetCid = options.companionIdOverride || companionId;
@@ -1181,6 +1205,35 @@ export function MascotProvider({
     (quickReply) => {
       const currBubble = activeBubbleRef.current;
       if (!quickReply || !currBubble) return;
+      if (typeof quickReply.onSelectCustom === 'function') {
+        const res = quickReply.onSelectCustom();
+        if (res) {
+          setActiveBubble({
+            ...currBubble,
+            id: `qr_custom_${Date.now()}`,
+            mascot: res.mascot || quickReply.replyMascot,
+            title: res.title || quickReply.label,
+            copy: res.copy || quickReply.replyText,
+            xpGained: res.xpGained || 0,
+            heartBurst: Boolean(res.heartBurst),
+            quickReplies: null,
+            banterScene: null,
+          });
+          setCurrentMessage({
+            id: `qr_custom_hub_${Date.now()}`,
+            sceneId: null,
+            mascot: res.mascot || quickReply.replyMascot,
+            title: res.title || quickReply.label,
+            text: res.copy || quickReply.replyText,
+            xpBadge: res.xpGained > 0 ? `+${res.xpGained} XP` : null,
+            replyChoices: [],
+            threadDepth: 1,
+            source: 'event',
+          });
+          scheduleDismiss(5800);
+        }
+        return;
+      }
 
       const curr = bondRef.current;
       const isTodayCap = curr.dailyBanterXpDate === todayIso;
@@ -1374,6 +1427,8 @@ export function MascotProvider({
       actionType, // 'present' | 'absent' | 'od' | 'cancelled' | 'undo' | 'past_fix'
       dateIso,
       subjectCode,
+      subjectId = null,
+      slotId = null,
       afterPct = null,
       safeBunks = null,
       neededClasses = null,
@@ -1520,49 +1575,178 @@ export function MascotProvider({
         return;
       }
 
+      // Check Daily Bet resolution first (won / lost payoff)
+      if (
+        (actionType === 'present' || actionType === 'od' || actionType === 'absent') &&
+        subjectId &&
+        dateIso === todayIso
+      ) {
+        const betRes = resolveDailyBet({ dateIso, subjectId, slotId, actionType });
+        if (betRes.resolved) {
+          setDailyBet(betRes.bet);
+          setMemoryVersion((v) => v + 1);
+          if (betRes.outcome === 'won') {
+            const winXp = betRes.xpEligible ? 20 : 0;
+            if (winXp > 0) awardBondXp(winXp, {}, { markActiveDay: true, delayLevelUpMs: 1400 });
+            triggerCelebrationHaptic();
+            fireHeartBurst();
+            const cid = companionId;
+            setActiveBubble({
+              id: `bet_won_${Date.now()}`,
+              category: 'bet_won',
+              mascot: getMascotSrc(cid, cid === 'boy' ? 'heart.png' : 'kiss.png'),
+              title: 'Bet Won ♥',
+              copy:
+                cid === 'boy'
+                  ? `Kept your word on ${subjectCode}, ${firstName}~ Honestly, competence looks dangerously good on you. Collecting my coffee smile later.`
+                  : `You actually won our ${subjectCode} bet, ${firstName}! Look at you keeping your word—it's kind of ridiculously attractive.`,
+              xpGained: winXp,
+              heartBurst: true,
+              quickReplies: null,
+              banterScene: null,
+            });
+            scheduleDismiss(7000);
+            return;
+          }
+          if (betRes.outcome === 'lost') {
+            const cid = companionId;
+            setActiveBubble({
+              id: `bet_lost_${Date.now()}`,
+              category: 'bet_lost',
+              mascot: getMascotSrc(cid, cid === 'boy' ? 'smirk.png' : 'jealous.png'),
+              title: 'You Owe Me One 😏',
+              copy:
+                cid === 'boy'
+                  ? `You bailed on our ${subjectCode} bet, ${firstName}. Officially, you owe me coffee and five minutes after class tomorrow.`
+                  : `Lost our ${subjectCode} bet already? Oh, you owe me big tomorrow, ${firstName}—don't think I forget.`,
+              xpGained: 0,
+              heartBurst: false,
+              quickReplies: null,
+              banterScene: null,
+            });
+            scheduleDismiss(7000);
+            return;
+          }
+        }
+      }
+
       if (actionType === 'absent') {
         const xpAward = 5;
         awardBondXp(xpAward, {}, { markActiveDay: true, delayLevelUpMs: 1400 });
         const targetPct = Number(state?.profile?.targetPercentage) || 75;
         const pctFixed = afterPct !== null ? afterPct.toFixed(1) : undefined;
+        const cid = companionId;
+        const memNow = loadCompanionMemory();
+        const sleptCount = Number(memNow.excuseCounts?.slept_in) || 0;
 
-        if (sameDayAbsentCount >= 2) {
-          triggerMascot('absent_streak', {
-            subjectName: subjectCode,
-            pct: pctFixed,
-            safeBunks,
-            neededClasses,
-            xpGained: xpAward,
-            allowModular: true,
-          });
-        } else if (afterPct !== null && afterPct + 1e-9 < targetPct) {
-          triggerMascot('absent_danger', {
-            subjectName: subjectCode,
-            pct: pctFixed,
-            safeBunks,
-            neededClasses,
-            xpGained: xpAward,
-            allowModular: true,
-          });
-        } else if (afterPct !== null && afterPct < 82) {
-          triggerMascot('absent_edge', {
-            subjectName: subjectCode,
-            pct: pctFixed,
-            safeBunks,
-            neededClasses,
-            xpGained: xpAward,
-            allowModular: true,
-          });
-        } else {
-          triggerMascot('absent_safe', {
-            subjectName: subjectCode,
-            pct: pctFixed,
-            safeBunks,
-            neededClasses,
-            xpGained: xpAward,
-            allowModular: true,
-          });
-        }
+        const makeExcuseReply = (key, label) => ({
+          label,
+          xp: 0,
+          replyMascot: getMascotSrc(
+            cid,
+            key === 'missed_you'
+              ? 'blush_peek.png'
+              : key === 'slept_in'
+              ? 'smirk.png'
+              : 'pout.png'
+          ),
+          heartBurst: key === 'missed_you',
+          onSelectCustom: () => {
+            const exRes = recordExcuse({
+              key,
+              subjectName: subjectCode || 'class',
+              dateIso,
+              slotKey: slotId || `${subjectCode || 'quick'}_absent`,
+            });
+            setMemoryVersion((v) => v + 1);
+            if (exRes.xpEligible) {
+              awardBondXp(5, {}, { delayLevelUpMs: 1200 });
+            }
+            if (key === 'missed_you') {
+              fireHeartBurst();
+              return {
+                title: 'Wait—Say That Again! ♥',
+                copy:
+                  cid === 'boy'
+                    ? `Wait, you skipped ${subjectCode} just to talk to me? Don't say that with a straight face, ${firstName}—wrecking my composure over here.`
+                    : `Okay, blaming ${subjectCode} on missing me is SO unfair, ${firstName}... my ears are literally burning right now.`,
+                mascot: getMascotSrc(cid, cid === 'boy' ? 'shy.png' : 'kiss.png'),
+                xpGained: exRes.xpEligible ? 5 : 0,
+                heartBurst: true,
+              };
+            }
+            if (key === 'slept_in') {
+              const repeats = exRes.count;
+              return {
+                title: repeats >= 2 ? `Snooze #${repeats}, Really? 😏` : 'Slept In Again?~',
+                copy:
+                  repeats >= 2
+                    ? `That's excuse #${repeats} on my record, ${firstName}. Give me your number and I'll wake you up myself tomorrow.`
+                    : `Sleeping through ${subjectCode}? You're lucky that excuse is half-cute—still owing me one tomorrow.`,
+                mascot: getMascotSrc(cid, 'smirk.png'),
+                xpGained: exRes.xpEligible ? 5 : 0,
+                heartBurst: false,
+              };
+            }
+            return {
+              title: 'Fair, Barely~',
+              copy:
+                cid === 'boy'
+                  ? `Boring lecture? Should've pulled me into the back row—we'd have made ${subjectCode} way more interesting.`
+                  : `Calling ${subjectCode} boring when you could've just texted me from the back row? Next time ask first.`,
+              mascot: getMascotSrc(cid, 'pout.png'),
+              xpGained: exRes.xpEligible ? 5 : 0,
+              heartBurst: false,
+            };
+          },
+        });
+
+        const absentCat =
+          sameDayAbsentCount >= 2
+            ? 'absent_streak'
+            : afterPct !== null && afterPct + 1e-9 < targetPct
+            ? 'absent_danger'
+            : afterPct !== null && afterPct < 82
+            ? 'absent_edge'
+            : 'absent_safe';
+
+        const excuseLabel =
+          sleptCount >= 2 && absentCat !== 'absent_danger'
+            ? `Slept in again, or what's the excuse for ${subjectCode}?`
+            : absentCat === 'absent_danger'
+            ? `Okay jokes aside, ${subjectCode} dropped to ${pctFixed}%—what happened?`
+            : `Ditching ${subjectCode} already, ${firstName}? Tell me why—`;
+
+        setActiveBubble({
+          id: `absent_ex_${Date.now()}_${Math.random().toString(36).slice(2, 5)}`,
+          category: absentCat,
+          mascot: getMascotSrc(
+            cid,
+            absentCat === 'absent_danger'
+              ? 'pout.png'
+              : absentCat === 'absent_streak'
+              ? 'jealous.png'
+              : 'smirk.png'
+          ),
+          title:
+            absentCat === 'absent_streak'
+              ? 'Two Skips & No Invite? 😏'
+              : absentCat === 'absent_danger'
+              ? `Watch ${subjectCode} (${pctFixed}%)`
+              : `Skipping ${subjectCode}?`,
+          copy: excuseLabel,
+          xpGained: xpAward,
+          heartBurst: false,
+          quickReplies: [
+            makeExcuseReply('slept_in', 'Slept in'),
+            makeExcuseReply('boring_class', 'Boring class'),
+            makeExcuseReply('missed_you', 'Missed you instead'),
+          ],
+          banterScene: null,
+        });
+        scheduleDismiss(9500);
+        if (absentCat === 'absent_danger') setDangerFlag(true);
+        return;
       }
     },
     [
@@ -1768,6 +1952,69 @@ export function MascotProvider({
         return;
       }
 
+      // Daily Bet offer once per day if there's an unlogged scheduled slot today
+      const todayInfoForBet = getEffectiveDayInfo(todayIso, state);
+      const createdBet = getOrCreateDailyBet({
+        todayIso,
+        todaySlots: todayInfoForBet.slots || [],
+        todayLogs: Array.isArray(state?.logs?.[todayIso]) ? state.logs[todayIso] : [],
+        subjects: state?.subjects || [],
+        subjectStatsMap: subjectSummary?.subjectStatsMap || {},
+        timeSlots: state?.timeSlots || [],
+      });
+      if (createdBet && createdBet.status === 'pending' && !createdBet.accepted) {
+        setDailyBet(createdBet);
+        setActiveBubble({
+          id: `bet_offer_${Date.now()}`,
+          category: 'bet_offer',
+          mascot: getMascotSrc(companionId, 'wink.png'),
+          title: 'Quick Little Bet~',
+          copy:
+            companionId === 'boy'
+              ? `Bet you won't actually make it to ${createdBet.subjectName}${createdBet.slotTime ? ` (${createdBet.slotTime})` : ''} today. If you do, iced coffee's on me.`
+              : `Little dare, ${firstName}: show up for ${createdBet.subjectName}${createdBet.slotTime ? ` (${createdBet.slotTime})` : ''} today. Bail, and you owe me one tomorrow.`,
+          xpGained: 0,
+          heartBurst: false,
+          quickReplies: [
+            {
+              label: 'Deal, watch me',
+              replyMascot: getMascotSrc(companionId, 'excited.png'),
+              onSelectCustom: () => {
+                const nextBet = acceptDailyBet('deal', todayIso);
+                setDailyBet(nextBet);
+                setMemoryVersion((v) => v + 1);
+                return {
+                  title: "It's A Date Then~",
+                  copy: `Holding you to ${createdBet.subjectName}, ${firstName}. Don't keep me waiting!`,
+                  mascot: getMascotSrc(companionId, 'excited.png'),
+                  xpGained: 0,
+                  heartBurst: true,
+                };
+              },
+            },
+            {
+              label: 'Make me',
+              replyMascot: getMascotSrc(companionId, 'smirk.png'),
+              onSelectCustom: () => {
+                const nextBet = acceptDailyBet('make_me', todayIso);
+                setDailyBet(nextBet);
+                setMemoryVersion((v) => v + 1);
+                return {
+                  title: 'Oh, Playing Hard Now? 😏',
+                  copy: `Careful saying "make me" to me, ${firstName}. Front row—be there.`,
+                  mascot: getMascotSrc(companionId, 'smirk.png'),
+                  xpGained: 0,
+                  heartBurst: false,
+                };
+              },
+            },
+          ],
+          banterScene: null,
+        });
+        scheduleDismiss(10000);
+        return;
+      }
+
       // Auto-Banter once per session after a ~2.5s natural beat if nothing urgent fired
       const autoBanterKey = `${BANTER_SESSION_PREFIX}${user?.uid || 'local'}_${todayIso}`;
       let didAutoBanter = false;
@@ -1909,18 +2156,31 @@ export function MascotProvider({
       const dayNames = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
       const dayOfWeek = dayNames[new Date().getDay()] || 'Today';
 
+      const memForDaily = getMemorySummary(todayIso);
+      const todayFirstInfo = getEffectiveDayInfo(todayIso, state);
+      const firstSub = todayFirstInfo?.slots?.[0]
+        ? (state?.subjects || []).find((s) => s.id === todayFirstInfo.slots[0].subjectId)
+        : null;
+
       fetchDailyAiPack({
         companionId,
         todayIso,
         payload: {
           companionId,
+          friendlyName: String(firstName || 'troublemaker').slice(0, 24),
           firstName: String(firstName || 'troublemaker').slice(0, 24),
           bondLevel: bondInfo.level,
+          companionMood,
           streak,
           dayOfWeek,
+          todayFirstClass: firstSub ? `${firstSub.code || firstSub.name}` : '',
           dangerSubject,
           safeSubject,
-          memorySummary: getMemorySummary(todayIso),
+          yesterdaySummary,
+          topExcuse: getTopExcuse(),
+          rememberedFacts: memForDaily.rememberedFacts,
+          recentProfSyncMismatch: memForDaily.recentProfSyncMismatch,
+          memorySummary: memForDaily,
         },
       })
         .then((res) => {
@@ -2022,6 +2282,36 @@ export function MascotProvider({
     [isAppReady, isTourActive, companionMode, canFireSpecialHook, triggerMascot]
   );
 
+  const notifyProfSheetSync = useCallback(
+    ({ delta = 0, subjectCode = '', pct = null, asOfDate = '' } = {}) => {
+      if (!isAppReady || isTourActive || companionMode === 'quiet') return;
+      const mem = loadCompanionMemory();
+      if (delta !== 0) {
+        recordProfSyncMismatch({ subject: subjectCode, delta, asOfDate });
+        setMemoryVersion((v) => v + 1);
+      }
+      const numericDelta = Number(delta) || 0;
+      const category =
+        numericDelta < 0
+          ? 'prof_sync_lower'
+          : numericDelta > 0
+          ? 'prof_sync_higher'
+          : 'prof_sync_match';
+      const diffStr = `${Math.abs(numericDelta)} ${Math.abs(numericDelta) === 1 ? 'hr' : 'hrs'}`;
+      triggerMascot(category, {
+        subjectName: subjectCode || undefined,
+        pct: pct !== null && pct !== undefined && Number.isFinite(pct) ? pct.toFixed(1) : undefined,
+        diff: diffStr,
+        asOfDate: asOfDate || undefined,
+        immediate: true,
+        heartBurst: numericDelta >= 0,
+        skipAiPack: true,
+      });
+      void mem;
+    },
+    [isAppReady, isTourActive, companionMode, triggerMascot]
+  );
+
   const completeEpisode = useCallback(
     (episode) => {
       if (!episode?.id) return { xpAwarded: 0 };
@@ -2065,10 +2355,20 @@ export function MascotProvider({
       if (!text || isChatSending) return null;
       setIsChatSending(true);
       const userTurn = { role: 'user', text, ts: Date.now() };
-      const nextHistPreview = [...chatHistory.slice(-3), userTurn];
+      const nextHistPreview = [...chatHistory.slice(-11), userTurn];
       setChatHistory(nextHistPreview);
+      saveChatHistory(companionId, todayIso, nextHistPreview);
 
       const lowest = subjectSummary?.lowestSubject;
+      const safeEntries = (Array.isArray(subjectSummary?.subjectEntries)
+        ? subjectSummary.subjectEntries
+        : []
+      )
+        .filter((e) => (e?.stats?.percentage ?? 0) >= 82)
+        .sort((a, b) => (b.stats?.percentage || 0) - (a.stats?.percentage || 0));
+      const topSafe = safeEntries[0] || null;
+      const memSnap = getMemorySummary(todayIso);
+
       const attendanceContext = {
         streak,
         todayDone: todayProgress.todayLogged,
@@ -2078,24 +2378,67 @@ export function MascotProvider({
           ? {
               code: lowest.subject?.code || '',
               pct: Math.round(Number(lowest.stats?.percentage ?? 75)),
+              mustAttendHours: Number(lowest.stats?.mustAttendHours) || 0,
+              safeSkipsHours: Number(lowest.stats?.safeSkipsHours) || 0,
             }
           : null,
       };
 
       const res = await sendQuickChatTurn({
         companionId,
+        companionMode,
         firstName,
+        friendlyName: firstName,
         bondLevel: bondInfo.level,
+        bondTitle: bondInfo.title,
+        companionMood,
         userMessage: text,
-        history: chatHistory.slice(-4).map((t) => ({ role: t.role, text: t.text })),
+        history: chatHistory.slice(-6).map((t) => ({ role: t.role, text: t.text })),
+        todaySummary: {
+          done: todayProgress.todayLogged,
+          total: todayProgress.todayTotal || todayProgress.todayAnyLogsCount,
+          left: Math.max(0, (todayProgress.todayTotal || 0) - todayProgress.todayLogged),
+        },
+        dangerSubject: lowest
+          ? {
+              code: lowest.subject?.code || '',
+              pct: Math.round(Number(lowest.stats?.percentage ?? 75)),
+              mustAttendHours: Number(lowest.stats?.mustAttendHours) || 0,
+              safeSkipsHours: Number(lowest.stats?.safeSkipsHours) || 0,
+            }
+          : null,
+        safeSubject: topSafe
+          ? {
+              code: topSafe.subject?.code || '',
+              pct: Math.round(Number(topSafe.stats?.percentage ?? 85)),
+              safeSkipsHours: Number(topSafe.stats?.safeSkipsHours) || 0,
+            }
+          : null,
+        yesterdaySummary,
+        topExcuse: memSnap.topExcuse,
+        activeBet: dailyBet,
+        recentProfSyncMismatch: memSnap.recentProfSyncMismatch,
+        rememberedFacts: memSnap.rememberedFacts,
         attendanceContext,
-        memorySummary: getMemorySummary(todayIso),
+        memorySummary: memSnap,
         todayIso,
         vars: buildInterpVars(),
       });
 
       setChatQuotaVersion((v) => v + 1);
       setIsChatSending(false);
+
+      if (res?.newFact) {
+        const factRes = addRememberedFact(res.newFact);
+        if (factRes.added) {
+          setRememberedFacts(factRes.facts);
+          setMemoryVersion((v) => v + 1);
+        }
+      }
+
+      if (Array.isArray(res?.suggestedChips)) {
+        setSuggestedChatChips(res.suggestedChips);
+      }
 
       if (res?.reply) {
         const companionTurn = {
@@ -2104,7 +2447,11 @@ export function MascotProvider({
           mascot: res.mascot || getMascotSrc(companionId, 'smile.png'),
           ts: Date.now(),
         };
-        setChatHistory((prev) => [...prev.slice(-3), companionTurn]);
+        setChatHistory((prev) => {
+          const updated = [...prev.slice(-11), companionTurn];
+          saveChatHistory(companionId, todayIso, updated);
+          return updated;
+        });
         setCurrentMessage({
           id: `chat_${Date.now()}`,
           sceneId: null,
@@ -2175,6 +2522,13 @@ export function MascotProvider({
       bondInfo,
       firstName,
       mood,
+      companionMood,
+      moodReason: companionMoodInfo.reason,
+      rememberedFacts,
+      deleteFact,
+      dailyBet,
+      suggestedChatChips,
+      yesterdaySummary,
       streak,
       todayProgress,
       secretClaimedToday,
@@ -2211,6 +2565,7 @@ export function MascotProvider({
       triggerMascot,
       recordAttendanceEvent,
       notifyWhatIfSim,
+      notifyProfSheetSync,
       notifyThemeChange,
       notifyNetworkChange,
       revealReplies,
@@ -2244,6 +2599,13 @@ export function MascotProvider({
       bondInfo,
       firstName,
       mood,
+      companionMood,
+      companionMoodInfo.reason,
+      rememberedFacts,
+      deleteFact,
+      dailyBet,
+      suggestedChatChips,
+      yesterdaySummary,
       streak,
       todayProgress,
       secretClaimedToday,
@@ -2277,6 +2639,7 @@ export function MascotProvider({
       triggerMascot,
       recordAttendanceEvent,
       notifyWhatIfSim,
+      notifyProfSheetSync,
       notifyThemeChange,
       notifyNetworkChange,
       revealReplies,

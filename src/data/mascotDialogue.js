@@ -1828,6 +1828,9 @@ export const MASCOT_DIALOGUE_BANK = {
   welcome_back: GIRL_EXPANDED_DIALOGUE.welcome_back,
   companion_switch_tease: GIRL_EXPANDED_DIALOGUE.companion_switch_tease,
   whatif_heist: GIRL_EXPANDED_DIALOGUE.whatif_heist,
+  prof_sync_lower: GIRL_EXPANDED_DIALOGUE.prof_sync_lower,
+  prof_sync_higher: GIRL_EXPANDED_DIALOGUE.prof_sync_higher,
+  prof_sync_match: GIRL_EXPANDED_DIALOGUE.prof_sync_match,
 };
 
 export function pickMascotDialogue(

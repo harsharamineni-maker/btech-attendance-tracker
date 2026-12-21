@@ -106,6 +106,11 @@ export default function MascotCompanion() {
     bondInfo,
     firstName,
     mood,
+    companionMood,
+    rememberedFacts = [],
+    deleteFact,
+    dailyBet,
+    suggestedChatChips = [],
     streak,
     todayProgress,
     secretClaimedToday,
@@ -293,34 +298,48 @@ export default function MascotCompanion() {
               </div>
             </div>
 
-            {/* Interactive Mascot Stage + Speech + Segmented Chat / Moments Tabs */}
-            <div className="flex items-center gap-1 p-1 rounded-full bg-[#161A11]/6 border border-[#3F4F24]/15">
+            {/* Interactive Mascot Stage + Speech + Gliding Segmented Chat / Moments Tabs */}
+            <div className="flex items-center gap-1 p-1 rounded-full glass-liquid-inset">
               <button
                 type="button"
                 onClick={() => {
                   setHubTab('chat');
                   setActiveEpisodeId(null);
                 }}
-                className={`flex-1 py-1 px-2.5 rounded-full text-[11px] font-semibold transition-all cursor-pointer ${
+                className={`relative flex-1 py-1 px-2.5 rounded-full text-[11px] font-semibold transition-colors cursor-pointer active:scale-[0.96] ${
                   hubTab === 'chat'
-                    ? 'glass-jewel-olive shadow-xs'
+                    ? 'text-[#FCF9F2]'
                     : 'text-[#434A3C] hover:text-[#161A11]'
                 }`}
               >
-                Chat & Check-In
+                {hubTab === 'chat' && (
+                  <motion.span
+                    layoutId="mascot-hub-tab-pill"
+                    transition={{ type: 'spring', stiffness: 420, damping: 28, mass: 0.85 }}
+                    className="glass-jewel-olive absolute inset-0 rounded-full"
+                  />
+                )}
+                <span className="relative z-10">Chat &amp; Check-In</span>
               </button>
               <button
                 type="button"
                 onClick={() => setHubTab('moments')}
-                className={`flex-1 py-1 px-2.5 rounded-full text-[11px] font-semibold inline-flex items-center justify-center gap-1 transition-all cursor-pointer ${
+                className={`relative flex-1 py-1 px-2.5 rounded-full text-[11px] font-semibold inline-flex items-center justify-center gap-1 transition-colors cursor-pointer active:scale-[0.96] ${
                   hubTab === 'moments'
-                    ? 'glass-jewel-olive shadow-xs'
+                    ? 'text-[#FCF9F2]'
                     : 'text-[#434A3C] hover:text-[#161A11]'
                 }`}
               >
-                <BookHeart className="w-3 h-3" />
-                <span>Moments</span>
-                <span className="font-mono-num text-[9px] opacity-80">
+                {hubTab === 'moments' && (
+                  <motion.span
+                    layoutId="mascot-hub-tab-pill"
+                    transition={{ type: 'spring', stiffness: 420, damping: 28, mass: 0.85 }}
+                    className="glass-jewel-olive absolute inset-0 rounded-full"
+                  />
+                )}
+                <BookHeart className="relative z-10 w-3 h-3" />
+                <span className="relative z-10">Moments</span>
+                <span className="relative z-10 font-mono-num text-[9px] opacity-80">
                   {completedEpisodeIds.length}/{episodes.length}
                 </span>
               </button>
@@ -560,6 +579,48 @@ export default function MascotCompanion() {
               </div>
             )}
 
+            {dailyBet && !showExpandedReplies && (
+              <div className="px-2.5 py-1.5 rounded-xl bg-[#B5741A]/10 dark:bg-[#E2A84B]/12 border border-[#B5741A]/25 text-[11px] text-[#6B430C] dark:text-[#F3CA7E] flex items-center justify-between gap-2">
+                <span className="truncate">
+                  <strong>Bet:</strong> {dailyBet.subjectName}
+                  {dailyBet.slotTime ? ` · ${dailyBet.slotTime}` : ''}
+                </span>
+                <span className="font-mono-num text-[10px] font-semibold uppercase shrink-0">
+                  {dailyBet.status === 'won'
+                    ? 'Won ✓'
+                    : dailyBet.status === 'lost'
+                    ? 'Owe One'
+                    : 'Pending'}
+                </span>
+              </div>
+            )}
+
+            {Array.isArray(rememberedFacts) && rememberedFacts.length > 0 && !showExpandedReplies && (
+              <div className="space-y-1">
+                <p className="text-[9px] font-semibold uppercase tracking-wider text-[#5C6152] px-0.5">
+                  What {companionId === 'boy' ? 'He' : 'She'} Remembers
+                </p>
+                <div className="flex flex-wrap gap-1">
+                  {rememberedFacts.map((fact) => (
+                    <span
+                      key={fact.id}
+                      className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] bg-black/[0.045] dark:bg-white/[0.08] text-[#3E4537] dark:text-[#D5D8CC]"
+                    >
+                      <span className="truncate max-w-[160px]">{fact.text}</span>
+                      <button
+                        type="button"
+                        onClick={() => deleteFact?.(fact.id)}
+                        aria-label={`Forget ${fact.text}`}
+                        className="opacity-60 hover:opacity-100 hover:text-[#AE422B] cursor-pointer"
+                      >
+                        <X className="w-2.5 h-2.5" />
+                      </button>
+                    </span>
+                  ))}
+                </div>
+              </div>
+            )}
+
             {/* Sulking Recovery CTA when yesterday has missed logs */}
             {mood === 'sulking' && missedSummary.missedYesterdayCount > 0 && (
               <button
@@ -667,65 +728,73 @@ export default function MascotCompanion() {
               </div>
             )}
 
-            {/* Capped Daily Quick Chat Bar (6/day online, silent local fallback, hidden offline) */}
+            {/* Multi-Turn Quick Chat Bar (10/day online + keyword-aware offline comebacks) */}
             {!showExpandedReplies && (
               <div className="pt-2 border-t border-[#161A11]/10 space-y-2">
-                {!isOnline ? (
-                  <p className="text-[11px] text-[#5C6152] text-center py-1">
-                    Available online — use Reply &amp; Moments offline
-                  </p>
-                ) : (
-                  <>
-                    <div className="flex items-center justify-between gap-2">
-                      <div className="flex flex-wrap items-center gap-1 min-w-0">
-                        {QUICK_CHAT_STARTERS.map((starter) => (
-                          <button
-                            key={starter}
-                            type="button"
-                            disabled={isChatSending || chatQuotaRemaining <= 0}
-                            onClick={() => handleQuickChatSubmit(starter)}
-                            className="px-2 py-0.5 rounded-full text-[10px] font-medium bg-[#3F4F24]/10 text-[#3F4F24] hover:bg-[#3F4F24]/18 disabled:opacity-45 cursor-pointer truncate transition-colors"
-                          >
-                            {starter}
-                          </button>
-                        ))}
-                      </div>
-                      <span className="font-mono-num text-[9px] font-semibold px-1.5 py-0.5 rounded-full bg-[#161A11]/7 text-[#5C6152] shrink-0 whitespace-nowrap">
-                        {chatQuotaRemaining} left today
-                      </span>
-                    </div>
-
-                    <form
-                      onSubmit={(e) => {
-                        e.preventDefault();
-                        handleQuickChatSubmit();
-                      }}
-                      className="flex items-center gap-1.5"
-                    >
-                      <input
-                        type="text"
-                        value={chatInput}
-                        onChange={(e) => setChatInput(e.target.value)}
-                        maxLength={180}
-                        disabled={isChatSending || chatQuotaRemaining <= 0}
-                        placeholder={
-                          chatQuotaRemaining > 0
-                            ? 'Say something...'
-                            : 'Save some charm for tomorrow~'
-                        }
-                        className="flex-1 min-w-0 px-3 py-1.5 rounded-full text-xs bg-white/70 border border-[#3F4F24]/20 text-[#161A11] placeholder:text-[#6B7062] focus:outline-none focus:border-[#3F4F24]/50 disabled:opacity-55"
-                      />
+                {Array.isArray(suggestedChatChips) && suggestedChatChips.length > 0 && (
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    {suggestedChatChips.map((chip) => (
                       <button
-                        type="submit"
-                        disabled={!chatInput.trim() || isChatSending || chatQuotaRemaining <= 0}
-                        aria-label="Send quick chat"
+                        key={chip}
+                        type="button"
+                        disabled={isChatSending || chatQuotaRemaining <= 0}
+                        onClick={() => handleQuickChatSubmit(chip)}
+                        className="glass-liquid-pill px-2.5 py-1 rounded-full text-[10px] font-semibold text-[#161A11] dark:text-[#F2ECE0] hover:border-[#3F4F24]/55 disabled:opacity-45 cursor-pointer truncate active:scale-[0.96]"
+                      >
+                        {chip}
+                      </button>
+                    ))}
+                  </div>
+                )}
+
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex flex-wrap items-center gap-1 min-w-0">
+                    {QUICK_CHAT_STARTERS.map((starter) => (
+                      <button
+                        key={starter}
+                        type="button"
+                        disabled={isChatSending || chatQuotaRemaining <= 0}
+                        onClick={() => handleQuickChatSubmit(starter)}
+                        className="px-2 py-0.5 rounded-full text-[10px] font-medium bg-[#3F4F24]/10 text-[#3F4F24] hover:bg-[#3F4F24]/18 disabled:opacity-45 cursor-pointer truncate transition-colors"
+                      >
+                        {starter}
+                      </button>
+                    ))}
+                  </div>
+                  <span className="font-mono-num text-[9px] font-semibold px-1.5 py-0.5 rounded-full bg-[#161A11]/7 text-[#5C6152] shrink-0 whitespace-nowrap">
+                    {!isOnline ? 'Offline' : `${chatQuotaRemaining} left`}
+                  </span>
+                </div>
+
+                <form
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    handleQuickChatSubmit();
+                  }}
+                  className="flex items-center gap-1.5"
+                >
+                  <input
+                    type="text"
+                    value={chatInput}
+                    onChange={(e) => setChatInput(e.target.value)}
+                    maxLength={180}
+                    disabled={isChatSending || chatQuotaRemaining <= 0}
+                    placeholder={
+                      chatQuotaRemaining > 0
+                        ? 'Say something...'
+                        : 'Save some charm for tomorrow~'
+                    }
+                    className="flex-1 min-w-0 px-3 py-1.5 rounded-full text-xs bg-white/70 border border-[#3F4F24]/20 text-[#161A11] placeholder:text-[#6B7062] focus:outline-none focus:border-[#3F4F24]/50 disabled:opacity-55"
+                  />
+                  <button
+                    type="submit"
+                    disabled={!chatInput.trim() || isChatSending || chatQuotaRemaining <= 0}
+                    aria-label="Send quick chat"
                         className="p-2 rounded-full glass-jewel-olive disabled:opacity-40 cursor-pointer shrink-0 transition-opacity"
                       >
                         <Send className="w-3.5 h-3.5" />
                       </button>
                     </form>
-                  </>
-                )}
               </div>
             )}
               </>
@@ -875,10 +944,15 @@ export default function MascotCompanion() {
         onClick={pokeMascot}
         aria-label={`Open Mascot Companion Hub (Level ${bondInfo.level} ${bondInfo.title})`}
         title={`Lvl ${bondInfo.level} · ${bondInfo.title}`}
-        className={`fixed right-3.5 md:right-6 bottom-[calc(5.6rem+env(safe-area-inset-bottom,0px))] md:bottom-6 w-[56px] h-[56px] md:w-16 md:h-16 rounded-full glass-liquid-chrome flex items-center justify-center cursor-pointer active:scale-95 transition-transform ${
+        className={`fixed right-3.5 md:right-6 bottom-[calc(5.6rem+env(safe-area-inset-bottom,0px))] md:bottom-6 w-[56px] h-[56px] md:w-16 md:h-16 rounded-full glass-liquid-chrome glass-refract-chrome flex items-center justify-center cursor-pointer active:scale-[0.94] transition-transform ${
           isVisible ? 'pointer-events-auto' : 'pointer-events-none'
         }`}
       >
+        {/* Soft refractive halo behind companion sprite */}
+        <span
+          aria-hidden="true"
+          className={`companion-glass-halo ${bondInfo.level >= 3 ? 'companion-glass-halo-rose' : ''}`}
+        />
         {/* SVG Circular Bond Progress Ring */}
         <svg
           aria-hidden="true"

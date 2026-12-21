@@ -39,6 +39,8 @@ export default function TiltCard({
       el.style.setProperty('--ry', `${ry.toFixed(2)}deg`);
       el.style.setProperty('--mx', `${mx.toFixed(1)}%`);
       el.style.setProperty('--my', `${my.toFixed(1)}%`);
+      el.style.setProperty('--gx', `${mx.toFixed(1)}%`);
+      el.style.setProperty('--gy', `${my.toFixed(1)}%`);
       el.style.setProperty('--ty', `${ty}px`);
       el.style.setProperty('--sc', `${sc}`);
       el.style.setProperty('--glare', `${glare}`);
@@ -103,7 +105,7 @@ export default function TiltCard({
             }
           : undefined
       }
-      className={`relative glass-liquid-card rounded-2xl ${
+      className={`relative glass-liquid-card rounded-[26px] ${
         !canHoverTilt ? 'active:scale-[0.985] transition-transform duration-150' : ''
       } ${className}`}
     >

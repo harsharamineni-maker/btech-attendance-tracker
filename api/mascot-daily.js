@@ -17,72 +17,30 @@ import {
 
 export { VALID_MASCOT_SPRITE_KEYS, DAILY_CAMPUS_THEMES };
 
+const lineItemSchema = {
+  type: 'OBJECT',
+  properties: {
+    text: { type: 'STRING' },
+    sprite: { type: 'STRING', enum: VALID_MASCOT_SPRITE_KEYS },
+  },
+  required: ['text', 'sprite'],
+};
+
 const MASCOT_DAILY_RESPONSE_SCHEMA = {
   type: 'OBJECT',
   properties: {
-    present: {
-      type: 'ARRAY',
-      items: {
-        type: 'OBJECT',
-        properties: {
-          text: { type: 'STRING' },
-          sprite: { type: 'STRING', enum: VALID_MASCOT_SPRITE_KEYS },
-        },
-        required: ['text', 'sprite'],
-      },
-    },
-    absentSafe: {
-      type: 'ARRAY',
-      items: {
-        type: 'OBJECT',
-        properties: {
-          text: { type: 'STRING' },
-          sprite: { type: 'STRING', enum: VALID_MASCOT_SPRITE_KEYS },
-        },
-        required: ['text', 'sprite'],
-      },
-    },
-    absentDanger: {
-      type: 'ARRAY',
-      items: {
-        type: 'OBJECT',
-        properties: {
-          text: { type: 'STRING' },
-          sprite: { type: 'STRING', enum: VALID_MASCOT_SPRITE_KEYS },
-        },
-        required: ['text', 'sprite'],
-      },
-    },
-    blush: {
-      type: 'ARRAY',
-      items: {
-        type: 'OBJECT',
-        properties: {
-          text: { type: 'STRING' },
-          sprite: { type: 'STRING', enum: VALID_MASCOT_SPRITE_KEYS },
-        },
-        required: ['text', 'sprite'],
-      },
-    },
-    lateNight: {
-      type: 'ARRAY',
-      items: {
-        type: 'OBJECT',
-        properties: {
-          text: { type: 'STRING' },
-          sprite: { type: 'STRING', enum: VALID_MASCOT_SPRITE_KEYS },
-        },
-        required: ['text', 'sprite'],
-      },
-    },
-    dailyDare: {
-      type: 'OBJECT',
-      properties: {
-        text: { type: 'STRING' },
-        sprite: { type: 'STRING', enum: VALID_MASCOT_SPRITE_KEYS },
-      },
-      required: ['text', 'sprite'],
-    },
+    present: { type: 'ARRAY', items: lineItemSchema },
+    absentSafe: { type: 'ARRAY', items: lineItemSchema },
+    absentDanger: { type: 'ARRAY', items: lineItemSchema },
+    excuseCallout: { type: 'ARRAY', items: lineItemSchema },
+    betOffer: { type: 'ARRAY', items: lineItemSchema },
+    betWon: { type: 'ARRAY', items: lineItemSchema },
+    betLost: { type: 'ARRAY', items: lineItemSchema },
+    protectiveCheckin: { type: 'ARRAY', items: lineItemSchema },
+    blush: { type: 'ARRAY', items: lineItemSchema },
+    lateNight: { type: 'ARRAY', items: lineItemSchema },
+    dailyDare: lineItemSchema,
+    dailySecret: lineItemSchema,
     banter: {
       type: 'ARRAY',
       items: {
@@ -118,12 +76,25 @@ const MASCOT_DAILY_RESPONSE_SCHEMA = {
   ],
 };
 
+const VALID_MOODS = new Set([
+  'protective',
+  'missed_you',
+  'sulky',
+  'proud',
+  'late_night_soft',
+  'playful',
+]);
+
 function sanitizeSubjectInfo(raw) {
   if (!raw || typeof raw !== 'object') return null;
-  const name = sanitizeShortText(raw.name, 24, '');
+  const name = sanitizeShortText(raw.name || raw.code, 24, '');
   if (!name) return null;
-  const pct = clampNumber(raw.pct, 0, 100, 75);
-  return { name, pct };
+  return {
+    name,
+    pct: clampNumber(raw.pct, 0, 100, 75),
+    mustAttendHours: clampNumber(raw.mustAttendHours, 0, 99, 0),
+    safeSkipsHours: clampNumber(raw.safeSkipsHours, 0, 99, 0),
+  };
 }
 
 function resolveDailyTheme(requestedThemeId, recentThemes = []) {
@@ -141,13 +112,37 @@ function resolveDailyTheme(requestedThemeId, recentThemes = []) {
 export function sanitizeMascotDailyInput(body = {}) {
   const safeBody = body && typeof body === 'object' ? body : {};
   const companionId = safeBody.companionId === 'boy' ? 'boy' : 'girl';
-  const firstName = sanitizeShortText(safeBody.firstName, 24, 'troublemaker');
+  const firstName = sanitizeShortText(
+    safeBody.friendlyName || safeBody.firstName,
+    24,
+    'troublemaker'
+  );
   const bondLevel = clampNumber(safeBody.bondLevel, 1, 9, 1);
+  const companionMood = VALID_MOODS.has(safeBody.companionMood)
+    ? safeBody.companionMood
+    : 'playful';
   const streak = clampNumber(safeBody.streak, 0, 365, 0);
   const dayOfWeek = sanitizeShortText(safeBody.dayOfWeek, 16, 'Today');
   const dangerSubject = sanitizeSubjectInfo(safeBody.dangerSubject);
   const safeSubject = sanitizeSubjectInfo(safeBody.safeSubject);
-  const memorySummary = sanitizeMemorySummary(safeBody.memorySummary);
+  const todayFirstClass = sanitizeShortText(safeBody.todayFirstClass, 32, '');
+  const memorySummary = sanitizeMemorySummary({
+    ...(safeBody.memorySummary && typeof safeBody.memorySummary === 'object'
+      ? safeBody.memorySummary
+      : {}),
+    ...(safeBody.yesterdaySummary ? { yesterdaySummary: safeBody.yesterdaySummary } : {}),
+    ...(safeBody.topExcuse ? { topExcuse: safeBody.topExcuse } : {}),
+    ...(Array.isArray(safeBody.rememberedFacts)
+      ? { rememberedFacts: safeBody.rememberedFacts }
+      : {}),
+  });
+  const recentProfSyncMismatch =
+    safeBody.recentProfSyncMismatch && typeof safeBody.recentProfSyncMismatch === 'object'
+      ? {
+          subject: sanitizeShortText(safeBody.recentProfSyncMismatch.subject, 20, ''),
+          delta: clampNumber(safeBody.recentProfSyncMismatch.delta, -99, 99, 0),
+        }
+      : null;
   const recentThemes = Array.isArray(safeBody.memorySummary?.recentThemes)
     ? safeBody.memorySummary.recentThemes
         .slice(0, 7)
@@ -166,10 +161,13 @@ export function sanitizeMascotDailyInput(body = {}) {
     companionId,
     firstName,
     bondLevel,
+    companionMood,
     streak,
     dayOfWeek,
     dangerSubject,
     safeSubject,
+    todayFirstClass,
+    recentProfSyncMismatch,
     memorySummary,
     theme,
     recentLines,
@@ -177,13 +175,27 @@ export function sanitizeMascotDailyInput(body = {}) {
   };
 }
 
+const ARRAY_PACK_SLOTS = [
+  'present',
+  'absentSafe',
+  'absentDanger',
+  'excuseCallout',
+  'betOffer',
+  'betWon',
+  'betLost',
+  'protectiveCheckin',
+  'blush',
+  'lateNight',
+];
+
 export function countValidPackItems(pack) {
   if (!pack || typeof pack !== 'object') return 0;
   let total = 0;
-  ['present', 'absentSafe', 'absentDanger', 'blush', 'lateNight'].forEach((k) => {
+  ARRAY_PACK_SLOTS.forEach((k) => {
     if (Array.isArray(pack[k])) total += pack[k].length;
   });
   if (pack.dailyDare?.text) total += 1;
+  if (pack.dailySecret?.text) total += 1;
   if (Array.isArray(pack.banter)) {
     total += pack.banter.length;
   }
@@ -199,7 +211,7 @@ export function sanitizeMascotPackOutput(raw) {
       .slice(0, maxCount)
       .map((item) => {
         const cleaned = cleanLineCopy(item?.text);
-        if (hasBannedOrMalformedText(cleaned, 160)) return null;
+        if (hasBannedOrMalformedText(cleaned, 165)) return null;
         return {
           text: cleaned,
           sprite: sanitizeSpriteKey(item?.sprite),
@@ -208,13 +220,13 @@ export function sanitizeMascotPackOutput(raw) {
       .filter(Boolean);
   };
 
-  const normalizeDare = (rawDare) => {
-    if (!rawDare || typeof rawDare !== 'object') return null;
-    const text = cleanLineCopy(rawDare.text);
-    if (hasBannedOrMalformedText(text, 160)) return null;
+  const normalizeSingle = (rawItem) => {
+    if (!rawItem || typeof rawItem !== 'object') return null;
+    const text = cleanLineCopy(rawItem.text);
+    if (hasBannedOrMalformedText(text, 165)) return null;
     return {
       text,
-      sprite: sanitizeSpriteKey(rawDare.sprite),
+      sprite: sanitizeSpriteKey(rawItem.sprite),
     };
   };
 
@@ -224,7 +236,7 @@ export function sanitizeMascotPackOutput(raw) {
       .slice(0, 3)
       .map((scene) => {
         const opening = cleanLineCopy(scene?.opening);
-        if (hasBannedOrMalformedText(opening, 160)) return null;
+        if (hasBannedOrMalformedText(opening, 165)) return null;
 
         const options = Array.isArray(scene?.options)
           ? scene.options
@@ -232,7 +244,7 @@ export function sanitizeMascotPackOutput(raw) {
               .map((opt) => {
                 const label = cleanLineCopy(opt?.label);
                 const reply = cleanLineCopy(opt?.reply);
-                if (hasBannedOrMalformedText(label, 52) || hasBannedOrMalformedText(reply, 160)) {
+                if (hasBannedOrMalformedText(label, 52) || hasBannedOrMalformedText(reply, 165)) {
                   return null;
                 }
                 return {
@@ -258,29 +270,40 @@ export function sanitizeMascotPackOutput(raw) {
     present: normalizeReactionArray(obj.present, 3),
     absentSafe: normalizeReactionArray(obj.absentSafe, 3),
     absentDanger: normalizeReactionArray(obj.absentDanger, 3),
+    excuseCallout: normalizeReactionArray(obj.excuseCallout, 2),
+    betOffer: normalizeReactionArray(obj.betOffer, 2),
+    betWon: normalizeReactionArray(obj.betWon, 2),
+    betLost: normalizeReactionArray(obj.betLost, 2),
+    protectiveCheckin: normalizeReactionArray(obj.protectiveCheckin, 2),
     blush: normalizeReactionArray(obj.blush, 3),
     lateNight: normalizeReactionArray(obj.lateNight, 2),
-    dailyDare: normalizeDare(obj.dailyDare),
+    dailyDare: normalizeSingle(obj.dailyDare),
+    dailySecret: normalizeSingle(obj.dailySecret),
     banter: normalizeBanterArray(obj.banter),
   };
 }
 
 function buildDailySystemInstruction(input) {
-  const header = buildVoiceSystemHeader(input.companionId, input.firstName, input.bondLevel);
+  const header = buildVoiceSystemHeader(
+    input.companionId,
+    input.firstName,
+    input.bondLevel,
+    input.companionMood
+  );
 
   return `${header}
 
-TODAY'S CAMPUS THEME (build the pack's mood and callbacks naturally around this angle):
+TODAY'S CAMPUS THEME:
 - Theme ID: "${input.theme.id}" — ${input.theme.label}
 
-ORIGINALITY & MEMORY RULES:
-- Every reaction and banter scene MUST be 100% original—do NOT repeat or lightly reword anything from recentOpenings or avoidRepeatingThemes.
-- Use memorySummary naturally when interesting (e.g. playfully call out their mostBunkedSubject, savedFromDanger comeback wins, or daysAway if >= 3)—never read stats aloud like a spreadsheet.
-- Banter Option Labels: Short and cheeky (2-5 words, under 44 chars).
+ORIGINALITY & PERSONAL MEMORY RULES:
+- Every line MUST sound written specifically for ${input.firstName} today—weave in their dangerSubject, safeSubject, todayFirstClass, yesterdaySummary, topExcuse, recentProfSyncMismatch, or rememberedFacts naturally when interesting (never like a spreadsheet).
+- Do NOT repeat or lightly reword anything from recentOpenings or avoidRepeatingThemes.
+- Banter option labels: Short and cheeky (2-5 words, under 44 chars).
 
 SPRITES & SCHEMA:
 - Use ONLY sprite keys from: ${VALID_MASCOT_SPRITE_KEYS.join(', ')}.
-- Return STRICT JSON matching the schema: present (3 items), absentSafe (3 items), absentDanger (3 items), blush (3 items), lateNight (2 items), dailyDare (1 punchy 1-line campus challenge), and banter (3 distinct 2-turn scenes with 2 options each).`;
+- Return STRICT JSON containing: present (3), absentSafe (2), absentDanger (2), excuseCallout (2), betOffer (2), betWon (2), betLost (2), protectiveCheckin (2), blush (2), lateNight (2), dailyDare (1), dailySecret (1), and banter (2 distinct 2-turn scenes with 2 options each).`;
 }
 
 export default async function handler(req, res) {
@@ -302,13 +325,16 @@ export default async function handler(req, res) {
 
     const contextSummary = {
       companionId: input.companionId,
-      firstName: input.firstName,
+      friendlyName: input.firstName,
       bondLevel: input.bondLevel,
+      companionMood: input.companionMood,
       streak: input.streak,
       dayOfWeek: input.dayOfWeek,
       theme: input.theme,
+      todayFirstClass: input.todayFirstClass,
       dangerSubject: input.dangerSubject,
       safeSubject: input.safeSubject,
+      recentProfSyncMismatch: input.recentProfSyncMismatch,
       memorySummary: input.memorySummary,
       avoidRepeatingThemes: input.recentLines,
       recentOpenings: input.recentOpenings,
@@ -326,17 +352,17 @@ export default async function handler(req, res) {
           role: 'user',
           parts: [
             {
-              text: `Generate today's themed fresh companion pack JSON matching the voice examples above:\n${JSON.stringify(
+              text: `Generate today's personalized companion pack JSON matching the voice examples above:\n${JSON.stringify(
                 contextSummary
               )}`,
             },
           ],
         },
       ],
-      maxOutputTokens: 950,
+      maxOutputTokens: 1200,
       temperature: 0.95,
       responseSchema: MASCOT_DAILY_RESPONSE_SCHEMA,
-      timeoutMs: 6000,
+      timeoutMs: 6500,
       failoverDelayMs: 120,
       finalRetryDelayMs: 0,
       logTag: 'mascot-daily',

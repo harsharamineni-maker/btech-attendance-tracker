@@ -143,7 +143,8 @@ export function normalizeStudentRecord(docOrObj, todayIso = getTodayLocal()) {
     timetable,
     holidays,
     todayIso,
-    dayOverrides
+    dayOverrides,
+    raw.officialBaselines && typeof raw.officialBaselines === 'object' ? raw.officialBaselines : {}
   );
 
   const targetPct = Number(profile.targetPercentage) || 75;
