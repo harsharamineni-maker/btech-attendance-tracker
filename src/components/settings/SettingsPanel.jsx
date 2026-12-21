@@ -975,6 +975,11 @@ export default function SettingsPanel({
             />
           </div>
 
+          {/* Zero-Spam Holiday Silence Reassurance */}
+          <div className="px-4 py-2 text-[11px] text-[#4A5042]/80 dark:text-[#A5AE98]/85 bg-black/[0.015] dark:bg-white/[0.02]">
+            Automatically silent on Sundays, campus holidays, semester breaks, and days with 0 classes.
+          </div>
+
           {/* iOS Non-Standalone Helper Tip */}
           {isIosNonStandalone() && (
             <div className="px-4 py-2.5 bg-[#B5741A]/10 dark:bg-[#E2A84B]/12 text-[11px] text-[#6B430C] dark:text-[#F3CA7E]">

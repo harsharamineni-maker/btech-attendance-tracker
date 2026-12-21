@@ -13,12 +13,15 @@ import ModalPortal from '../ui/ModalPortal';
 import ComponentTypeBadge from '../ui/ComponentTypeBadge';
 import { STATUS_COLORS } from '../../utils/attendanceMath';
 import { formatLastActiveLabel } from '../../utils/adminAnalytics';
+import { formatLastSeen, getInitials, isUserOnline } from '../../utils/presence';
 
 export default function StudentDetailDrawer({ student, onClose }) {
   const [filterMode, setFilterMode] = useState('All');
+  const [avatarFailed, setAvatarFailed] = useState(false);
 
   useEffect(() => {
     setFilterMode('All');
+    setAvatarFailed(false);
   }, [student?.uid]);
 
   useEffect(() => {
@@ -116,22 +119,43 @@ export default function StudentDetailDrawer({ student, onClose }) {
           {/* Header */}
           <div className="flex items-start justify-between gap-3">
             <div className="flex items-center gap-3 min-w-0">
-              {student.photoURL ? (
-                <img
-                  src={student.photoURL}
-                  alt=""
-                  className="w-12 h-12 rounded-full object-cover border border-[#E4DAC7] shrink-0"
-                />
-              ) : (
-                <div className="w-12 h-12 rounded-full bg-[#3F4F24] text-[#FAF7F0] text-sm font-semibold flex items-center justify-center shrink-0">
-                  {student.name.slice(0, 2).toUpperCase()}
-                </div>
-              )}
+              <div className="relative shrink-0">
+                {student.photoURL && !avatarFailed ? (
+                  <img
+                    src={student.photoURL}
+                    alt=""
+                    referrerPolicy="no-referrer"
+                    onError={() => setAvatarFailed(true)}
+                    className="w-12 h-12 rounded-full object-cover border border-[#E4DAC7]"
+                  />
+                ) : (
+                  <div className="w-12 h-12 rounded-full bg-[#3F4F24] text-[#FAF7F0] text-sm font-semibold flex items-center justify-center">
+                    {getInitials(student.name)}
+                  </div>
+                )}
+                {isUserOnline(student.presence) && (
+                  <span
+                    title="Online now"
+                    className="absolute bottom-0 right-0 w-3 h-3 rounded-full bg-emerald-500 ring-2 ring-[#FAF7F0] dark:ring-[#181D14] animate-pulse"
+                  />
+                )}
+              </div>
               <div className="min-w-0">
                 <h3 className="font-display text-xl font-semibold text-[#161A11] truncate">
                   {student.name}
                 </h3>
-                <p className="text-xs text-[#5C6152] truncate">{student.email}</p>
+                <p className="text-xs text-[#5C6152] truncate">
+                  {student.email} ·{' '}
+                  <span
+                    className={
+                      isUserOnline(student.presence)
+                        ? 'text-emerald-700 dark:text-emerald-400 font-semibold'
+                        : ''
+                    }
+                  >
+                    {formatLastSeen(student.presence)}
+                  </span>
+                </p>
                 <div className="flex flex-wrap items-center gap-1.5 mt-1.5">
                   <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-[#3F4F24]/12 text-[#2E3B18] text-[11px] font-semibold">
                     <GraduationCap className="w-3 h-3" />

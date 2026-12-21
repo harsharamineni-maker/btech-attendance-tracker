@@ -229,6 +229,7 @@ export function normalizeStudentRecord(docOrObj, todayIso = getTodayLocal()) {
     lastUpdatedMs,
     lastActiveDate,
     isActiveToday: Boolean(lastActiveDate && lastActiveDate === todayIso),
+    presence: raw.presence && typeof raw.presence === 'object' ? raw.presence : null,
     bondLevel: bondInfo.level,
     bondLevelTitle: bondInfo.title,
     bondXp,

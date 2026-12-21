@@ -100,9 +100,11 @@ import {
 import {
   buildPushMetadata,
   getActivePushSubscription,
+  resetPushSyncDedupe,
   subscribeToPush,
   syncPushSubscription,
 } from './utils/pushNotifications';
+import { startPresenceHeartbeat } from './utils/presence';
 import { buildDemoBTechState } from './data/demoSchedule';
 
 const NON_LOG_SYNC_KEYS = [
@@ -416,7 +418,8 @@ export default function App() {
 
       if (!firebaseUser) {
         cloudHydratedRef.current = false;
-        setUser(null);
+        resetPushSyncDedupe();
+    setUser(null);
         setDataLoading(false);
         setState(createInitialState());
         setActiveTab('dashboard');
@@ -766,6 +769,7 @@ export default function App() {
       }
     }
 
+    resetPushSyncDedupe();
     setUser(null);
     setLocalPreviewMode(false);
     setTourOpen(false);
@@ -923,6 +927,7 @@ export default function App() {
             subscription: res.subscription,
             metadata: meta,
             action: 'upsert',
+            force: true,
           });
         }
         setNotifPromptState((prev) => saveNotifPromptState(recordPromptOptIn(prev)));
@@ -961,8 +966,17 @@ export default function App() {
     [showToast, subjectSummary, streak]
   );
 
-  // Keep lightweight pushSubscriptions/{uid} metadata synced when opted-in
-  const lastPushSyncHashRef = useRef('');
+  // Ultra-light online presence heartbeat (strictly visible tabs, <= 1 write / 2 min)
+  useEffect(() => {
+    if (!user?.uid || !db) return undefined;
+    const userRef = doc(db, 'users', user.uid);
+    return startPresenceHeartbeat({
+      writePresence: (presence) => setDoc(userRef, { presence }, { merge: true }),
+      makeTimestamp: () => serverTimestamp(),
+    });
+  }, [user?.uid]);
+
+  // Keep lightweight pushSubscriptions/{uid} metadata synced (1.5s debounce + hash dedupe)
   useEffect(() => {
     if (!user?.uid || !state.notifications?.enabled || !state.notifications?.pushSubscribed) return undefined;
     if (typeof navigator !== 'undefined' && navigator.onLine === false) return undefined;
@@ -972,9 +986,6 @@ export default function App() {
         const sub = await getActivePushSubscription();
         if (!sub) return;
         const meta = buildPushMetadata({ state, subjectSummary, user, streak });
-        const hash = JSON.stringify(meta);
-        if (hash === lastPushSyncHashRef.current) return;
-        lastPushSyncHashRef.current = hash;
         await syncPushSubscription({
           uid: user.uid,
           subscription: sub.toJSON(),
@@ -984,7 +995,7 @@ export default function App() {
       } catch {
         // Silent background metadata refresh
       }
-    }, 1200);
+    }, 1500);
     return () => clearTimeout(timer);
   }, [
     user,

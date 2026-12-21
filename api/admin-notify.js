@@ -1,9 +1,10 @@
 /**
  * api/admin-notify.js
  *
- * POST /api/admin-notify
- * Broadcasts an admin in-app notice as a Web Push notification to all subscribed users.
- * Requires a valid Firebase Auth ID token belonging to the configured Admin UID or ADMIN_EMAILS.
+ * GET  /api/admin-notify  -> Returns privacy-safe push subscriber metadata (never endpoint/keys)
+ * POST /api/admin-notify  -> Broadcasts an admin in-app notice as a Web Push notification
+ *
+ * Both methods require a valid Firebase Auth ID token belonging to the configured Admin UID or ADMIN_EMAILS.
  * Uses distinct tag `bunkly-notice-<noticeId>` and NEVER mutates `sentSlotsToday` or `recentTemplateIds`.
  */
 import * as webpushMod from 'web-push';
@@ -41,10 +42,26 @@ function sanitizeNoticeTagId(rawId) {
   return cleaned || `broadcast-${Date.now()}`;
 }
 
+function toSafeSubscriber(sub) {
+  return {
+    uid: String(sub?.uid || sub?.id || '').trim(),
+    enabled: Boolean(sub?.enabled),
+    frequency: sub?.frequency === '3x' ? '3x' : '2x',
+    lockScreenStyle: sub?.lockScreenStyle === 'discreet' ? 'discreet' : 'companion',
+    lastSentDate: sub?.lastSentDate ? String(sub.lastSentDate).slice(0, 12) : null,
+    updatedAt: typeof sub?.updatedAt === 'number' && Number.isFinite(sub.updatedAt) ? sub.updatedAt : null,
+    weekdayClassCounts:
+      sub?.weekdayClassCounts && typeof sub.weekdayClassCounts === 'object'
+        ? sub.weekdayClassCounts
+        : null,
+    userHolidayDates: Array.isArray(sub?.userHolidayDates) ? sub.userHolidayDates : [],
+  };
+}
+
 export default async function handler(req, res) {
-  if (req.method !== 'POST') {
-    res.setHeader('Allow', 'POST');
-    return res.status(405).json({ ok: false, error: 'Method not allowed. Use POST.' });
+  if (req.method !== 'GET' && req.method !== 'POST') {
+    res.setHeader('Allow', 'GET, POST');
+    return res.status(405).json({ ok: false, error: 'Method not allowed. Use GET or POST.' });
   }
 
   const authHeader = String(req.headers?.authorization || req.headers?.Authorization || '').trim();
@@ -68,6 +85,44 @@ export default async function handler(req, res) {
     return res.status(403).json({ ok: false, error: 'Forbidden: admin privileges required.' });
   }
 
+  const listFn =
+    typeof req._listSubsImpl === 'function' ? req._listSubsImpl : listPushSubscriptionDocs;
+  const usingListMock = typeof req._listSubsImpl === 'function';
+
+  // ---- GET: Safe subscriber metadata lookup (strictly strips endpoint/keys/p256dh/auth) ----
+  if (req.method === 'GET') {
+    if (!usingListMock && !isFirestoreAdminConfigured()) {
+      return res.status(200).json({
+        ok: false,
+        reason: 'missing_service_account',
+        count: 0,
+        subscribers: [],
+      });
+    }
+
+    const listRes = await listFn();
+    if (!listRes?.ok) {
+      return res.status(200).json({
+        ok: false,
+        reason: 'list_failed',
+        count: 0,
+        subscribers: [],
+      });
+    }
+
+    const subscribers = (listRes.docs || [])
+      .map(toSafeSubscriber)
+      .filter((s) => Boolean(s.uid));
+    const count = subscribers.filter((s) => s.enabled).length;
+
+    return res.status(200).json({
+      ok: true,
+      count,
+      subscribers,
+    });
+  }
+
+  // ---- POST: Broadcast admin notice Web Push ----
   const body = req.body && typeof req.body === 'object' ? req.body : {};
   const rawTitle = String(body.title || '').replace(/\s+/g, ' ').trim();
   if (!rawTitle) {
@@ -80,8 +135,6 @@ export default async function handler(req, res) {
   const url = sanitizeRelativeUrl(body.url);
   const noticeTagId = sanitizeNoticeTagId(body.noticeId);
 
-  const listFn =
-    typeof req._listSubsImpl === 'function' ? req._listSubsImpl : listPushSubscriptionDocs;
   const deleteFn =
     typeof req._deleteSubImpl === 'function' ? req._deleteSubImpl : deletePushSubscriptionDoc;
   const sendFn =
@@ -89,8 +142,7 @@ export default async function handler(req, res) {
       ? req._sendPushImpl
       : (sub, payloadStr) => webpush.sendNotification(sub, payloadStr);
 
-  const usingMocks =
-    typeof req._listSubsImpl === 'function' || typeof req._sendPushImpl === 'function';
+  const usingMocks = usingListMock || typeof req._sendPushImpl === 'function';
 
   if (!usingMocks && (!isFirestoreAdminConfigured() || !configureVapid())) {
     return res.status(200).json({

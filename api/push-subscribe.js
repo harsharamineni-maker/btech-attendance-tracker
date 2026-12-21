@@ -13,7 +13,7 @@ import {
   isFirestoreAdminConfigured,
   setPushSubscriptionDoc,
 } from './_firestoreAdmin.js';
-import { getIstDateAndWeekday, pickPushCopy } from './_pushTemplates.js';
+import { getIstDateAndWeekday, normalizeWeekdayKey, pickPushCopy } from './_pushTemplates.js';
 
 function configureVapid() {
   const publicKey = String(process.env.VAPID_PUBLIC_KEY || process.env.VITE_VAPID_PUBLIC_KEY || '').trim();
@@ -91,13 +91,21 @@ export default async function handler(req, res) {
       return res.status(400).json({ ok: false, reason: 'invalid_subscription' });
     }
 
-    const weekdayCounts = {};
+    const weekdayCounts = { Mon: 0, Tue: 0, Wed: 0, Thu: 0, Fri: 0, Sat: 0, Sun: 0 };
     const weekdayFirstClass = {};
-    ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'].forEach((d) => {
-      weekdayCounts[d] = Math.max(0, Math.round(Number(body.weekdayClassCounts?.[d]) || 0));
-      const fc = String(body.weekdayFirstClass?.[d] || '').trim().slice(0, 40);
-      if (fc) weekdayFirstClass[d] = fc;
-    });
+    if (body.weekdayClassCounts && typeof body.weekdayClassCounts === 'object') {
+      Object.entries(body.weekdayClassCounts).forEach(([rawKey, val]) => {
+        const d = normalizeWeekdayKey(rawKey);
+        if (d) weekdayCounts[d] = Math.max(0, Math.round(Number(val) || 0));
+      });
+    }
+    if (body.weekdayFirstClass && typeof body.weekdayFirstClass === 'object') {
+      Object.entries(body.weekdayFirstClass).forEach(([rawKey, val]) => {
+        const d = normalizeWeekdayKey(rawKey);
+        const fc = String(val || '').trim().slice(0, 40);
+        if (d && fc) weekdayFirstClass[d] = fc;
+      });
+    }
 
     const dangerSubjectsSummary = Array.isArray(body.dangerSubjectsSummary)
       ? body.dangerSubjectsSummary
@@ -125,6 +133,7 @@ export default async function handler(req, res) {
     const existing = existingRes?.ok ? existingRes.doc : null;
 
     const docData = {
+      uid,
       subscription: {
         endpoint: String(subscription.endpoint),
         keys: {
@@ -144,7 +153,16 @@ export default async function handler(req, res) {
       dangerSubject,
       presentStreak: Math.max(0, Math.round(Number(body.presentStreak ?? 0))),
       holidayDates: Array.isArray(body.holidayDates)
-        ? body.holidayDates.slice(0, 60).map((d) => String(d).slice(0, 12))
+        ? body.holidayDates.slice(0, 62).map((d) => String(d).slice(0, 12))
+        : [],
+      userHolidayDates: Array.isArray(body.userHolidayDates)
+        ? [...new Set(body.userHolidayDates.map((d) => String(d).trim()).filter((d) => /^\d{4}-\d{2}-\d{2}$/.test(d)))]
+            .sort()
+            .slice(0, 65)
+        : Array.isArray(body.holidayDates)
+        ? [...new Set(body.holidayDates.map((d) => String(d).trim()).filter((d) => /^\d{4}-\d{2}-\d{2}$/.test(d)))]
+            .sort()
+            .slice(0, 65)
         : [],
       lastCompletedDate: body.lastCompletedDate ? String(body.lastCompletedDate).slice(0, 12) : null,
       ...(existing?.recentTemplateIds ? { recentTemplateIds: existing.recentTemplateIds } : {}),

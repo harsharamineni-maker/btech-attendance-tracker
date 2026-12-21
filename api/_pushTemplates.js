@@ -37,17 +37,117 @@ export function getIstDateAndWeekday(now = new Date()) {
   };
 }
 
+const FULL_DAY_MAP = {
+  sunday: 'Sun', sun: 'Sun', '0': 'Sun',
+  monday: 'Mon', mon: 'Mon', '1': 'Mon',
+  tuesday: 'Tue', tue: 'Tue', '2': 'Tue',
+  wednesday: 'Wed', wed: 'Wed', '3': 'Wed',
+  thursday: 'Thu', thu: 'Thu', '4': 'Thu',
+  friday: 'Fri', fri: 'Fri', '5': 'Fri',
+  saturday: 'Sat', sat: 'Sat', '6': 'Sat',
+};
+
+export function normalizeWeekdayKey(rawKey) {
+  const k = String(rawKey ?? '').trim().toLowerCase();
+  if (!k) return '';
+  return FULL_DAY_MAP[k] || FULL_DAY_MAP[k.slice(0, 3)] || '';
+}
+
+function normalizeWeekdayCounts(rawMap) {
+  const out = { Mon: 0, Tue: 0, Wed: 0, Thu: 0, Fri: 0, Sat: 0, Sun: 0 };
+  if (!rawMap || typeof rawMap !== 'object') return out;
+  Object.entries(rawMap).forEach(([k, v]) => {
+    const norm = normalizeWeekdayKey(k);
+    if (!norm) return;
+    const n = Number(v);
+    if (Number.isFinite(n) && n > 0) out[norm] = Math.round(n);
+  });
+  return out;
+}
+
 /**
- * Pure decision gate for whether a given pushSubscriptions/{uid} doc should receive `slot`.
+ * Pure global campus silence gate evaluated before checking any individual subscriber.
+ * Manual admin notice broadcasts (`POST /api/admin-notify`) intentionally bypass this gate.
  */
-export function shouldSendSlotToSub(sub, { slot, istDate, istWeekday } = {}) {
-  if (!sub || !sub.enabled) return { send: false, reason: 'disabled' };
+export function evaluateGlobalSilenceGate(calendar = null, { istDate = '', istWeekday = 'Mon' } = {}) {
+  const cal = calendar && typeof calendar === 'object' ? calendar : {};
+  const overrideDay =
+    istDate && cal.dayOverrides && typeof cal.dayOverrides === 'object'
+      ? normalizeWeekdayKey(cal.dayOverrides[istDate])
+      : '';
+  const normIstWeekday = normalizeWeekdayKey(istWeekday) || istWeekday;
+  const effectiveWeekday = overrideDay || normIstWeekday;
+
+  if (cal.semesterActive === false) {
+    return { skip: true, globalSkipReason: 'semester_paused', label: 'Semester paused by admin', effectiveWeekday };
+  }
+  if (cal.semesterStartDate && istDate && istDate < cal.semesterStartDate) {
+    return {
+      skip: true,
+      globalSkipReason: 'before_semester_start',
+      label: `Semester starts ${cal.semesterStartDate}`,
+      effectiveWeekday,
+    };
+  }
+  if (cal.semesterEndDate && istDate && istDate > cal.semesterEndDate) {
+    return {
+      skip: true,
+      globalSkipReason: 'after_semester_end',
+      label: `Semester ended ${cal.semesterEndDate}`,
+      effectiveWeekday,
+    };
+  }
+  if (Array.isArray(cal.holidays) && istDate) {
+    const hit = cal.holidays.find((h) => h?.date === istDate);
+    if (hit) {
+      return {
+        skip: true,
+        globalSkipReason: 'campus_holiday',
+        label: hit.label || 'Campus Holiday',
+        effectiveWeekday,
+      };
+    }
+  }
+  if (Array.isArray(cal.holidayRanges) && istDate) {
+    const hitRange = cal.holidayRanges.find(
+      (r) => r?.start && r?.end && r.start <= istDate && istDate <= r.end
+    );
+    if (hitRange) {
+      return {
+        skip: true,
+        globalSkipReason: 'campus_holiday',
+        label: hitRange.label || 'Semester Break',
+        effectiveWeekday,
+      };
+    }
+  }
+  if (effectiveWeekday === 'Sun') {
+    return { skip: true, globalSkipReason: 'sunday', label: 'Sunday', effectiveWeekday };
+  }
+
+  return { skip: false, globalSkipReason: null, label: null, effectiveWeekday };
+}
+
+/**
+ * Pure per-user decision gate for whether a given pushSubscriptions/{uid} doc should receive `slot`.
+ */
+export function shouldSendSlotToSub(
+  sub,
+  { slot, istDate, istWeekday, effectiveWeekday = null } = {}
+) {
+  if (!sub || sub.enabled !== true) return { send: false, reason: 'disabled' };
   if (!sub.subscription?.endpoint) return { send: false, reason: 'no_endpoint' };
   if (!VALID_PUSH_SLOTS.includes(slot)) return { send: false, reason: 'invalid_slot' };
-  if (istWeekday === 'Sun') return { send: false, reason: 'sunday' };
 
-  if (Array.isArray(sub.holidayDates) && sub.holidayDates.includes(istDate)) {
-    return { send: false, reason: 'holiday' };
+  const targetWeekday = normalizeWeekdayKey(effectiveWeekday || istWeekday) || effectiveWeekday || istWeekday;
+  if (targetWeekday === 'Sun') return { send: false, reason: 'sunday' };
+
+  const userOffDates = [
+    ...(Array.isArray(sub.userHolidayDates) ? sub.userHolidayDates : []),
+    ...(Array.isArray(sub.holidayDates) ? sub.holidayDates : []),
+  ];
+  if (istDate && userOffDates.includes(istDate)) {
+    return { send: false, reason: 'user_holiday_or_cancelled' };
   }
 
   const sentToday =
@@ -62,9 +162,11 @@ export function shouldSendSlotToSub(sub, { slot, istDate, istWeekday } = {}) {
     return { send: false, reason: 'daily_cap' };
   }
 
-  const classesToday = Number(sub.weekdayClassCounts?.[istWeekday] ?? 0);
+  // Strict Zero-Class Rule: never assume a student has classes when counts are missing or 0
+  const normalizedCounts = normalizeWeekdayCounts(sub.weekdayClassCounts);
+  const classesToday = normalizedCounts[targetWeekday] ?? 0;
   if (classesToday <= 0) {
-    return { send: false, reason: 'no_classes_today' };
+    return { send: false, reason: 'zero_classes_today' };
   }
 
   if (slot === 'midday') {

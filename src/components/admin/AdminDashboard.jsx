@@ -3,6 +3,7 @@ import { AnimatePresence } from 'framer-motion';
 import {
   AlertTriangle,
   ArrowRight,
+  BellRing,
   Building2,
   CalendarPlus,
   Check,
@@ -51,15 +52,17 @@ import {
 import {
   buildVnitBranchSummary,
   exportStudentsToCsv,
-  formatLastActiveLabel,
   normalizeStudentRecord,
 } from '../../utils/adminAnalytics';
+import { formatLastSeen, getInitials, isUserOnline } from '../../utils/presence';
 import { getBranchMeta, VNIT_S2027_BRANCHES } from '../../data/vnitS2027Preset';
 import StudentDetailDrawer from './StudentDetailDrawer';
+import HolidaySilenceCard from './HolidaySilenceCard';
 
 const YEAR_PILLS = ['All Years', '1st Year', '2nd Year', '3rd Year', '4th Year'];
 
 const SORT_OPTIONS = [
+  { id: 'onlineFirst', label: 'Online First' },
   { id: 'atRiskDesc', label: 'Most At-Risk Subjects (High → Low)' },
   { id: 'branchAsc', label: 'Branch (A → Z)' },
   { id: 'nameAsc', label: 'Name (A → Z)' },
@@ -68,9 +71,18 @@ const SORT_OPTIONS = [
   { id: 'recentDesc', label: 'Recently Active' },
 ];
 
-function sortStudentRecords(list, sortKey) {
+function sortStudentRecords(list, sortKey, nowMs = Date.now()) {
   const arr = [...list];
   arr.sort((a, b) => {
+    if (sortKey === 'onlineFirst') {
+      const oa = isUserOnline(a.presence, nowMs) ? 1 : 0;
+      const ob = isUserOnline(b.presence, nowMs) ? 1 : 0;
+      if (ob !== oa) return ob - oa;
+      const la = Number(a.presence?.lastSeenAt?.toMillis?.() ?? a.presence?.lastSeenAt ?? 0);
+      const lb = Number(b.presence?.lastSeenAt?.toMillis?.() ?? b.presence?.lastSeenAt ?? 0);
+      if (lb !== la) return lb - la;
+      return b.lastUpdatedMs - a.lastUpdatedMs;
+    }
     if (sortKey === 'atRiskDesc') {
       if (b.atRiskCount !== a.atRiskCount) return b.atRiskCount - a.atRiskCount;
       const pa = a.lowestSubjectPct ?? 999;
@@ -151,12 +163,63 @@ function StudentHealthBadge({ row }) {
   );
 }
 
+function StudentAvatar({ name, photoURL, isOnline, size = 'md', failedUrls, onImageError }) {
+  const dims = size === 'sm' ? 'w-8 h-8 text-[11px]' : 'w-9 h-9 text-xs';
+  const dotDims = size === 'sm' ? 'w-2.5 h-2.5' : 'w-2.5 h-2.5';
+  const showImg = Boolean(photoURL && !failedUrls?.has(photoURL));
+
+  return (
+    <div className="relative shrink-0">
+      {showImg ? (
+        <img
+          src={photoURL}
+          alt=""
+          referrerPolicy="no-referrer"
+          onError={() => onImageError?.(photoURL)}
+          className={`${dims} rounded-full object-cover border border-[#E4DAC7]`}
+        />
+      ) : (
+        <div
+          className={`${dims} rounded-full bg-[#3F4F24]/15 text-[#2E3B18] font-semibold flex items-center justify-center border border-[#3F4F24]/20`}
+        >
+          {getInitials(name)}
+        </div>
+      )}
+      {isOnline && (
+        <span
+          title="Online now"
+          className={`absolute -bottom-0.5 -right-0.5 ${dotDims} rounded-full bg-emerald-500 ring-2 ring-[#FAF7F0] dark:ring-[#181D14] animate-pulse`}
+        />
+      )}
+    </div>
+  );
+}
+
+function PushBadge({ sub }) {
+  if (!sub?.enabled) return null;
+  const freq = sub.frequency === '3x' ? '3x' : '2x';
+  const styleLabel = sub.lockScreenStyle === 'discreet' ? 'Discreet' : 'Companion';
+  return (
+    <span
+      title={`Push On · ${freq}/day · ${styleLabel}`}
+      className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-semibold bg-[#3F4F24]/12 text-[#2E3B18] dark:bg-[#8FB359]/18 dark:text-[#C5E395] border border-[#3F4F24]/25 whitespace-nowrap"
+    >
+      <BellRing className="w-2.5 h-2.5" />
+      <span>Push On</span>
+      <span className="opacity-70 font-mono-num">· {freq}</span>
+    </span>
+  );
+}
+
 function StudentDirectoryList({
   students,
   loading,
   onSelectStudent,
-  todayIso,
   showCollegeColumn = true,
+  subscriberMap = null,
+  nowMs = Date.now(),
+  failedAvatarUrls = null,
+  onAvatarError = null,
 }) {
   if (loading) {
     return (
@@ -185,6 +248,9 @@ function StudentDirectoryList({
           ]
             .filter(Boolean)
             .join(' · ');
+          const onlineNow = isUserOnline(row.presence, nowMs);
+          const seenLabel = formatLastSeen(row.presence, nowMs);
+          const pushSub = subscriberMap?.get(row.uid) || null;
           return (
             <button
               key={row.uid}
@@ -194,17 +260,14 @@ function StudentDirectoryList({
             >
               <div className="flex items-start justify-between gap-2.5">
                 <div className="flex items-center gap-2.5 min-w-0">
-                  {row.photoURL ? (
-                    <img
-                      src={row.photoURL}
-                      alt=""
-                      className="w-9 h-9 rounded-full object-cover border border-[#E4DAC7] shrink-0"
-                    />
-                  ) : (
-                    <div className="w-9 h-9 rounded-full bg-[#3F4F24]/15 text-[#2E3B18] text-xs font-semibold flex items-center justify-center shrink-0">
-                      {row.name.slice(0, 2).toUpperCase()}
-                    </div>
-                  )}
+                  <StudentAvatar
+                    name={row.name}
+                    photoURL={row.photoURL}
+                    isOnline={onlineNow}
+                    size="md"
+                    failedUrls={failedAvatarUrls}
+                    onImageError={onAvatarError}
+                  />
                   <div className="min-w-0">
                     <p className="text-sm font-semibold text-[#161A11] truncate">{row.name}</p>
                     <p className="text-[11px] text-[#5C6152] truncate">{row.email}</p>
@@ -226,12 +289,15 @@ function StudentDirectoryList({
                     {row.college}
                   </span>
                 )}
+                <PushBadge sub={pushSub} />
               </div>
 
               <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-[#E4DAC7]/70">
                 <StudentHealthBadge row={row} />
                 <div className="inline-flex items-center gap-2 text-[11px] font-mono-num text-[#5C6152]">
-                  <span>{formatLastActiveLabel(row.lastActiveDate, row.lastUpdatedMs, todayIso)}</span>
+                  <span className={onlineNow ? 'text-emerald-700 dark:text-emerald-400 font-semibold' : ''}>
+                    {seenLabel}
+                  </span>
                   <span className="inline-flex items-center gap-0.5 text-[#8E5B12]">
                     <Flame className="w-3 h-3" />
                     {row.streak || 0}d
@@ -254,7 +320,7 @@ function StudentDirectoryList({
                   {showCollegeColumn ? 'College · Branch · Batch' : 'Branch · Section/Batch · Year'}
                 </th>
                 <th className="px-4 py-3 font-semibold">75% Subject Health</th>
-                <th className="px-4 py-3 font-semibold">Last Active & Streak</th>
+                <th className="px-4 py-3 font-semibold">Status &amp; Streak</th>
                 <th className="px-4 py-3 font-semibold text-right">Details</th>
               </tr>
             </thead>
@@ -266,6 +332,9 @@ function StudentDirectoryList({
                 ]
                   .filter(Boolean)
                   .join(' · ');
+                const onlineNow = isUserOnline(row.presence, nowMs);
+                const seenLabel = formatLastSeen(row.presence, nowMs);
+                const pushSub = subscriberMap?.get(row.uid) || null;
                 return (
                   <tr
                     key={row.uid}
@@ -274,19 +343,19 @@ function StudentDirectoryList({
                   >
                     <td className="px-4 py-3">
                       <div className="flex items-center gap-2.5">
-                        {row.photoURL ? (
-                          <img
-                            src={row.photoURL}
-                            alt=""
-                            className="w-8 h-8 rounded-full object-cover border border-[#E4DAC7] shrink-0"
-                          />
-                        ) : (
-                          <div className="w-8 h-8 rounded-full bg-[#3F4F24]/15 text-[#2E3B18] text-xs font-semibold flex items-center justify-center shrink-0">
-                            {row.name.slice(0, 2).toUpperCase()}
-                          </div>
-                        )}
+                        <StudentAvatar
+                          name={row.name}
+                          photoURL={row.photoURL}
+                          isOnline={onlineNow}
+                          size="sm"
+                          failedUrls={failedAvatarUrls}
+                          onImageError={onAvatarError}
+                        />
                         <div className="min-w-0">
-                          <p className="font-semibold text-[#161A11] truncate">{row.name}</p>
+                          <div className="flex items-center gap-1.5 min-w-0">
+                            <p className="font-semibold text-[#161A11] truncate">{row.name}</p>
+                            <PushBadge sub={pushSub} />
+                          </div>
                           <p className="text-[11px] text-[#5C6152] truncate">{row.email}</p>
                         </div>
                       </div>
@@ -313,8 +382,14 @@ function StudentDirectoryList({
 
                     <td className="px-4 py-3">
                       <div className="flex items-center gap-2.5 text-xs font-mono-num text-[#4A5042]">
-                        <span>
-                          {formatLastActiveLabel(row.lastActiveDate, row.lastUpdatedMs, todayIso)}
+                        <span
+                          className={
+                            onlineNow
+                              ? 'text-emerald-700 dark:text-emerald-400 font-semibold'
+                              : ''
+                          }
+                        >
+                          {seenLabel}
                         </span>
                         <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-[#C98A2E]/12 text-[#8E5B12] text-[11px] font-semibold">
                           <Flame className="w-3 h-3" />
@@ -351,12 +426,26 @@ export default function AdminDashboard({
   const todayIso = getTodayLocal();
   const [activeTab, setActiveTab] = useState('overview'); // 'overview' | 'vnit' | 'other' | 'notices'
   const [rows, setRows] = useState([]);
+  const [subscribers, setSubscribers] = useState([]);
+  const [subscriberError, setSubscriberError] = useState('');
+  const [failedAvatarUrls, setFailedAvatarUrls] = useState(() => new Set());
+  const [nowMs, setNowMs] = useState(() => Date.now());
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [selectedStudent, setSelectedStudent] = useState(null);
   const [showRulesHelp, setShowRulesHelp] = useState(false);
   const [copiedRules, setCopiedRules] = useState(false);
   const [seeding, setSeeding] = useState(false);
+
+  const handleAvatarError = useCallback((url) => {
+    if (!url) return;
+    setFailedAvatarUrls((prev) => {
+      if (prev.has(url)) return prev;
+      const next = new Set(prev);
+      next.add(url);
+      return next;
+    });
+  }, []);
 
   // Overview Tab Filters
   const [overviewSearch, setOverviewSearch] = useState('');
@@ -429,14 +518,55 @@ service cloud.firestore {
     }
   };
 
-  const fetchAllStudents = useCallback(async () => {
+  const fetchSubscribers = useCallback(async () => {
+    try {
+      const activeUser = user || auth?.currentUser;
+      const idToken = activeUser?.getIdToken ? await activeUser.getIdToken() : '';
+      if (!idToken) {
+        setSubscriberError('Missing auth token');
+        return;
+      }
+      const resp = await fetch('/api/admin-notify', {
+        method: 'GET',
+        headers: { Authorization: `Bearer ${idToken}` },
+      });
+      const rawText = await resp.text();
+      let json = null;
+      try {
+        json = JSON.parse(rawText);
+      } catch {
+        json = null;
+      }
+      if (!resp.ok || !json?.ok) {
+        const msg =
+          json?.reason === 'missing_service_account'
+            ? 'Server key missing'
+            : json?.error || json?.reason || `HTTP ${resp.status}`;
+        console.error('[AdminDashboard] GET /api/admin-notify failed:', resp.status, rawText.slice(0, 300));
+        setSubscriberError(msg);
+        return;
+      }
+      setSubscriberError('');
+      setSubscribers(Array.isArray(json.subscribers) ? json.subscribers : []);
+    } catch (err) {
+      console.error('[AdminDashboard] GET /api/admin-notify network error:', err);
+      setSubscriberError('API unreachable');
+    }
+  }, [user]);
+
+  const fetchAllStudents = useCallback(async (opts = {}) => {
+    const silent = Boolean(opts?.silent);
     if (!db) {
-      setError('Cloud Firestore is not initialized.');
-      setLoading(false);
+      if (!silent) {
+        setError('Cloud Firestore is not initialized.');
+        setLoading(false);
+      }
       return;
     }
-    setLoading(true);
-    setError('');
+    if (!silent) {
+      setLoading(true);
+      setError('');
+    }
     try {
       let snap;
       try {
@@ -446,19 +576,35 @@ service cloud.firestore {
       }
       const computed = snap.docs.map((docSnap) => normalizeStudentRecord(docSnap, todayIso));
       setRows(computed);
+      setNowMs(Date.now());
     } catch (err) {
-      setError(
-        err?.message ||
-          'Failed to fetch students from Firestore. Verify Firestore read permissions for the admin UID.'
-      );
+      if (!silent) {
+        setError(
+          err?.message ||
+            'Failed to fetch students from Firestore. Verify Firestore read permissions for the admin UID.'
+        );
+      }
     } finally {
-      setLoading(false);
+      if (!silent) setLoading(false);
     }
   }, [todayIso]);
 
   useEffect(() => {
     fetchAllStudents();
-  }, [fetchAllStudents]);
+    fetchSubscribers();
+  }, [fetchAllStudents, fetchSubscribers]);
+
+  // Auto-refresh live presence & push subscriber counts every 30s while visible
+  useEffect(() => {
+    if (!isOnline) return undefined;
+    const id = window.setInterval(() => {
+      setNowMs(Date.now());
+      if (typeof document !== 'undefined' && document.visibilityState !== 'visible') return;
+      fetchAllStudents({ silent: true });
+      fetchSubscribers();
+    }, 30_000);
+    return () => window.clearInterval(id);
+  }, [isOnline, fetchAllStudents, fetchSubscribers]);
 
   const handleSeedDemoStudents = async () => {
     if (!db) return;
@@ -572,28 +718,43 @@ service cloud.firestore {
     }
   };
 
+  const subscriberMap = useMemo(() => {
+    const map = new Map();
+    subscribers.forEach((s) => {
+      if (s?.uid) map.set(s.uid, s);
+    });
+    return map;
+  }, [subscribers]);
+
   // Global KPI Metrics
   const globalMetrics = useMemo(() => {
     const totalStudents = rows.length;
     const activeTodayCount = rows.filter((r) => r.isActiveToday).length;
+    const onlineNowCount = rows.filter((r) => isUserOnline(r.presence, nowMs)).length;
+    const pushEnabledCount = subscribers.filter((s) => s?.enabled === true).length;
     const vnitStudents = rows.filter((r) => r.isVnit);
     const otherStudents = rows.filter((r) => !r.isVnit);
     const needsAttentionCount = rows.filter((r) => r.atRiskCount > 0).length;
     return {
       totalStudents,
       activeTodayCount,
+      onlineNowCount,
+      pushEnabledCount,
       vnitCount: vnitStudents.length,
       otherCount: otherStudents.length,
       needsAttentionCount,
       vnitStudents,
       otherStudents,
     };
-  }, [rows]);
+  }, [rows, subscribers, nowMs]);
 
   // Tab 1: Overview Filtered & Sorted
   const overviewList = useMemo(() => {
     const q = overviewSearch.trim().toLowerCase();
     const filtered = rows.filter((r) => {
+      if (overviewRisk === 'online' && !isUserOnline(r.presence, nowMs)) return false;
+      if (overviewRisk === 'push_on' && !subscriberMap.get(r.uid)?.enabled) return false;
+      if (overviewRisk === 'no_push' && subscriberMap.get(r.uid)?.enabled) return false;
       if (overviewRisk === 'danger' && r.atRiskCount === 0) return false;
       if (overviewRisk === 'safe' && r.status !== 'safe') return false;
       if (overviewRisk === 'no_logs' && r.status !== 'no_logs') return false;
@@ -605,8 +766,9 @@ service cloud.firestore {
         r.college.toLowerCase().includes(q)
       );
     });
-    return sortStudentRecords(filtered, overviewSort);
-  }, [rows, overviewSearch, overviewRisk, overviewSort]);
+    const effectiveSort = overviewRisk === 'online' ? 'onlineFirst' : overviewSort;
+    return sortStudentRecords(filtered, effectiveSort, nowMs);
+  }, [rows, overviewSearch, overviewRisk, overviewSort, nowMs, subscriberMap]);
 
   // Tab 2: VNIT Hub Base Filtered (before branch card selection, so branch summary grid reflects Year + Risk + Search!)
   const vnitToolbarFiltered = useMemo(() => {
@@ -1003,7 +1165,10 @@ service cloud.firestore {
             )}
             <button
               type="button"
-              onClick={fetchAllStudents}
+              onClick={() => {
+                fetchAllStudents();
+                fetchSubscribers();
+              }}
               disabled={loading || !isOnline}
               title={!isOnline ? 'Reconnect to internet to refresh from Firestore' : 'Refresh'}
               className="glass-liquid-pill inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full text-xs font-semibold text-[#2E3B18] disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer"
@@ -1134,9 +1299,9 @@ service cloud.firestore {
       {/* ==================== TAB 1: OVERVIEW ==================== */}
       {activeTab === 'overview' && (
         <div className="space-y-5">
-          {/* 4 Compact KPI Cards */}
-          <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
-            <div className="glass-liquid-card rounded-2xl p-4 sm:p-5 flex items-center justify-between gap-3">
+          {/* 6 Live KPI Cards */}
+          <div className="grid grid-cols-2 md:grid-cols-3 xl:grid-cols-6 gap-3 sm:gap-3.5">
+            <div className="glass-liquid-card rounded-2xl p-4 flex items-center justify-between gap-2.5">
               <div>
                 <p className="text-[11px] uppercase tracking-wider text-[#5C6152] font-semibold">
                   Total Students
@@ -1148,15 +1313,68 @@ service cloud.firestore {
                   {globalMetrics.activeTodayCount} active today
                 </p>
               </div>
-              <div className="w-10 h-10 rounded-2xl bg-[#3F4F24]/12 text-[#3F4F24] flex items-center justify-center shrink-0">
-                <Users className="w-5 h-5" />
+              <div className="w-9 h-9 rounded-2xl bg-[#3F4F24]/12 text-[#3F4F24] flex items-center justify-center shrink-0">
+                <Users className="w-4 h-4" />
               </div>
             </div>
 
             <button
               type="button"
+              onClick={() => setOverviewRisk((prev) => (prev === 'online' ? 'all' : 'online'))}
+              className={`text-left glass-liquid-card rounded-2xl p-4 flex items-center justify-between gap-2.5 transition-colors cursor-pointer ${
+                overviewRisk === 'online' ? 'ring-2 ring-emerald-500/55' : ''
+              }`}
+            >
+              <div>
+                <p className="text-[11px] uppercase tracking-wider text-[#5C6152] font-semibold flex items-center gap-1.5">
+                  <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse shrink-0" />
+                  <span>Online Now</span>
+                </p>
+                <p className="font-mono-num text-2xl sm:text-3xl font-semibold text-emerald-700 dark:text-emerald-400 mt-1">
+                  {globalMetrics.onlineNowCount}
+                </p>
+                <p className="text-[11px] text-[#5C6152] font-medium mt-0.5">
+                  {overviewRisk === 'online' ? 'Showing online' : 'Click to filter'}
+                </p>
+              </div>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setOverviewRisk((prev) => (prev === 'push_on' ? 'all' : 'push_on'))}
+              className={`text-left glass-liquid-card rounded-2xl p-4 flex items-center justify-between gap-2.5 transition-colors cursor-pointer ${
+                overviewRisk === 'push_on' ? 'ring-2 ring-[#3F4F24]/55' : ''
+              }`}
+            >
+              <div>
+                <p className="text-[11px] uppercase tracking-wider text-[#5C6152] font-semibold">
+                  Push Enabled
+                </p>
+                <p className="font-mono-num text-2xl sm:text-3xl font-semibold text-[#3F4F24] dark:text-[#9AC062] mt-1">
+                  {subscriberError ? '!' : globalMetrics.pushEnabledCount}
+                </p>
+                {subscriberError ? (
+                  <p
+                    title={subscriberError}
+                    className="text-[10px] font-semibold text-[#AE422B] mt-0.5 truncate max-w-[118px]"
+                  >
+                    {subscriberError}
+                  </p>
+                ) : (
+                  <p className="text-[11px] text-[#5C6152] font-medium mt-0.5">
+                    {overviewRisk === 'push_on' ? 'Showing subscribed' : 'Web Push on'}
+                  </p>
+                )}
+              </div>
+              <div className="w-9 h-9 rounded-2xl bg-[#3F4F24]/12 text-[#3F4F24] dark:text-[#9AC062] flex items-center justify-center shrink-0">
+                <BellRing className="w-4 h-4" />
+              </div>
+            </button>
+
+            <button
+              type="button"
               onClick={() => setActiveTab('vnit')}
-              className="text-left glass-liquid-card rounded-2xl p-4 sm:p-5 flex items-center justify-between gap-3 hover:border-[#3F4F24]/50 transition-colors cursor-pointer"
+              className="text-left glass-liquid-card rounded-2xl p-4 flex items-center justify-between gap-2.5 hover:border-[#3F4F24]/50 transition-colors cursor-pointer"
             >
               <div>
                 <p className="text-[11px] uppercase tracking-wider text-[#5C6152] font-semibold">
@@ -1166,18 +1384,18 @@ service cloud.firestore {
                   {globalMetrics.vnitCount}
                 </p>
                 <p className="text-[11px] text-[#3F4F24] font-semibold mt-0.5 inline-flex items-center gap-1">
-                  Open VNIT Hub <ArrowRight className="w-3 h-3" />
+                  VNIT Hub <ArrowRight className="w-3 h-3" />
                 </p>
               </div>
-              <div className="w-10 h-10 rounded-2xl bg-[#3F4F24]/12 text-[#3F4F24] flex items-center justify-center shrink-0">
-                <GraduationCap className="w-5 h-5" />
+              <div className="w-9 h-9 rounded-2xl bg-[#3F4F24]/12 text-[#3F4F24] flex items-center justify-center shrink-0">
+                <GraduationCap className="w-4 h-4" />
               </div>
             </button>
 
             <button
               type="button"
               onClick={() => setActiveTab('other')}
-              className="text-left glass-liquid-card rounded-2xl p-4 sm:p-5 flex items-center justify-between gap-3 hover:border-[#3F4F24]/50 transition-colors cursor-pointer"
+              className="text-left glass-liquid-card rounded-2xl p-4 flex items-center justify-between gap-2.5 hover:border-[#3F4F24]/50 transition-colors cursor-pointer"
             >
               <div>
                 <p className="text-[11px] uppercase tracking-wider text-[#5C6152] font-semibold">
@@ -1187,18 +1405,18 @@ service cloud.firestore {
                   {globalMetrics.otherCount}
                 </p>
                 <p className="text-[11px] text-[#5C6152] font-medium mt-0.5 inline-flex items-center gap-1">
-                  View directory <ArrowRight className="w-3 h-3" />
+                  Directory <ArrowRight className="w-3 h-3" />
                 </p>
               </div>
-              <div className="w-10 h-10 rounded-2xl bg-[#8E9B6E]/20 text-[#3A4620] flex items-center justify-center shrink-0">
-                <Building2 className="w-5 h-5" />
+              <div className="w-9 h-9 rounded-2xl bg-[#8E9B6E]/20 text-[#3A4620] flex items-center justify-center shrink-0">
+                <Building2 className="w-4 h-4" />
               </div>
             </button>
 
             <button
               type="button"
               onClick={() => setOverviewRisk((prev) => (prev === 'danger' ? 'all' : 'danger'))}
-              className={`text-left glass-liquid-card rounded-2xl p-4 sm:p-5 flex items-center justify-between gap-3 transition-colors cursor-pointer ${
+              className={`text-left glass-liquid-card rounded-2xl p-4 flex items-center justify-between gap-2.5 transition-colors cursor-pointer ${
                 overviewRisk === 'danger' ? 'ring-2 ring-[#AE422B]/55' : ''
               }`}
             >
@@ -1210,14 +1428,17 @@ service cloud.firestore {
                   {globalMetrics.needsAttentionCount}
                 </p>
                 <p className="text-[11px] text-[#872E1B] font-medium mt-0.5">
-                  {overviewRisk === 'danger' ? 'Showing at-risk only' : 'Click to filter <75%'}
+                  {overviewRisk === 'danger' ? 'Showing <75%' : 'Filter <75%'}
                 </p>
               </div>
-              <div className="w-10 h-10 rounded-2xl bg-[#AE422B]/12 text-[#AE422B] flex items-center justify-center shrink-0">
-                <AlertTriangle className="w-5 h-5" />
+              <div className="w-9 h-9 rounded-2xl bg-[#AE422B]/12 text-[#AE422B] flex items-center justify-center shrink-0">
+                <AlertTriangle className="w-4 h-4" />
               </div>
             </button>
           </div>
+
+          {/* Holiday & Semester Silence Control Card */}
+          <HolidaySilenceCard user={user} isOnline={isOnline} onShowToast={onShowToast} />
 
           {/* Search, Risk Strip & Sort */}
           <div className="glass-liquid-card rounded-2xl p-4 space-y-3">
@@ -1250,6 +1471,12 @@ service cloud.firestore {
             <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-0.5">
               {[
                 { id: 'all', label: `All (${rows.length})` },
+                { id: 'online', label: `Online Now (${globalMetrics.onlineNowCount})` },
+                { id: 'push_on', label: `Push On (${globalMetrics.pushEnabledCount})` },
+                {
+                  id: 'no_push',
+                  label: `No Push (${rows.filter((r) => !subscriberMap.get(r.uid)?.enabled).length})`,
+                },
                 { id: 'danger', label: `At Risk < 75% (${globalMetrics.needsAttentionCount})` },
                 {
                   id: 'safe',
@@ -1280,8 +1507,11 @@ service cloud.firestore {
             students={overviewList}
             loading={loading}
             onSelectStudent={setSelectedStudent}
-            todayIso={todayIso}
             showCollegeColumn
+            subscriberMap={subscriberMap}
+            nowMs={nowMs}
+            failedAvatarUrls={failedAvatarUrls}
+            onAvatarError={handleAvatarError}
           />
         </div>
       )}
@@ -1558,8 +1788,11 @@ service cloud.firestore {
               students={vnitList}
               loading={loading}
               onSelectStudent={setSelectedStudent}
-              todayIso={todayIso}
               showCollegeColumn={false}
+              subscriberMap={subscriberMap}
+              nowMs={nowMs}
+              failedAvatarUrls={failedAvatarUrls}
+              onAvatarError={handleAvatarError}
             />
           </div>
         </div>
@@ -1667,8 +1900,11 @@ service cloud.firestore {
             students={otherList}
             loading={loading}
             onSelectStudent={setSelectedStudent}
-            todayIso={todayIso}
             showCollegeColumn
+            subscriberMap={subscriberMap}
+            nowMs={nowMs}
+            failedAvatarUrls={failedAvatarUrls}
+            onAvatarError={handleAvatarError}
           />
         </div>
       )}

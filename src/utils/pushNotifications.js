@@ -4,9 +4,50 @@
  * Client-side Standard Web Push (VAPID) helpers (never imports server `web-push`).
  * Degrades cleanly when push APIs or VAPID keys are missing (e.g., iOS Safari non-standalone).
  */
-import { DAYS_MON_SAT, eachDateInRange, getTodayLocal } from './dateUtils.js';
+import { DAYS_MON_SAT, addDays, eachDateInRange, getTodayLocal } from './dateUtils.js';
 import { getFriendlyFirstName } from './companionMemory.js';
 import { calculateAttendanceStreak } from './attendanceMath.js';
+
+const _lastSyncedHashByUid = new Map();
+
+/**
+ * Compute a deterministic JSON hash of a push-subscribe payload so redundant
+ * back-to-back calls (reload, logging unchanged counts) are skipped cleanly.
+ */
+export function computePushPayloadHash(payload) {
+  if (!payload || typeof payload !== 'object') return '';
+  const canonical = {
+    uid: String(payload.uid || ''),
+    action: String(payload.action || 'upsert'),
+    endpoint: String(payload.subscription?.endpoint || ''),
+    enabled: Boolean(payload.enabled),
+    frequency: payload.frequency === '3x' ? '3x' : '2x',
+    lockScreenStyle: payload.lockScreenStyle === 'discreet' ? 'discreet' : 'companion',
+    companionId: payload.companionId === 'boy' ? 'boy' : 'girl',
+    companionMode: payload.companionMode === 'quiet' ? 'quiet' : 'flirty',
+    friendlyName: String(payload.friendlyName || ''),
+    weekdayClassCounts: payload.weekdayClassCounts || {},
+    weekdayFirstClass: payload.weekdayFirstClass || {},
+    dangerSubject: payload.dangerSubject || null,
+    presentStreak: Number(payload.presentStreak || 0),
+    userHolidayDates: Array.isArray(payload.userHolidayDates) ? [...payload.userHolidayDates].sort() : [],
+    lastCompletedDate: payload.lastCompletedDate || null,
+  };
+  return JSON.stringify(canonical);
+}
+
+export function shouldSkipPushSync(hash, lastHash, force = false) {
+  if (force) return false;
+  return Boolean(hash && lastHash && hash === lastHash);
+}
+
+export function resetPushSyncDedupe(uid = null) {
+  if (uid) {
+    _lastSyncedHashByUid.delete(String(uid));
+  } else {
+    _lastSyncedHashByUid.clear();
+  }
+}
 
 function formatClock12h(hhmm) {
   const m = String(hhmm || '').trim().match(/^(\d{1,2}):(\d{2})/);
@@ -175,19 +216,38 @@ export function buildPushMetadata({
     : null;
 
   const todayIso = getTodayLocal();
+  const hasSubjects = Array.isArray(state?.subjects) && state.subjects.length > 0;
+  if (!hasSubjects) {
+    DAYS_MON_SAT.forEach((d) => {
+      weekdayClassCounts[d] = 0;
+    });
+  }
+
   const resolvedStreak =
     streak !== null && Number.isFinite(Number(streak))
       ? Math.max(0, Math.round(Number(streak)))
       : calculateAttendanceStreak(state?.logs || {}, todayIso);
 
-  const holidayDates = [];
+  const windowStart = addDays(todayIso, -2);
+  const windowEnd = addDays(todayIso, 60);
+  const offDateSet = new Set();
   (state?.holidays || []).forEach((h) => {
-    if (h?.startDate && h?.endDate && h.endDate >= todayIso) {
-      eachDateInRange(h.startDate > todayIso ? h.startDate : todayIso, h.endDate, 30).forEach((d) => {
-        if (!holidayDates.includes(d)) holidayDates.push(d);
-      });
+    if (h?.startDate && h?.endDate && h.endDate >= windowStart && h.startDate <= windowEnd) {
+      const clampedStart = h.startDate > windowStart ? h.startDate : windowStart;
+      const clampedEnd = h.endDate < windowEnd ? h.endDate : windowEnd;
+      eachDateInRange(clampedStart, clampedEnd, 65).forEach((d) => offDateSet.add(d));
     }
   });
+  // Also include dates where every scheduled class was marked Cancelled / No Class
+  Object.entries(state?.logs || {}).forEach(([dateIso, entries]) => {
+    if (dateIso < windowStart || dateIso > windowEnd) return;
+    if (!Array.isArray(entries) || entries.length === 0) return;
+    const allCancelled = entries.every(
+      (e) => String(e?.status || '').toLowerCase() === 'cancelled'
+    );
+    if (allCancelled) offDateSet.add(dateIso);
+  });
+  const userHolidayDates = [...offDateSet].sort().slice(0, 62);
 
   const notif = state?.notifications || {};
   return {
@@ -205,7 +265,8 @@ export function buildPushMetadata({
     dangerSubjectsSummary,
     dangerSubject,
     presentStreak: resolvedStreak,
-    holidayDates: holidayDates.slice(0, 60),
+    holidayDates: userHolidayDates,
+    userHolidayDates,
     lastCompletedDate: lastCompletedDate || notif.lastCompletedDate || null,
   };
 }
@@ -215,20 +276,37 @@ export async function syncPushSubscription({
   subscription,
   metadata,
   action = 'upsert',
+  force = false,
+  fetchImpl = null,
 }) {
   if (!uid) return { ok: false, reason: 'missing_uid' };
+  const safeUid = String(uid).trim();
+  const payload = {
+    uid: safeUid,
+    action,
+    subscription,
+    ...(metadata || {}),
+  };
+  const hash = `${safeUid}:${computePushPayloadHash(payload)}`;
+  const prevHash = _lastSyncedHashByUid.get(safeUid) || '';
+  const isForced = force || action === 'delete';
+  if (shouldSkipPushSync(hash, prevHash, isForced)) {
+    return { ok: true, skipped: true, reason: 'deduplicated' };
+  }
+  const doFetch = fetchImpl || fetch;
   try {
-    const resp = await fetch('/api/push-subscribe', {
+    const resp = await doFetch('/api/push-subscribe', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        uid,
-        action,
-        subscription,
-        ...(metadata || {}),
-      }),
+      body: JSON.stringify(payload),
     });
-    return (await resp.json().catch(() => null)) || { ok: false };
+    const json = (await resp.json().catch(() => null)) || { ok: false };
+    if (json?.ok && action !== 'delete') {
+      _lastSyncedHashByUid.set(safeUid, hash);
+    } else if (action === 'delete') {
+      _lastSyncedHashByUid.delete(safeUid);
+    }
+    return json;
   } catch {
     return { ok: false, reason: 'network_error' };
   }

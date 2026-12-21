@@ -245,6 +245,10 @@ function fromFirestoreValue(v) {
   if ('integerValue' in v) return Number(v.integerValue);
   if ('doubleValue' in v) return Number(v.doubleValue);
   if ('stringValue' in v) return String(v.stringValue);
+  if ('timestampValue' in v) {
+    const ms = Date.parse(String(v.timestampValue));
+    return Number.isNaN(ms) ? String(v.timestampValue) : ms;
+  }
   if ('arrayValue' in v) {
     return Array.isArray(v.arrayValue?.values)
       ? v.arrayValue.values.map(fromFirestoreValue)
@@ -270,12 +274,12 @@ function encodeDocFields(obj = {}) {
 
 function decodeDoc(doc) {
   if (!doc?.name) return null;
-  const id = doc.name.split('/').pop();
+  const id = decodeURIComponent(doc.name.split('/').pop() || '');
   const data = {};
   Object.entries(doc.fields || {}).forEach(([k, v]) => {
     data[k] = fromFirestoreValue(v);
   });
-  return { id, ...data };
+  return { id, uid: data.uid || id, ...data };
 }
 
 export async function getPushSubscriptionDoc(uid) {
@@ -332,11 +336,12 @@ export async function listPushSubscriptionDocs() {
   let pageToken = '';
 
   for (let i = 0; i < 10; i += 1) {
-    const qs = pageToken ? `?pageSize=100&pageToken=${encodeURIComponent(pageToken)}` : '?pageSize=100';
+    const qs = pageToken ? `?pageSize=300&pageToken=${encodeURIComponent(pageToken)}` : '?pageSize=300';
     const res = await fetch(`${base}${qs}`, {
       headers: { Authorization: `Bearer ${token}` },
     });
     if (!res.ok) {
+      console.error(`[firestoreAdmin] listPushSubscriptionDocs failed: HTTP ${res.status}`);
       return { ok: false, status: res.status, docs };
     }
     const json = await res.json();
@@ -349,4 +354,154 @@ export async function listPushSubscriptionDocs() {
   }
 
   return { ok: true, docs };
+}
+
+export const DEFAULT_ACADEMIC_CALENDAR = {
+  semesterActive: true,
+  semesterStartDate: '',
+  semesterEndDate: '',
+  holidays: [],
+  holidayRanges: [],
+  dayOverrides: {},
+};
+
+const ISO_DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
+const VALID_OVERRIDE_DAYS = new Set(['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun']);
+
+/**
+ * Pure validator/sanitizer for the global `appConfig/academicCalendar` document.
+ */
+export function normalizeAcademicCalendar(raw) {
+  const src = raw && typeof raw === 'object' ? raw : {};
+  const semesterActive = src.semesterActive === false ? false : true;
+  const semesterStartDate =
+    typeof src.semesterStartDate === 'string' && ISO_DATE_RE.test(src.semesterStartDate.trim())
+      ? src.semesterStartDate.trim()
+      : '';
+  const semesterEndDate =
+    typeof src.semesterEndDate === 'string' && ISO_DATE_RE.test(src.semesterEndDate.trim())
+      ? src.semesterEndDate.trim()
+      : '';
+
+  const seenHolDates = new Set();
+  const holidays = Array.isArray(src.holidays)
+    ? src.holidays
+        .map((h) => ({
+          date: String(h?.date || '').trim(),
+          label: String(h?.label || 'Campus Holiday').trim().slice(0, 80) || 'Campus Holiday',
+        }))
+        .filter((h) => {
+          if (!ISO_DATE_RE.test(h.date) || seenHolDates.has(h.date)) return false;
+          seenHolDates.add(h.date);
+          return true;
+        })
+        .sort((a, b) => a.date.localeCompare(b.date))
+        .slice(0, 120)
+    : [];
+
+  const holidayRanges = Array.isArray(src.holidayRanges)
+    ? src.holidayRanges
+        .map((r) => {
+          const start = String(r?.start || '').trim();
+          const end = String(r?.end || start).trim();
+          return {
+            start,
+            end,
+            label: String(r?.label || 'Semester Break').trim().slice(0, 80) || 'Semester Break',
+          };
+        })
+        .filter((r) => ISO_DATE_RE.test(r.start) && ISO_DATE_RE.test(r.end) && r.end >= r.start)
+        .sort((a, b) => a.start.localeCompare(b.start))
+        .slice(0, 40)
+    : [];
+
+  const dayOverrides = {};
+  if (src.dayOverrides && typeof src.dayOverrides === 'object' && !Array.isArray(src.dayOverrides)) {
+    Object.entries(src.dayOverrides).forEach(([dateKey, dayVal]) => {
+      const dk = String(dateKey || '').trim();
+      const dv = String(dayVal || '').trim();
+      if (ISO_DATE_RE.test(dk) && VALID_OVERRIDE_DAYS.has(dv)) {
+        dayOverrides[dk] = dv;
+      }
+    });
+  }
+
+  return {
+    semesterActive,
+    semesterStartDate,
+    semesterEndDate,
+    holidays,
+    holidayRanges,
+    dayOverrides,
+    updatedAt: typeof src.updatedAt === 'number' && Number.isFinite(src.updatedAt) ? src.updatedAt : null,
+  };
+}
+
+export async function getAcademicCalendarDoc() {
+  const sa = parseServiceAccount();
+  if (!sa) {
+    return {
+      ok: false,
+      reason: 'missing_service_account',
+      calendar: normalizeAcademicCalendar(DEFAULT_ACADEMIC_CALENDAR),
+    };
+  }
+  try {
+    const token = await getAccessToken(sa);
+    const url = `https://firestore.googleapis.com/v1/projects/${sa.project_id}/databases/(default)/documents/appConfig/academicCalendar`;
+    const res = await fetch(url, {
+      headers: { Authorization: `Bearer ${token}` },
+    });
+    if (res.status === 404) {
+      return {
+        ok: true,
+        exists: false,
+        calendar: normalizeAcademicCalendar(DEFAULT_ACADEMIC_CALENDAR),
+      };
+    }
+    if (!res.ok) {
+      console.error(`[firestoreAdmin] getAcademicCalendarDoc failed: HTTP ${res.status}`);
+      return {
+        ok: false,
+        status: res.status,
+        reason: `http_${res.status}`,
+        calendar: normalizeAcademicCalendar(DEFAULT_ACADEMIC_CALENDAR),
+      };
+    }
+    const json = await res.json();
+    const decoded = decodeDoc(json) || {};
+    return {
+      ok: true,
+      exists: true,
+      calendar: normalizeAcademicCalendar(decoded),
+    };
+  } catch (err) {
+    return {
+      ok: false,
+      reason: err?.message || 'calendar_read_failed',
+      calendar: normalizeAcademicCalendar(DEFAULT_ACADEMIC_CALENDAR),
+    };
+  }
+}
+
+export async function setAcademicCalendarDoc(calendarInput) {
+  const sa = parseServiceAccount();
+  const normalized = {
+    ...normalizeAcademicCalendar(calendarInput),
+    updatedAt: Date.now(),
+  };
+  if (!sa) {
+    return { ok: false, reason: 'missing_service_account', calendar: normalized };
+  }
+  const token = await getAccessToken(sa);
+  const url = `https://firestore.googleapis.com/v1/projects/${sa.project_id}/databases/(default)/documents/appConfig/academicCalendar`;
+  const res = await fetch(url, {
+    method: 'PATCH',
+    headers: {
+      Authorization: `Bearer ${token}`,
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify(encodeDocFields(normalized)),
+  });
+  return { ok: res.ok, status: res.status, calendar: normalized };
 }

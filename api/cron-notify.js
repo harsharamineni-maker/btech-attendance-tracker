@@ -3,18 +3,22 @@
  *
  * Scheduled 2-3x/day Web Push dispatcher secured by CRON_SECRET.
  * Accepts ?slot=morning|midday|evening (Asia/Kolkata IST).
+ * Enforces strict Global Campus Calendar + Per-User Holiday & Zero-Class silence gates.
  * Automatically deletes expired/unsubscribed endpoints (HTTP 404/410).
  */
 import * as webpushMod from 'web-push';
 const webpush = webpushMod.default || webpushMod;
 import {
+  DEFAULT_ACADEMIC_CALENDAR,
   deletePushSubscriptionDoc,
+  getAcademicCalendarDoc,
   isFirestoreAdminConfigured,
   listPushSubscriptionDocs,
   setPushSubscriptionDoc,
 } from './_firestoreAdmin.js';
 import {
   VALID_PUSH_SLOTS,
+  evaluateGlobalSilenceGate,
   getIstDateAndWeekday,
   pickPushCopy,
   shouldSendSlotToSub,
@@ -76,36 +80,111 @@ export default async function handler(req, res) {
     return res.status(400).json({ ok: false, error: 'Invalid slot. Use morning, midday, or evening.' });
   }
 
-  if (!isFirestoreAdminConfigured() || !configureVapid()) {
+  const usingMocks =
+    typeof req._listSubsImpl === 'function' || typeof req._getCalendarImpl === 'function';
+
+  if (!usingMocks && (!isFirestoreAdminConfigured() || !configureVapid())) {
     return res.status(200).json({
       ok: false,
       reason: 'missing_vapid_or_service_account',
       sent: 0,
       skipped: 0,
       pruned: 0,
+      skipReasons: {},
     });
   }
 
-  const { istDate, istWeekday } = getIstDateAndWeekday(new Date());
-  const listRes = await listPushSubscriptionDocs();
-  if (!listRes.ok) {
-    return res.status(200).json({ ok: false, reason: 'list_failed', sent: 0, skipped: 0, pruned: 0 });
+  const nowDate = req._now instanceof Date ? req._now : new Date();
+  const { istDate, istWeekday } = getIstDateAndWeekday(nowDate);
+
+  // 1. Global Gate (FAIL SAFE: never silently ignore a failed calendar read!)
+  const getCalFn =
+    typeof req._getCalendarImpl === 'function' ? req._getCalendarImpl : getAcademicCalendarDoc;
+  const calRes = await getCalFn();
+  if (!calRes?.ok) {
+    console.error('[cron-notify] Failed to read appConfig/academicCalendar; aborting send to fail safe:', calRes?.reason || calRes?.status);
+    return res.status(200).json({
+      ok: false,
+      slot,
+      istDate,
+      istWeekday,
+      effectiveWeekday: istWeekday,
+      globalSkipReason: 'calendar_read_failed',
+      reason: calRes?.reason || 'calendar_read_failed',
+      total: 0,
+      sent: 0,
+      skipped: 0,
+      pruned: 0,
+      skipReasons: { calendar_read_failed: 1 },
+    });
+  }
+  const calendar = calRes.calendar || DEFAULT_ACADEMIC_CALENDAR;
+  const globalGate = evaluateGlobalSilenceGate(calendar, { istDate, istWeekday });
+
+  if (globalGate.skip) {
+    return res.status(200).json({
+      ok: true,
+      slot,
+      istDate,
+      istWeekday,
+      effectiveWeekday: globalGate.effectiveWeekday,
+      globalSkipReason: globalGate.globalSkipReason,
+      total: 0,
+      sent: 0,
+      skipped: 0,
+      pruned: 0,
+      skipReasons: { [globalGate.globalSkipReason]: 1 },
+    });
+  }
+
+  // 2. Per-User Gate
+  const listFn =
+    typeof req._listSubsImpl === 'function' ? req._listSubsImpl : listPushSubscriptionDocs;
+  const setFn =
+    typeof req._setSubImpl === 'function' ? req._setSubImpl : setPushSubscriptionDoc;
+  const deleteFn =
+    typeof req._deleteSubImpl === 'function' ? req._deleteSubImpl : deletePushSubscriptionDoc;
+  const sendFn =
+    typeof req._sendPushImpl === 'function'
+      ? req._sendPushImpl
+      : (sub, payloadStr) => webpush.sendNotification(sub, payloadStr);
+
+  const listRes = await listFn();
+  if (!listRes?.ok) {
+    return res.status(200).json({
+      ok: false,
+      reason: 'list_failed',
+      sent: 0,
+      skipped: 0,
+      pruned: 0,
+      skipReasons: {},
+    });
   }
 
   let sent = 0;
   let skipped = 0;
   let pruned = 0;
+  const skipReasons = {};
+  const recordSkip = (reason) => {
+    skipped += 1;
+    skipReasons[reason] = (skipReasons[reason] || 0) + 1;
+  };
 
-  for (const sub of listRes.docs) {
-    const decision = shouldSendSlotToSub(sub, { slot, istDate, istWeekday });
+  for (const sub of listRes.docs || []) {
+    const decision = shouldSendSlotToSub(sub, {
+      slot,
+      istDate,
+      istWeekday,
+      effectiveWeekday: globalGate.effectiveWeekday,
+    });
     if (!decision.send) {
-      skipped += 1;
+      recordSkip(decision.reason);
       continue;
     }
 
     const copy = pickPushCopy(sub, slot, {
       istDate,
-      istWeekday,
+      istWeekday: globalGate.effectiveWeekday,
       classesToday: decision.classesToday,
     });
     const { nextRecentIds, templateId: _tid, ...wirePayload } = copy;
@@ -113,7 +192,7 @@ export default async function handler(req, res) {
     wirePayload.badge = '/notif-badge.png';
 
     try {
-      await webpush.sendNotification(sub.subscription, JSON.stringify(wirePayload));
+      await sendFn(sub.subscription, JSON.stringify(wirePayload));
       const nextSlots = [...decision.sentToday, slot].slice(0, 3);
       const nextRecentMap = {
         ...(sub.recentTemplateIds && typeof sub.recentTemplateIds === 'object'
@@ -121,7 +200,7 @@ export default async function handler(req, res) {
           : {}),
         [slot]: nextRecentIds,
       };
-      await setPushSubscriptionDoc(sub.id, {
+      await setFn(sub.id, {
         ...sub,
         id: undefined,
         lastSentDate: istDate,
@@ -133,10 +212,10 @@ export default async function handler(req, res) {
     } catch (err) {
       const status = Number(err?.statusCode || 0);
       if (status === 404 || status === 410) {
-        await deletePushSubscriptionDoc(sub.id);
+        await deleteFn(sub.id);
         pruned += 1;
       } else {
-        skipped += 1;
+        recordSkip('send_error');
       }
     }
   }
@@ -146,9 +225,12 @@ export default async function handler(req, res) {
     slot,
     istDate,
     istWeekday,
-    total: listRes.docs.length,
+    effectiveWeekday: globalGate.effectiveWeekday,
+    globalSkipReason: null,
+    total: (listRes.docs || []).length,
     sent,
     skipped,
     pruned,
+    skipReasons,
   });
 }

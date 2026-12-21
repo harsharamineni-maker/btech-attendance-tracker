@@ -80,6 +80,7 @@ function localVisionApiPlugin(mode) {
         '/api/push-subscribe': '/api/push-subscribe.js',
         '/api/cron-notify': '/api/cron-notify.js',
         '/api/admin-notify': '/api/admin-notify.js',
+        '/api/admin-calendar': '/api/admin-calendar.js',
       };
 
       server.middlewares.use(async (req, res, next) => {
