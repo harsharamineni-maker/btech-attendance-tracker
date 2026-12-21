@@ -141,11 +141,15 @@ export default defineConfig(({ mode }) => ({
     VitePWA({
       registerType: 'autoUpdate',
       includeAssets: [
-        'favicon-16x16.png',
         'favicon-32x32.png',
+        'favicon.png',
         'apple-touch-icon.png',
-        'icon-192.png',
-        'icon-512.png',
+        'brand-mark.png',
+        'pwa-192x192.png',
+        'pwa-512x512.png',
+        'pwa-maskable-512x512.png',
+        'notif-icon.png',
+        'notif-badge.png',
       ],
       manifest: {
         id: '/',
@@ -161,19 +165,19 @@ export default defineConfig(({ mode }) => ({
         background_color: '#EDE6D9',
         icons: [
           {
-            src: '/icon-192.png',
+            src: '/pwa-192x192.png',
             sizes: '192x192',
             type: 'image/png',
             purpose: 'any',
           },
           {
-            src: '/icon-512.png',
+            src: '/pwa-512x512.png',
             sizes: '512x512',
             type: 'image/png',
             purpose: 'any',
           },
           {
-            src: '/icons/icon-maskable-512.png',
+            src: '/pwa-maskable-512x512.png',
             sizes: '512x512',
             type: 'image/png',
             purpose: 'maskable',

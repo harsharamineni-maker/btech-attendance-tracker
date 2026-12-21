@@ -286,9 +286,9 @@ export default function LoginScreen({ onLocalPreview, externalError = '' }) {
       <header className="relative z-10 w-full max-w-6xl mx-auto px-5 sm:px-8 pt-5 sm:pt-7 pb-2 flex items-center justify-between">
         <div className="flex items-center gap-2.5">
           <img
-            src="/icon-192.png"
+            src="/brand-mark.png"
             alt="Bunkly"
-            className="w-7 h-7 sm:w-8 sm:h-8 rounded-full object-cover ring-1 ring-[#3F4F24]/25 shrink-0 select-none"
+            className="w-7 h-7 sm:w-8 sm:h-8 rounded-xl object-contain shrink-0 select-none"
           />
           <span className="font-display font-medium text-lg sm:text-xl tracking-[-0.025em] text-[#1C2214]">
             Bunkly

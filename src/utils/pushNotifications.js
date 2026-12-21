@@ -279,8 +279,8 @@ export async function sendTestPushNotification({
         if (reg?.showNotification) {
           await reg.showNotification(title, {
             body,
-            icon: '/icon-192.png',
-            badge: '/icon-192.png',
+            icon: '/notif-icon.png',
+            badge: '/notif-badge.png',
             tag: 'bunkly-test',
           });
           return { ok: true, mode: 'local_sw' };
@@ -288,7 +288,7 @@ export async function sendTestPushNotification({
       } catch {
         // Fallback to Notification constructor
       }
-      new Notification(title, { body, icon: '/icon-192.png' });
+      new Notification(title, { body, icon: '/notif-icon.png', badge: '/notif-badge.png' });
       return { ok: true, mode: 'local' };
     }
     return { ok: false, reason: 'permission_denied' };

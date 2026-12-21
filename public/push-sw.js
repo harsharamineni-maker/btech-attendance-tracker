@@ -21,8 +21,16 @@ self.addEventListener('push', (event) => {
 
   const title = payload.title || 'Bunkly';
   const body = payload.body || "Time for a quick check-in on today's classes.";
-  const icon = payload.icon || '/icon-192.png';
-  const badge = payload.badge || '/icon-192.png';
+  const rawIcon = typeof payload.icon === 'string' ? payload.icon.trim() : '';
+  const rawBadge = typeof payload.badge === 'string' ? payload.badge.trim() : '';
+  const icon =
+    !rawIcon || rawIcon === '/icon-192.png' || rawIcon.endsWith('.svg')
+      ? '/notif-icon.png'
+      : rawIcon;
+  const badge =
+    !rawBadge || rawBadge === '/icon-192.png' || rawBadge.endsWith('.svg')
+      ? '/notif-badge.png'
+      : rawBadge;
   const tag = payload.tag || 'bunkly-daily-reminder';
   const url = payload.url || '/';
   const type = payload.type || 'reminder';

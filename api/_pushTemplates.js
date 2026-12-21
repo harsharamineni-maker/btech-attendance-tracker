@@ -396,8 +396,8 @@ export function pickPushCopy(
   return {
     title: interpolate(picked.title, vars),
     body: interpolate(picked.body, vars),
-    icon: '/icon-192.png',
-    badge: '/icon-192.png',
+    icon: '/notif-icon.png',
+    badge: '/notif-badge.png',
     tag: `bunkly-${slot}-${istDate}`,
     url: '/',
     templateId: picked.id,

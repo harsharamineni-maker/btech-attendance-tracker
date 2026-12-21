@@ -299,9 +299,9 @@ export default function MascotProfileOnboarding({
         <div className="flex items-center justify-between gap-3">
           <div className="flex items-center gap-2.5 min-w-0">
             <img
-              src="/icon-192.png"
+              src="/brand-mark.png"
               alt="Bunkly"
-              className="w-7 h-7 sm:w-8 sm:h-8 rounded-full object-cover ring-1 ring-[#3F4F24]/25 shrink-0 select-none"
+              className="w-7 h-7 sm:w-8 sm:h-8 rounded-xl object-contain shrink-0 select-none"
             />
             <span className="font-display font-medium text-lg sm:text-xl tracking-[-0.025em] text-[#1C2214]">
               Bunkly

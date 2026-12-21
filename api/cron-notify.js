@@ -109,6 +109,8 @@ export default async function handler(req, res) {
       classesToday: decision.classesToday,
     });
     const { nextRecentIds, templateId: _tid, ...wirePayload } = copy;
+    wirePayload.icon = '/notif-icon.png';
+    wirePayload.badge = '/notif-badge.png';
 
     try {
       await webpush.sendNotification(sub.subscription, JSON.stringify(wirePayload));

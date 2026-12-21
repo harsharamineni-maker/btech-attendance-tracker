@@ -28,6 +28,14 @@ import MascotProfileOnboarding from './components/MascotProfileOnboarding';
 import OnboardingWizard from './components/onboarding/OnboardingWizard';
 import DashboardView from './components/dashboard/DashboardView';
 import ExtraClassModal from './components/dashboard/ExtraClassModal';
+import NotificationPromptModal from './components/modals/NotificationPromptModal';
+import {
+  readNotifPromptState,
+  recordPromptDismiss,
+  recordPromptOptIn,
+  saveNotifPromptState,
+  shouldAutoOpenNotifPrompt,
+} from './utils/notificationPrompt';
 import FooterBadge from './components/ui/FooterBadge';
 import AmbientLightPools from './components/ui/AmbientLightPools';
 import LiquidGlassDefs from './components/ui/LiquidGlassDefs';
@@ -801,60 +809,157 @@ export default function App() {
     [state.logs, todayIso]
   );
 
-  const handleEnableNotificationsFromPromo = useCallback(async () => {
-    const res = await subscribeToPush();
-    if (res.ok && res.subscription) {
-      let nextState = stateRef.current;
-      setState((prev) => {
-        nextState = {
-          ...prev,
-          notifications: { ...prev.notifications, enabled: true, pushSubscribed: true },
-        };
-        return nextState;
-      });
-      if (userRefState.current?.uid) {
-        const meta = buildPushMetadata({
-          state: nextState,
-          subjectSummary,
-          user: userRefState.current,
-          streak,
-        });
-        await syncPushSubscription({
-          uid: userRefState.current.uid,
-          subscription: res.subscription,
-          metadata: meta,
-          action: 'upsert',
-        });
-      }
-      showToast('Daily reminders turned on!');
-      return true;
-    }
-    if (res.reason === 'missing_vapid') {
-      setState((prev) => ({
-        ...prev,
-        notifications: { ...prev.notifications, enabled: true, pushSubscribed: false },
-      }));
-      showToast('Reminders saved (server push keys pending).');
-      return true;
-    }
-    if (res.reason === 'permission_denied') {
-      showToast('Allow notifications in browser settings to enable reminders.', 'error');
-      return false;
-    }
-    showToast('Open Settings → Daily Reminders to configure notifications.', 'info');
-    setActiveTab('settings');
-    window.setTimeout(() => {
-      document.getElementById('daily-reminders')?.scrollIntoView({ behavior: 'smooth', block: 'center' });
-    }, 180);
-    return false;
-  }, [showToast, subjectSummary, streak]);
+  const [notifPromptState, setNotifPromptState] = useState(() => readNotifPromptState());
+  const [notifPromptOpen, setNotifPromptOpen] = useState(false);
+  const notifSessionTriggeredRef = useRef(false);
+  const notifAutoTimerRef = useRef(null);
+  const notifPromptStateRef = useRef(notifPromptState);
+  notifPromptStateRef.current = notifPromptState;
 
-  const handleOpenNotificationSettings = useCallback(() => {
-    setActiveTab('settings');
-    window.setTimeout(() => {
-      document.getElementById('daily-reminders')?.scrollIntoView({ behavior: 'smooth', block: 'center' });
-    }, 180);
+  const isAnyBlockingModalOpen = Boolean(
+    authLoading ||
+      dataLoading ||
+      !state.profile?.onboardingCompleted ||
+      !state.studentProfile?.completed ||
+      state.profile?.tourStatus === 'pending' ||
+      tourOpen ||
+      noticesOpen ||
+      extraModalDate ||
+      profSyncModal.open ||
+      mobileProfileOpen
+  );
+  const isAnyBlockingModalOpenRef = useRef(isAnyBlockingModalOpen);
+  isAnyBlockingModalOpenRef.current = isAnyBlockingModalOpen;
+
+  const tryOpenNotifPromptOnFirstLog = useCallback(() => {
+    if (notifSessionTriggeredRef.current) return;
+    if (activeTabRef.current !== 'dashboard') return;
+    const allowed = shouldAutoOpenNotifPrompt({
+      state: stateRef.current,
+      promptState: notifPromptStateRef.current,
+      todayIso: formatLocalDate(new Date()),
+      hasOtherModalOpen: isAnyBlockingModalOpenRef.current,
+      hasSubjects: (stateRef.current?.subjects?.length || 0) > 0,
+    });
+    if (!allowed) return;
+    if (notifAutoTimerRef.current) {
+      clearTimeout(notifAutoTimerRef.current);
+      notifAutoTimerRef.current = null;
+    }
+    notifSessionTriggeredRef.current = true;
+    window.setTimeout(() => setNotifPromptOpen(true), 450);
   }, []);
+
+  // Peak-intent fallback: open smoothly after 2.5s settle on Dashboard if eligible
+  useEffect(() => {
+    if (notifSessionTriggeredRef.current || notifPromptOpen) return undefined;
+    if ((!user && !localPreviewMode) || activeTab !== 'dashboard') return undefined;
+    const allowed = shouldAutoOpenNotifPrompt({
+      state,
+      promptState: notifPromptState,
+      todayIso,
+      hasOtherModalOpen: isAnyBlockingModalOpen,
+      hasSubjects: (state.subjects?.length || 0) > 0,
+    });
+    if (!allowed) return undefined;
+
+    notifAutoTimerRef.current = window.setTimeout(() => {
+      if (notifSessionTriggeredRef.current || isAnyBlockingModalOpenRef.current) return;
+      notifSessionTriggeredRef.current = true;
+      setNotifPromptOpen(true);
+    }, 2500);
+    return () => {
+      if (notifAutoTimerRef.current) {
+        clearTimeout(notifAutoTimerRef.current);
+        notifAutoTimerRef.current = null;
+      }
+    };
+  }, [
+    user,
+    localPreviewMode,
+    activeTab,
+    state,
+    notifPromptState,
+    notifPromptOpen,
+    todayIso,
+    isAnyBlockingModalOpen,
+  ]);
+
+  const handleDismissNotifPrompt = useCallback(() => {
+    setNotifPromptOpen(false);
+    setNotifPromptState((prev) => saveNotifPromptState(recordPromptDismiss(prev, new Date())));
+  }, []);
+
+  const handleEnableNotificationsFromModal = useCallback(
+    async ({ lockScreenStyle = 'companion', frequency = '2x' } = {}) => {
+      const style = lockScreenStyle === 'discreet' ? 'discreet' : 'companion';
+      const freq = frequency === '3x' ? '3x' : '2x';
+      const res = await subscribeToPush();
+
+      if (res.ok && res.subscription) {
+        let nextState = stateRef.current;
+        setState((prev) => {
+          nextState = {
+            ...prev,
+            notifications: {
+              ...prev.notifications,
+              enabled: true,
+              pushSubscribed: true,
+              lockScreenStyle: style,
+              frequency: freq,
+            },
+          };
+          return nextState;
+        });
+        if (userRefState.current?.uid) {
+          const meta = buildPushMetadata({
+            state: nextState,
+            subjectSummary,
+            user: userRefState.current,
+            streak,
+          });
+          await syncPushSubscription({
+            uid: userRefState.current.uid,
+            subscription: res.subscription,
+            metadata: meta,
+            action: 'upsert',
+          });
+        }
+        setNotifPromptState((prev) => saveNotifPromptState(recordPromptOptIn(prev)));
+        window.setTimeout(() => setNotifPromptOpen(false), 900);
+        showToast('Smart reminders enabled!');
+        return { ok: true };
+      }
+
+      if (res.reason === 'missing_vapid') {
+        setState((prev) => ({
+          ...prev,
+          notifications: {
+            ...prev.notifications,
+            enabled: true,
+            pushSubscribed: false,
+            lockScreenStyle: style,
+            frequency: freq,
+          },
+        }));
+        setNotifPromptState((prev) => saveNotifPromptState(recordPromptOptIn(prev)));
+        window.setTimeout(() => setNotifPromptOpen(false), 900);
+        showToast('Reminder preferences saved (server push keys pending).');
+        return { ok: true };
+      }
+
+      if (res.reason === 'permission_denied') return { ok: false, reason: 'permission_denied' };
+
+      showToast('Open Settings → Daily Reminders to configure notifications.', 'info');
+      setNotifPromptOpen(false);
+      setActiveTab('settings');
+      window.setTimeout(() => {
+        document.getElementById('daily-reminders')?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      }, 180);
+      return { ok: false, reason: res.reason || 'unsupported' };
+    },
+    [showToast, subjectSummary, streak]
+  );
 
   // Keep lightweight pushSubscriptions/{uid} metadata synced when opted-in
   const lastPushSyncHashRef = useRef('');
@@ -1312,6 +1417,7 @@ export default function App() {
         prevSnapshot,
         justMarkedEntry: ttEntry,
       });
+      if (!tourOpenRef.current) tryOpenNotifPromptOnFirstLog();
     }
   };
 
@@ -1432,8 +1538,9 @@ export default function App() {
         prevSnapshot: null,
         justMarkedEntry: targetSlot,
       });
+      if (!tourOpenRef.current) tryOpenNotifPromptOnFirstLog();
     },
-    [todayIso, showToast, triggerAttendanceMascot]
+    [todayIso, showToast, triggerAttendanceMascot, tryOpenNotifPromptOnFirstLog]
   );
 
   const handleUndoSubjectLog = useCallback(
@@ -2088,9 +2195,9 @@ export default function App() {
               <div className="glass-liquid-chrome glass-scroll-chrome glass-refract-chrome glass-pointer-glint rounded-full h-14 px-4 lg:px-5 flex items-center justify-between gap-2.5 overflow-hidden">
                 <div className="flex items-center gap-2.5 min-w-0">
                   <img
-                    src="/icon-192.png"
+                    src="/brand-mark.png"
                     alt="Bunkly"
-                    className="w-7 h-7 rounded-full object-cover ring-1 ring-[#3F4F24]/25 shrink-0 select-none"
+                    className="w-7 h-7 rounded-xl object-contain shrink-0 select-none"
                   />
                   <div className="min-w-0 relative">
                     <div className="flex items-center gap-2">
@@ -2223,9 +2330,9 @@ export default function App() {
               <div className="glass-liquid-chrome glass-scroll-chrome rounded-[24px] h-14 px-3.5 flex items-center justify-between gap-2.5">
                 <div className="flex items-center gap-2.5 min-w-0">
                   <img
-                    src="/icon-192.png"
+                    src="/brand-mark.png"
                     alt="Bunkly"
-                    className="w-7 h-7 rounded-full object-cover ring-1 ring-[#3F4F24]/25 shrink-0 select-none"
+                    className="w-7 h-7 rounded-xl object-contain shrink-0 select-none"
                   />
                   <div className="min-w-0 relative">
                     <div className="flex items-center gap-2">
@@ -2450,8 +2557,6 @@ export default function App() {
                   onResolveAllUnmarkedPresent={handleResolveAllUnmarkedPresent}
                   onOpenExtraModal={() => setExtraModalDate(todayIso)}
                   onJumpToCalendarDate={handleJumpToCalendarDate}
-                  onEnableNotifications={handleEnableNotificationsFromPromo}
-                  onOpenNotificationSettings={handleOpenNotificationSettings}
                 />
               </motion.div>
             )}
@@ -2644,6 +2749,16 @@ export default function App() {
           />
         )}
       </AnimatePresence>
+
+      {/* Pre-Permission Smart Reminders Modal / Bottom Sheet */}
+      <NotificationPromptModal
+        isOpen={notifPromptOpen}
+        state={state}
+        subjectSummary={subjectSummary}
+        todayIso={todayIso}
+        onEnable={handleEnableNotificationsFromModal}
+        onDismiss={handleDismissNotifPrompt}
+      />
 
       {/* Lazy-Loaded WhatsApp Prof Sheet Sync Modal */}
       <Suspense fallback={null}>

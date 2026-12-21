@@ -122,8 +122,8 @@ export default async function handler(req, res) {
   const payloadStr = JSON.stringify({
     title,
     body: messageBody,
-    icon: '/icon-192.png',
-    badge: '/icon-192.png',
+    icon: '/notif-icon.png',
+    badge: '/notif-badge.png',
     tag: `bunkly-notice-${noticeTagId}`,
     url,
     type: 'admin_notice',
