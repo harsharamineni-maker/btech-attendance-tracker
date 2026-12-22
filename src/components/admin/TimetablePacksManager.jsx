@@ -1,8 +1,11 @@
-import { useCallback, useEffect, useState } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useState } from 'react';
+import { AnimatePresence } from 'framer-motion';
 import {
   CheckCircle2,
+  Copy,
   Database,
   DownloadCloud,
+  FileUp,
   Inbox,
   Layers,
   RefreshCw,
@@ -25,6 +28,8 @@ import {
 } from '../../utils/timetablePacks';
 import { formatPrettyDate } from '../../utils/dateUtils';
 
+const MasterPdfImporter = lazy(() => import('./MasterPdfImporter'));
+
 function countWeeklySlots(timetable) {
   return Object.values(timetable || {}).reduce(
     (sum, arr) => sum + (Array.isArray(arr) ? arr.length : 0),
@@ -46,10 +51,12 @@ export default function TimetablePacksManager({
   const [seeding, setSeeding] = useState(false);
   const [publishing, setPublishing] = useState(false);
   const [resolvingId, setResolvingId] = useState(null);
+  const [showMasterImporter, setShowMasterImporter] = useState(false);
 
   // Quick Publish form state
   const [packId, setPackId] = useState(VNIT_DEFAULT_CSE_PACK_ID);
   const [branch, setBranch] = useState('CSE');
+  const [sectionOrBatch, setSectionOrBatch] = useState('');
   const [yearLabel, setYearLabel] = useState('1st Year');
   const [semesterLabel, setSemesterLabel] = useState('Summer 2027 (Sem 2)');
   const [semesterStart, setSemesterStart] = useState('2027-01-04');
@@ -138,6 +145,39 @@ export default function TimetablePacksManager({
     );
   };
 
+  const handleClonePackToForm = (sourcePack) => {
+    const suggestedBatch = sourcePack.sectionOrBatch
+      ? `${sourcePack.sectionOrBatch} Copy`
+      : 'Batch 2';
+    setBranch(sourcePack.branch || 'CSE');
+    setSectionOrBatch(suggestedBatch);
+    setYearLabel(sourcePack.yearLabel || '1st Year');
+    setSemesterLabel(sourcePack.semesterLabel || 'Summer 2027 (Sem 2)');
+    setSemesterStart(sourcePack.semesterStart || '2027-01-04');
+    setSemesterEnd(sourcePack.semesterEnd || '2027-04-21');
+    setPackId(
+      slugifyPackId({
+        college: sourcePack.college || 'vnit',
+        branch: sourcePack.branch || 'CSE',
+        sectionOrBatch: suggestedBatch,
+        semesterLabel: sourcePack.semesterLabel || 'sem2-2027',
+      })
+    );
+    setChangelog(`Cloned from ${sourcePack.packId} (${suggestedBatch}).`);
+    setDraftPayload({
+      subjects: (sourcePack.subjects || []).map((s) => ({ ...s })),
+      timeSlots: (sourcePack.timeSlots || []).map((s) => ({ ...s })),
+      timetable: JSON.parse(JSON.stringify(sourcePack.timetable || {})),
+      holidays: (sourcePack.holidays || []).map((h) => ({ ...h })),
+      holidayRanges: (sourcePack.holidayRanges || sourcePack.holidays || []).map((h) => ({ ...h })),
+      dayOverrides: JSON.parse(JSON.stringify(sourcePack.dayOverrides || {})),
+      calendarEvents: (sourcePack.calendarEvents || []).map((e) => ({ ...e })),
+      section: sourcePack.section || '',
+      batchNumber: sourcePack.batchNumber || 1,
+    });
+    onShowToast?.(`Cloned ${sourcePack.packId} into Quick Publish form — edit batch/ID & publish.`);
+  };
+
   const handlePublishUpdate = async (e) => {
     e.preventDefault();
     if (!isOnline || publishing) return;
@@ -160,6 +200,7 @@ export default function TimetablePacksManager({
           packId: cleanId,
           college: 'VNIT Nagpur',
           branch: branch.trim().toUpperCase() || 'CSE',
+          sectionOrBatch: sectionOrBatch.trim(),
           yearLabel: yearLabel.trim() || '1st Year',
           semesterLabel: semesterLabel.trim() || 'Official Semester',
           semesterStart: semesterStart.trim(),
@@ -276,15 +317,26 @@ export default function TimetablePacksManager({
             Push versioned schedule fixes silently before classes begin, or prompt students mid-semester without losing logs.
           </p>
         </div>
-        <button
-          type="button"
-          onClick={loadData}
-          disabled={loading}
-          className="glass-liquid-pill inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full text-xs font-semibold text-[#3F4F24] dark:text-[#9AC062] cursor-pointer"
-        >
-          <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} />
-          <span>Refresh</span>
-        </button>
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            data-testid="open-master-pdf-importer-btn"
+            onClick={() => setShowMasterImporter(true)}
+            className="glass-jewel-olive inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full text-xs font-semibold cursor-pointer"
+          >
+            <FileUp className="w-3.5 h-3.5" />
+            <span>Import Multi-Branch PDF</span>
+          </button>
+          <button
+            type="button"
+            onClick={loadData}
+            disabled={loading}
+            className="glass-liquid-pill inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full text-xs font-semibold text-[#3F4F24] dark:text-[#9AC062] cursor-pointer"
+          >
+            <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} />
+            <span>Refresh</span>
+          </button>
+        </div>
       </div>
 
       {/* Graceful Permission Notice when firestore.rules haven't been deployed */}
@@ -370,9 +422,20 @@ export default function TimetablePacksManager({
                   <span>
                     {pack.subjects?.length || 0} subjects · {countWeeklySlots(pack.timetable)} slots
                   </span>
-                  <span>
-                    {pack.updatedAt ? `Updated ${formatPrettyDate(String(pack.updatedAt).slice(0, 10))}` : 'Ready'}
-                  </span>
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      data-testid="clone-pack-btn"
+                      onClick={() => handleClonePackToForm(pack)}
+                      className="inline-flex items-center gap-1 text-[#3F4F24] dark:text-[#9AC062] font-semibold hover:underline cursor-pointer"
+                    >
+                      <Copy className="w-3 h-3" />
+                      <span>Clone Pack</span>
+                    </button>
+                    <span>
+                      {pack.updatedAt ? `Updated ${formatPrettyDate(String(pack.updatedAt).slice(0, 10))}` : 'Ready'}
+                    </span>
+                  </div>
                 </div>
               </div>
             ))}
@@ -392,15 +455,30 @@ export default function TimetablePacksManager({
               Quick Publish Update (v{nextVersionPreview})
             </h4>
           </div>
-          <button
-            type="button"
-            data-testid="load-admin-setup-btn"
-            onClick={handleLoadFromCurrentSetup}
-            className="glass-liquid-pill inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-[11px] font-semibold text-[#3F4F24] dark:text-[#9AC062] cursor-pointer"
-          >
-            <DownloadCloud className="w-3.5 h-3.5" />
-            <span>Load From My Current Setup</span>
-          </button>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              data-testid="quick-clone-seed-btn"
+              onClick={() =>
+                handleClonePackToForm(
+                  packs[0] || buildDefaultVnitSeedPack({ updatedBy: user?.uid || 'admin' })
+                )
+              }
+              className="glass-liquid-pill inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-[11px] font-semibold text-[#3F4F24] dark:text-[#9AC062] cursor-pointer"
+            >
+              <Copy className="w-3.5 h-3.5" />
+              <span>Clone Pack</span>
+            </button>
+            <button
+              type="button"
+              data-testid="load-admin-setup-btn"
+              onClick={handleLoadFromCurrentSetup}
+              className="glass-liquid-pill inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-[11px] font-semibold text-[#3F4F24] dark:text-[#9AC062] cursor-pointer"
+            >
+              <DownloadCloud className="w-3.5 h-3.5" />
+              <span>Load From My Current Setup</span>
+            </button>
+          </div>
         </div>
 
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
@@ -457,6 +535,18 @@ export default function TimetablePacksManager({
               value={semesterEnd}
               onChange={(e) => setSemesterEnd(e.target.value)}
               className="w-full px-3 py-2 rounded-xl glass-liquid-inset border border-black/[0.08] dark:border-white/[0.12] text-xs font-mono-num"
+            />
+          </div>
+          <div>
+            <label className="block text-[10px] font-semibold uppercase tracking-wider text-[#5C6152] dark:text-[#A5AE98] mb-1">
+              Section / Batch (optional)
+            </label>
+            <input
+              type="text"
+              placeholder="e.g., Batch 2 or W1"
+              value={sectionOrBatch}
+              onChange={(e) => setSectionOrBatch(e.target.value)}
+              className="w-full px-3 py-2 rounded-xl glass-liquid-inset border border-black/[0.08] dark:border-white/[0.12] text-xs"
             />
           </div>
           <div>
@@ -567,6 +657,25 @@ export default function TimetablePacksManager({
           </div>
         )}
       </div>
+      {/* Lazy-Loaded Multi-Branch Master PDF Bulk Importer */}
+      <Suspense fallback={null}>
+        <AnimatePresence>
+          {showMasterImporter && (
+            <MasterPdfImporter
+              user={user}
+              adminState={adminState}
+              existingPacks={packs}
+              isOnline={isOnline}
+              onClose={() => setShowMasterImporter(false)}
+              onShowToast={onShowToast}
+              onPublished={() => {
+                loadData();
+                onPacksChanged?.();
+              }}
+            />
+          )}
+        </AnimatePresence>
+      </Suspense>
     </div>
   );
 }

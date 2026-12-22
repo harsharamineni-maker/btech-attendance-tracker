@@ -583,6 +583,7 @@ export async function publishTimetablePack(db, packData, adminUser = null, { for
       semesterEnd: String(packData.semesterEnd || '').trim(),
       batchNumber: Number(packData.batchNumber) || 1,
       section: String(packData.section || '').trim(),
+      sectionOrBatch: String(packData.sectionOrBatch || '').trim(),
       version: nextVersion,
       changelog: String(packData.changelog || `Updated to v${nextVersion}`).trim(),
       subjects: Array.isArray(packData.subjects) ? packData.subjects : [],

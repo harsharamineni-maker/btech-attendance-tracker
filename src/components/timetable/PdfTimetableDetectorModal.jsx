@@ -74,6 +74,8 @@ export default function PdfTimetableDetectorModal({
   const [pageRetryError, setPageRetryError] = useState('');
   const [retryingCalNative, setRetryingCalNative] = useState(false);
   const [showExtractedText, setShowExtractedText] = useState(false);
+  const [multiPagePicker, setMultiPagePicker] = useState(null); // { file, pageCount, pages }
+  const [pickingSinglePage, setPickingSinglePage] = useState(false);
 
   // 3-field inline filter
   const [section, setSection] = useState('');
@@ -208,6 +210,41 @@ export default function PdfTimetableDetectorModal({
     }
   };
 
+  const handleSelectSinglePdfPage = async (pageObj) => {
+    if (!multiPagePicker?.file || pickingSinglePage) return;
+    setPickingSinglePage(true);
+    setError('');
+    setStageText(`Extracting Page ${pageObj.pageNumber} only…`);
+    try {
+      const { renderSinglePdfPageForAI } = await import('../../utils/pdfPageSplitter');
+      const rendered = await renderSinglePdfPageForAI(
+        multiPagePicker.file,
+        pageObj.pageNumber,
+        { scale: 2.0, maxDimension: 1800, quality: 0.84 }
+      );
+      const binStr = atob(rendered.imageBase64);
+      const bytes = new Uint8Array(binStr.length);
+      for (let i = 0; i < binStr.length; i += 1) bytes[i] = binStr.charCodeAt(i);
+      const singlePageFile = new File([bytes], rendered.fileName, { type: 'image/jpeg' });
+
+      if (pageObj.guessedBranch && !section.trim()) {
+        setSection(
+          [pageObj.guessedBranch, pageObj.guessedSectionOrBatch].filter(Boolean).join(' ')
+        );
+      }
+      setMultiPagePicker(null);
+
+      const prep = await prepareDocumentPayload(singlePageFile, '', 'timetable');
+      setPreparedTimetable(prep);
+      setSelectedTtPages((prep?.pages || []).map((p) => p.pageNumber));
+    } catch (err) {
+      setError(err?.message || `Could not extract Page ${pageObj.pageNumber}.`);
+    } finally {
+      setPickingSinglePage(false);
+      setStageText('');
+    }
+  };
+
   const handlePrepareTimetable = async (file, { autoAnalyze = false } = {}) => {
     if (!isSupportedImportFile(file)) {
       setError('Weekly Timetable must be a .pdf, .txt, .md, .csv, .tsv, or screenshot (.png/.jpg/.webp).');
@@ -216,10 +253,27 @@ export default function PdfTimetableDetectorModal({
     setError('');
     setErrorMeta(null);
     setDetected(null);
+    setMultiPagePicker(null);
     setPreparing(true);
     setStageText('Routing Timetable document…');
 
     try {
+      const isPdf = /\.pdf$/i.test(String(file.name || '')) || file.type === 'application/pdf';
+      if (isPdf && !autoAnalyze) {
+        const { inspectPdfPages } = await import('../../utils/pdfPageSplitter');
+        const info = await inspectPdfPages(file, { thumbnailWidth: 420 });
+        if ((info?.pageCount || 0) > 1 && (info?.pages || []).length > 1) {
+          setMultiPagePicker({
+            file,
+            pageCount: info.pageCount,
+            pages: info.pages,
+          });
+          setPreparing(false);
+          setStageText('');
+          return;
+        }
+      }
+
       const prep = await prepareDocumentPayload(file, '', 'timetable');
       setPreparedTimetable(prep);
       setSelectedTtPages((prep?.pages || []).map((p) => p.pageNumber));
@@ -956,6 +1010,60 @@ export default function PdfTimetableDetectorModal({
                   />
                 </div>
               </div>
+
+              {/* Multi-Page PDF Page Picker Guard (prevents cross-branch AI confusion) */}
+              {multiPagePicker && (
+                <div
+                  data-testid="student-pdf-page-picker"
+                  className="glass-liquid-card p-4 rounded-2xl border border-[#3F4F24]/35 space-y-3"
+                >
+                  <div className="flex items-start justify-between gap-2">
+                    <div>
+                      <p className="text-xs font-semibold text-[#161A11] dark:text-[#F2ECE0]">
+                        This PDF has {multiPagePicker.pageCount} pages — select only your branch/section&apos;s page to scan
+                      </p>
+                      <p className="text-[11px] text-[#4A5042] dark:text-[#A5AE98] mt-0.5">
+                        Only the single page you tap is sent to the AI parser so branches never mix together.
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setMultiPagePicker(null)}
+                      className="glass-liquid-pill p-1 rounded-full text-[#4A5042] cursor-pointer"
+                      aria-label="Cancel page selection"
+                    >
+                      <X className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+
+                  <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-2.5 max-h-60 overflow-y-auto pr-0.5">
+                    {multiPagePicker.pages.map((p) => (
+                      <button
+                        key={p.pageNumber}
+                        type="button"
+                        disabled={pickingSinglePage}
+                        onClick={() => handleSelectSinglePdfPage(p)}
+                        className="glass-liquid-inset rounded-xl p-1.5 text-left hover:border-[#3F4F24]/60 border border-black/[0.06] dark:border-white/[0.10] transition-all cursor-pointer disabled:opacity-50"
+                      >
+                        <img
+                          src={p.previewDataUrl}
+                          alt={`Page ${p.pageNumber}`}
+                          className="w-full h-20 object-cover object-top rounded-lg bg-white"
+                        />
+                        <p className="text-[10px] font-semibold text-[#161A11] dark:text-[#F2ECE0] mt-1 truncate">
+                          Page {p.pageNumber}
+                          {p.guessedBranch ? ` · ${p.guessedBranch}` : ''}
+                        </p>
+                        {p.guessedSectionOrBatch && (
+                          <p className="text-[9px] text-[#3F4F24] dark:text-[#9AC062] truncate">
+                            {p.guessedSectionOrBatch}
+                          </p>
+                        )}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )}
 
               {/* 3-Field Compact Section & Batch Filter */}
               <div className="glass-liquid-inset p-4 rounded-2xl space-y-2.5">

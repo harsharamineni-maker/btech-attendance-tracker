@@ -26,10 +26,17 @@ export function getSubjectMatchKey(subject) {
 }
 
 /**
- * Build a clean Firestore-safe pack ID slug from college, branch, and semesterLabel.
+ * Build a clean Firestore-safe pack ID slug from college, branch, optional sectionOrBatch, and semesterLabel.
+ * Backward-compatible: omits sectionOrBatch when empty so existing `vnit-cse-sem2-2027` stays identical.
  */
-export function slugifyPackId({ college = 'vnit', branch = 'cse', semesterLabel = 'sem2-2027' } = {}) {
-  const parts = [college, branch, semesterLabel]
+export function slugifyPackId({
+  college = 'vnit',
+  branch = 'cse',
+  sectionOrBatch = '',
+  semesterLabel = 'sem2-2027',
+} = {}) {
+  const parts = [college, branch, sectionOrBatch, semesterLabel]
+    .filter((p) => String(p || '').trim().length > 0)
     .map((p) =>
       String(p || '')
         .toLowerCase()
@@ -39,6 +46,130 @@ export function slugifyPackId({ college = 'vnit', branch = 'cse', semesterLabel 
     )
     .filter(Boolean);
   return parts.join('-') || `pack-${Date.now()}`;
+}
+
+function cloneHolidays(list = []) {
+  return (Array.isArray(list) ? list : []).map((h) => ({ ...h }));
+}
+
+function cloneDayOverrides(obj = {}) {
+  const out = {};
+  Object.entries(obj || {}).forEach(([k, v]) => {
+    out[k] = v && typeof v === 'object' ? { ...v } : v;
+  });
+  return out;
+}
+
+/**
+ * Propagate shared semester dates, holidays, holidayRanges, dayOverrides, and metadata
+ * across bulk-parsed page drafts without shared-reference mutation bugs.
+ */
+export function buildBulkPackDraftsFromPages(selectedPages = [], sharedMeta = {}) {
+  const college = String(sharedMeta.college || 'VNIT Nagpur').trim();
+  const yearLabel = String(sharedMeta.yearLabel || '1st Year').trim();
+  const semesterLabel = String(sharedMeta.semesterLabel || VNIT_S2027_CALENDAR.semesterLabel).trim();
+  const semesterStart = String(sharedMeta.semesterStart || '').trim();
+  const semesterEnd = String(sharedMeta.semesterEnd || '').trim();
+  const changelog = String(sharedMeta.changelog || 'Imported from Master PDF.').trim();
+  const baseHolidays = Array.isArray(sharedMeta.holidays) ? sharedMeta.holidays : [];
+  const baseHolidayRanges = Array.isArray(sharedMeta.holidayRanges)
+    ? sharedMeta.holidayRanges
+    : baseHolidays;
+  const baseDayOverrides = sharedMeta.dayOverrides || {};
+
+  return (Array.isArray(selectedPages) ? selectedPages : []).map((page) => {
+    const branch = String(page.branch || page.guessedBranch || 'OTHER').trim().toUpperCase();
+    const sectionOrBatch = String(page.sectionOrBatch ?? page.guessedSectionOrBatch ?? '').trim();
+    const packId =
+      page.packId ||
+      slugifyPackId({
+        college,
+        branch,
+        sectionOrBatch,
+        semesterLabel,
+      });
+
+    return {
+      draftId: `draft_p${page.pageNumber}_${branch}_${Math.random().toString(36).slice(2, 6)}`,
+      pageNumber: page.pageNumber,
+      packId,
+      college,
+      branch,
+      sectionOrBatch,
+      yearLabel,
+      semesterLabel,
+      semesterStart,
+      semesterEnd,
+      holidays: cloneHolidays(baseHolidays),
+      holidayRanges: cloneHolidays(baseHolidayRanges),
+      dayOverrides: cloneDayOverrides(baseDayOverrides),
+      changelog,
+      subjects: Array.isArray(page.subjects) ? page.subjects.map((s) => ({ ...s })) : [],
+      timeSlots: Array.isArray(page.timeSlots) ? page.timeSlots.map((s) => ({ ...s })) : [],
+      timetable: page.timetable || { Mon: [], Tue: [], Wed: [], Thu: [], Fri: [], Sat: [] },
+      calendarEvents: Array.isArray(sharedMeta.calendarEvents)
+        ? sharedMeta.calendarEvents.map((e) => ({ ...e }))
+        : [],
+      included: page.included !== false,
+      active: true,
+    };
+  });
+}
+
+/**
+ * Determine whether publishing a draft creates v1 or updates an existing pack to v(N+1).
+ */
+export function classifyDraftPublishAction(draft, existingPacks = []) {
+  const id = String(draft?.packId || '').trim();
+  const match = (Array.isArray(existingPacks) ? existingPacks : []).find(
+    (p) => p && String(p.packId || '').trim() === id
+  );
+  if (match) {
+    const currentVersion = Math.max(1, Number(match.version) || 1);
+    return {
+      mode: 'update',
+      currentVersion,
+      nextVersion: currentVersion + 1,
+      badge: `Update · v${currentVersion} → v${currentVersion + 1}`,
+    };
+  }
+  return {
+    mode: 'create',
+    currentVersion: 0,
+    nextVersion: 1,
+    badge: 'New · v1',
+  };
+}
+
+/**
+ * Group published/fallback packs cleanly by Semester -> Branch -> Section/Batch entries
+ * for fast 2-tap selection even when 10–20+ packs are published.
+ */
+export function groupPacksByTermAndBranch(packs = []) {
+  const termMap = new Map();
+  (Array.isArray(packs) ? packs : []).forEach((pack) => {
+    if (!pack || pack.active === false) return;
+    const termLabel = String(pack.semesterLabel || 'Official VNIT Packs').trim();
+    const branchCode = String(pack.branch || 'OTHER').trim().toUpperCase();
+    if (!termMap.has(termLabel)) termMap.set(termLabel, new Map());
+    const branchMap = termMap.get(termLabel);
+    if (!branchMap.has(branchCode)) branchMap.set(branchCode, []);
+    branchMap.get(branchCode).push(pack);
+  });
+
+  return [...termMap.entries()].map(([semesterLabel, branchMap]) => {
+    const branches = [...branchMap.entries()]
+      .sort(([a], [b]) => a.localeCompare(b))
+      .map(([branch, items]) => ({
+        branch,
+        packs: items.sort((a, b) =>
+          String(a.sectionOrBatch || a.section || '').localeCompare(
+            String(b.sectionOrBatch || b.section || '')
+          )
+        ),
+      }));
+    return { semesterLabel, branches };
+  });
 }
 
 /**
@@ -80,6 +211,7 @@ export function buildDefaultVnitSeedPack({
     semesterEnd: VNIT_S2027_CALENDAR.lastTeachingDate,
     batchNumber: built.meta.batchNumber,
     section: built.meta.section,
+    sectionOrBatch: '',
     version: Math.max(1, Number(version) || 1),
     changelog,
     subjects: built.subjects,
@@ -432,7 +564,7 @@ export function rolloverToNextSemester(state, nextPack, archiveSnapshot = null) 
       branch: nextPack.branch || state.studentProfile?.branch || '',
       year: nextPack.yearLabel || state.studentProfile?.year || '',
       college: nextPack.college || state.studentProfile?.college || '',
-      section: nextPack.section || state.studentProfile?.section || '',
+      section: nextPack.sectionOrBatch || nextPack.section || state.studentProfile?.section || '',
     },
     subjects: Array.isArray(nextPack.subjects) ? nextPack.subjects : [],
     timeSlots: nextTimeSlots,

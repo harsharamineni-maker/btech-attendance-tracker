@@ -8,6 +8,7 @@ import {
   CheckCircle2,
   FileUp,
   Layers,
+  Search,
   X,
 } from 'lucide-react';
 import ModalPortal from '../ui/ModalPortal';
@@ -15,6 +16,7 @@ import { formatPrettyDate, getTodayIst } from '../../utils/dateUtils';
 import {
   buildLocalFallbackVnitPacks,
   buildSemesterArchive,
+  groupPacksByTermAndBranch,
   mergePacksWithFallback,
 } from '../../utils/timetablePacks';
 
@@ -34,6 +36,8 @@ export default function SemesterRolloverModal({
     return state.studentProfile?.isVnitS2027 ? `Summer ${year} (Sem 2)` : `Semester (${year})`;
   });
   const [selectedPackId, setSelectedPackId] = useState(null);
+  const [branchFilter, setBranchFilter] = useState('ALL');
+  const [packQuery, setPackQuery] = useState('');
   const [submitting, setSubmitting] = useState(false);
 
   useEffect(() => {
@@ -72,15 +76,31 @@ export default function SemesterRolloverModal({
     [availablePacks]
   );
 
-  const groupedPacks = useMemo(() => {
-    const groups = new Map();
+  const branchChoices = useMemo(() => {
+    const set = new Set();
     packs.forEach((p) => {
-      const label = p.semesterLabel || 'Official VNIT Packs';
-      if (!groups.has(label)) groups.set(label, []);
-      groups.get(label).push(p);
+      if (p?.branch) set.add(String(p.branch).trim().toUpperCase());
     });
-    return [...groups.entries()];
+    return ['ALL', ...[...set].sort((a, b) => a.localeCompare(b))];
   }, [packs]);
+
+  const filteredPacks = useMemo(() => {
+    const q = packQuery.trim().toLowerCase();
+    return packs.filter((p) => {
+      if (branchFilter !== 'ALL' && String(p.branch || '').toUpperCase() !== branchFilter) {
+        return false;
+      }
+      if (!q) return true;
+      return `${p.branch} ${p.sectionOrBatch || ''} ${p.section || ''} ${p.semesterLabel || ''}`
+        .toLowerCase()
+        .includes(q);
+    });
+  }, [packs, branchFilter, packQuery]);
+
+  const termGroups = useMemo(
+    () => groupPacksByTermAndBranch(filteredPacks),
+    [filteredPacks]
+  );
 
   const selectedPack = useMemo(
     () => packs.find((p) => p.packId === selectedPackId) || packs[0] || null,
@@ -236,57 +256,99 @@ export default function SemesterRolloverModal({
                   Choose an official preloaded VNIT pack to start fresh logs immediately, or use the AI scanner / manual setup for custom branches.
                 </p>
 
+                {/* Compact Search & Branch Filter Chips */}
+                <div className="space-y-2">
+                  <div className="relative">
+                    <Search className="w-3.5 h-3.5 text-[#5C6152] dark:text-[#A5AE98] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                    <input
+                      type="text"
+                      value={packQuery}
+                      onChange={(e) => setPackQuery(e.target.value)}
+                      placeholder="Filter branch, section or batch…"
+                      className="w-full pl-8 pr-3 py-2 rounded-xl glass-liquid-inset border border-black/[0.08] dark:border-white/[0.12] text-xs text-[#161A11] dark:text-[#F2ECE0] focus:outline-none focus:border-[#3F4F24]"
+                    />
+                  </div>
+                  <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-0.5">
+                    {branchChoices.map((b) => {
+                      const active = branchFilter === b;
+                      return (
+                        <button
+                          key={b}
+                          type="button"
+                          onClick={() => setBranchFilter(b)}
+                          className={`shrink-0 px-2.5 py-1 rounded-full text-[10px] font-semibold transition-all cursor-pointer whitespace-nowrap ${
+                            active
+                              ? 'glass-jewel-olive'
+                              : 'glass-liquid-pill text-[#4A5042] dark:text-[#D5DFCA]'
+                          }`}
+                        >
+                          {b === 'ALL' ? 'All Branches' : b}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+
                 <div className="space-y-3">
-                  {groupedPacks.map(([groupLabel, items]) => (
-                    <div key={groupLabel} className="space-y-2">
-                      <p className="text-[11px] font-semibold uppercase tracking-wider text-[#3F4F24] dark:text-[#9AC062]">
-                        {groupLabel}
-                      </p>
-                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                        {items.map((pack) => {
-                          const active = selectedPack?.packId === pack.packId;
-                          return (
-                            <button
-                              key={pack.packId}
-                              type="button"
-                              onClick={() => setSelectedPackId(pack.packId)}
-                              className={`text-left rounded-2xl p-3 border transition-all cursor-pointer ${
-                                active
-                                  ? 'glass-jewel-olive border-[#3F4F24]/50'
-                                  : 'glass-liquid-inset border-black/[0.06] dark:border-white/[0.10] hover:border-[#3F4F24]/40'
-                              }`}
-                            >
-                              <div className="flex items-center justify-between gap-2">
-                                <span className="text-xs font-semibold truncate">
-                                  {pack.branch}
-                                  {pack.section ? ` · ${pack.section}` : ''}
-                                </span>
-                                <span
-                                  className={`font-mono-num text-[10px] px-1.5 py-0.5 rounded-full ${
+                  {termGroups.length === 0 ? (
+                    <p className="text-xs text-[#5C6152] dark:text-[#A5AE98] text-center py-4 glass-liquid-inset rounded-2xl">
+                      No matching packs found.
+                    </p>
+                  ) : (
+                    termGroups.map((term) => (
+                      <div key={term.semesterLabel} className="space-y-2">
+                        <p className="text-[11px] font-semibold uppercase tracking-wider text-[#3F4F24] dark:text-[#9AC062]">
+                          {term.semesterLabel}
+                        </p>
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                          {term.branches.map((bg) =>
+                            bg.packs.map((pack) => {
+                              const active = selectedPack?.packId === pack.packId;
+                              const subTag = pack.sectionOrBatch || pack.section || '';
+                              return (
+                                <button
+                                  key={pack.packId}
+                                  type="button"
+                                  onClick={() => setSelectedPackId(pack.packId)}
+                                  className={`text-left rounded-2xl p-3 border transition-all cursor-pointer ${
                                     active
-                                      ? 'bg-white/20 text-[#FCF9F2]'
-                                      : 'bg-black/[0.06] dark:bg-white/[0.10] text-[#4A5042] dark:text-[#A5AE98]'
+                                      ? 'glass-jewel-olive border-[#3F4F24]/50'
+                                      : 'glass-liquid-inset border-black/[0.06] dark:border-white/[0.10] hover:border-[#3F4F24]/40'
                                   }`}
                                 >
-                                  v{pack.version || 1}
-                                </span>
-                              </div>
-                              <p
-                                className={`text-[11px] mt-1 truncate ${
-                                  active
-                                    ? 'text-[#FCF9F2]/85'
-                                    : 'text-[#5C6152] dark:text-[#A5AE98]'
-                                }`}
-                              >
-                                {pack.subjects?.length || 0} subjects ·{' '}
-                                {pack.semesterStart ? formatPrettyDate(pack.semesterStart) : 'TBD'}
-                              </p>
-                            </button>
-                          );
-                        })}
+                                  <div className="flex items-center justify-between gap-2">
+                                    <span className="text-xs font-semibold truncate">
+                                      {pack.branch}
+                                      {subTag ? ` · ${subTag}` : ''}
+                                    </span>
+                                    <span
+                                      className={`font-mono-num text-[10px] px-1.5 py-0.5 rounded-full shrink-0 ${
+                                        active
+                                          ? 'bg-white/20 text-[#FCF9F2]'
+                                          : 'bg-black/[0.06] dark:bg-white/[0.10] text-[#4A5042] dark:text-[#A5AE98]'
+                                      }`}
+                                    >
+                                      v{pack.version || 1}
+                                    </span>
+                                  </div>
+                                  <p
+                                    className={`text-[11px] mt-1 truncate ${
+                                      active
+                                        ? 'text-[#FCF9F2]/85'
+                                        : 'text-[#5C6152] dark:text-[#A5AE98]'
+                                    }`}
+                                  >
+                                    {pack.subjects?.length || 0} subjects ·{' '}
+                                    {pack.semesterStart ? formatPrettyDate(pack.semesterStart) : 'TBD'}
+                                  </p>
+                                </button>
+                              );
+                            })
+                          )}
+                        </div>
                       </div>
-                    </div>
-                  ))}
+                    ))
+                  )}
                 </div>
 
                 {(onOpenAiScanner || onOpenManualSetup) && (

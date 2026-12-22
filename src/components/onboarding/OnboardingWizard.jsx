@@ -23,6 +23,7 @@ import FooterBadge from '../ui/FooterBadge';
 import { getTodayLocal } from '../../utils/dateUtils';
 import {
   buildLocalFallbackVnitPacks,
+  groupPacksByTermAndBranch,
   mergePacksWithFallback,
 } from '../../utils/timetablePacks';
 
@@ -59,21 +60,35 @@ export default function OnboardingWizard({
   const [subType, setSubType] = useState('Lecture');
   const [subWeight, setSubWeight] = useState(1);
   const [formError, setFormError] = useState('');
+  const [packBranchFilter, setPackBranchFilter] = useState('ALL');
+  const [packSearch, setPackSearch] = useState('');
 
   const officialPacks = useMemo(
     () => mergePacksWithFallback(availablePacks, buildLocalFallbackVnitPacks()),
     [availablePacks]
   );
 
-  const groupedOfficialPacks = useMemo(() => {
-    const groups = new Map();
+  const packBranchChoices = useMemo(() => {
+    const set = new Set();
     officialPacks.forEach((p) => {
-      const label = p.semesterLabel || 'Official VNIT Packs';
-      if (!groups.has(label)) groups.set(label, []);
-      groups.get(label).push(p);
+      if (p?.branch) set.add(String(p.branch).trim().toUpperCase());
     });
-    return [...groups.entries()];
+    return ['ALL', ...[...set].sort((a, b) => a.localeCompare(b))];
   }, [officialPacks]);
+
+  const groupedOfficialPacks = useMemo(() => {
+    const q = packSearch.trim().toLowerCase();
+    const filtered = officialPacks.filter((p) => {
+      if (packBranchFilter !== 'ALL' && String(p.branch || '').toUpperCase() !== packBranchFilter) {
+        return false;
+      }
+      if (!q) return true;
+      return `${p.branch} ${p.sectionOrBatch || ''} ${p.section || ''} ${p.semesterLabel || ''}`
+        .toLowerCase()
+        .includes(q);
+    });
+    return groupPacksByTermAndBranch(filtered);
+  }, [officialPacks, packBranchFilter, packSearch]);
 
   const handleSelectOfficialPack = (pack) => {
     if (!pack) return;
@@ -359,33 +374,65 @@ export default function OnboardingWizard({
                     </motion.button>
                   </div>
 
+                  <div className="space-y-2">
+                    <input
+                      type="text"
+                      value={packSearch}
+                      onChange={(e) => setPackSearch(e.target.value)}
+                      placeholder="Filter branch, section or batch…"
+                      className="w-full px-3 py-1.5 rounded-xl bg-white/60 dark:bg-black/25 border border-black/[0.08] dark:border-white/[0.12] text-xs"
+                    />
+                    <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-0.5">
+                      {packBranchChoices.map((b) => (
+                        <button
+                          key={b}
+                          type="button"
+                          onClick={() => setPackBranchFilter(b)}
+                          className={`shrink-0 px-2.5 py-1 rounded-full text-[10px] font-semibold cursor-pointer whitespace-nowrap ${
+                            packBranchFilter === b
+                              ? 'glass-jewel-olive'
+                              : 'glass-liquid-pill text-[#4A5042] dark:text-[#D5DFCA]'
+                          }`}
+                        >
+                          {b === 'ALL' ? 'All' : b}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+
                   <div className="space-y-2.5">
-                    {groupedOfficialPacks.map(([semLabel, items]) => (
-                      <div key={semLabel} className="space-y-1.5">
+                    {groupedOfficialPacks.map((term) => (
+                      <div key={term.semesterLabel} className="space-y-1.5">
                         <p className="text-[10px] font-semibold uppercase tracking-wider text-[#3F4F24] dark:text-[#9AC062]">
-                          {semLabel}
+                          {term.semesterLabel}
                         </p>
                         <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-2 max-h-40 overflow-y-auto pr-0.5">
-                          {items.map((pack) => (
-                            <button
-                              key={pack.packId}
-                              type="button"
-                              onClick={() => handleSelectOfficialPack(pack)}
-                              className="glass-liquid-pill rounded-xl px-3 py-2 text-left hover:border-[#3F4F24]/55 transition-all cursor-pointer"
-                            >
-                              <div className="flex items-center justify-between gap-1">
-                                <span className="text-xs font-semibold text-[#161A11] dark:text-[#F2ECE0] truncate">
-                                  {pack.branch}
-                                </span>
-                                <span className="font-mono-num text-[10px] text-[#3F4F24] dark:text-[#9AC062]">
-                                  v{pack.version || 1}
-                                </span>
-                              </div>
-                              <p className="text-[10px] text-[#5C6152] dark:text-[#A5AE98] truncate">
-                                {pack.subjects?.length || 0} subjects
-                              </p>
-                            </button>
-                          ))}
+                          {term.branches.map((bg) =>
+                            bg.packs.map((pack) => {
+                              const subTag = pack.sectionOrBatch || pack.section || '';
+                              return (
+                                <button
+                                  key={pack.packId}
+                                  type="button"
+                                  onClick={() => handleSelectOfficialPack(pack)}
+                                  className="glass-liquid-pill rounded-xl px-3 py-2 text-left hover:border-[#3F4F24]/55 transition-all cursor-pointer"
+                                >
+                                  <div className="flex items-center justify-between gap-1">
+                                    <span className="text-xs font-semibold text-[#161A11] dark:text-[#F2ECE0] truncate">
+                                      {pack.branch}
+                                      {subTag ? ` · ${subTag}` : ''}
+                                    </span>
+                                    <span className="font-mono-num text-[10px] text-[#3F4F24] dark:text-[#9AC062]">
+                                      v{pack.version || 1}
+                                    </span>
+                                  </div>
+                                  <p className="text-[10px] text-[#5C6152] dark:text-[#A5AE98] truncate">
+                                    {pack.subjects?.length || 0} subjects
+                                  </p>
+                                </button>
+                              );
+                            })
+                          )}
                         </div>
                       </div>
                     ))}
