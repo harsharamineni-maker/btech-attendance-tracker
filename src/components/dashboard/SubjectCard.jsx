@@ -1,6 +1,6 @@
 import { memo, useState } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
-import { Check, X, ShieldAlert, Compass, RotateCcw } from 'lucide-react';
+import { Check, X, ShieldAlert, Compass, RotateCcw, History } from 'lucide-react';
 import TiltCard from '../ui/TiltCard';
 import ComponentTypeBadge from '../ui/ComponentTypeBadge';
 import { STATUS_COLORS } from '../../utils/attendanceMath';
@@ -16,6 +16,7 @@ function SubjectCard({
   recoveryInfo = null,
   hasUndoHistory = false,
   onInspect3D = null,
+  onOpenHistory = null,
   onQuickLog,
   onUndoLast = null,
 }) {
@@ -233,9 +234,9 @@ function SubjectCard({
         </p>
       )}
 
-      {/* Quick Micro Log + Inspect in 3D */}
-      <div className="pt-2 border-t border-[#E4DAC7]/75 flex items-center justify-between gap-2">
-        <div className="flex items-center gap-1.5 shrink-0 flex-wrap">
+      {/* Quick Micro Log + Inspect in 3D + History */}
+      <div className="pt-2 border-t border-[#E4DAC7]/75 flex items-center justify-between gap-1 sm:gap-2">
+        <div className="flex items-center gap-1 sm:gap-1.5 shrink-0">
           {onInspect3D ? (
             <motion.button
               type="button"
@@ -244,21 +245,37 @@ function SubjectCard({
                 e.stopPropagation();
                 onInspect3D(subject.id);
               }}
-              className={`min-h-[36px] sm:min-h-0 inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-semibold border transition-all cursor-pointer ${
+              className={`min-h-[36px] sm:min-h-0 inline-flex items-center gap-1 px-2 sm:px-2.5 py-1 rounded-full text-[11px] font-semibold border transition-all cursor-pointer whitespace-nowrap ${
                 isInspected
                   ? 'glass-jewel-olive'
                   : 'glass-liquid-pill text-[#3A4620] hover:border-[#4F5D2F]/60'
               }`}
               title="Inspect this subject in the 3D Astrolabe"
             >
-              <Compass className="w-3.5 h-3.5 sm:w-3 sm:h-3" />
+              <Compass className="w-3.5 h-3.5 sm:w-3 sm:h-3 shrink-0" />
               <span className="sm:hidden">{isInspected ? '3D ✓' : '3D'}</span>
               <span className="hidden sm:inline">
-                {isInspected ? 'In 3D View' : 'Inspect in 3D'}
+                {isInspected ? 'In 3D' : '3D'}
               </span>
             </motion.button>
-          ) : (
-            <span className="text-[11px] text-[#434A3C]">Quick ({subject.weight}h)</span>
+          ) : null}
+
+          {onOpenHistory && (
+            <motion.button
+              type="button"
+              data-testid="subject-history-od-btn"
+              whileTap={{ scale: 0.94 }}
+              onClick={(e) => {
+                e.stopPropagation();
+                onOpenHistory(subject);
+              }}
+              className="glass-liquid-pill min-h-[36px] sm:min-h-0 inline-flex items-center gap-1 px-2 sm:px-2.5 py-1 rounded-full text-[11px] font-semibold text-[#3A4620] dark:text-[#D5DFCA] hover:border-[#4F5D2F]/55 cursor-pointer whitespace-nowrap"
+              title="History, OD (Duty/Medical) & Cancelled logs"
+              aria-label={`History for ${subject.code}`}
+            >
+              <History className="w-3.5 h-3.5 sm:w-3 sm:h-3 shrink-0" />
+              <span>History</span>
+            </motion.button>
           )}
 
           {hasUndoHistory && onUndoLast && (
@@ -270,16 +287,16 @@ function SubjectCard({
                 e.stopPropagation();
                 onUndoLast(subject);
               }}
-              className="glass-liquid-pill min-h-[36px] sm:min-h-0 inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-semibold text-[#434A3C] hover:text-[#14190E] cursor-pointer"
+              className="glass-liquid-pill min-h-[36px] sm:min-h-0 inline-flex items-center gap-1 px-2 py-1 rounded-full text-[11px] font-semibold text-[#434A3C] hover:text-[#14190E] cursor-pointer"
               title="Undo latest attendance log for this course"
             >
               <RotateCcw className="w-3.5 h-3.5 sm:w-3 sm:h-3" />
-              <span>Undo</span>
+              <span className="hidden sm:inline">Undo</span>
             </motion.button>
           )}
         </div>
 
-        <div className="flex items-center gap-2 shrink-0">
+        <div className="flex items-center gap-1 sm:gap-2 shrink-0">
           <motion.button
             type="button"
             data-tour={isFirstCard ? 'subject-card-present-btn' : undefined}
@@ -295,7 +312,7 @@ function SubjectCard({
             }
             onMouseLeave={() => mascotCtx?.setHoverAnticipation(null)}
             onClick={(e) => handleQuickAction(e, 'present')}
-            className={`min-h-[40px] sm:min-h-0 inline-flex items-center justify-center gap-1 px-3.5 sm:px-2.5 py-1.5 sm:py-1 rounded-full text-xs font-semibold transition-all cursor-pointer ${
+            className={`min-h-[36px] sm:min-h-0 inline-flex items-center justify-center gap-0.5 sm:gap-1 px-2 sm:px-2.5 py-1 rounded-full text-[11px] sm:text-xs font-semibold transition-all cursor-pointer whitespace-nowrap ${
               isPreSemester
                 ? 'glass-liquid-pill pre-sem-guarded text-[#3F4F24]'
                 : flashStatus === 'present'
@@ -304,7 +321,7 @@ function SubjectCard({
             }`}
             title={isPreSemester ? 'Classes have not started yet — tap for What-If Simulator' : undefined}
           >
-            <Check className="w-3.5 h-3.5 sm:w-3 sm:h-3" />
+            <Check className="w-3 h-3 shrink-0" />
             <span>Present</span>
           </motion.button>
           <motion.button
@@ -321,7 +338,7 @@ function SubjectCard({
             }
             onMouseLeave={() => mascotCtx?.setHoverAnticipation(null)}
             onClick={(e) => handleQuickAction(e, 'absent')}
-            className={`min-h-[40px] sm:min-h-0 inline-flex items-center justify-center gap-1 px-3.5 sm:px-2.5 py-1.5 sm:py-1 rounded-full text-xs font-semibold transition-all cursor-pointer ${
+            className={`min-h-[36px] sm:min-h-0 inline-flex items-center justify-center gap-0.5 sm:gap-1 px-2 sm:px-2.5 py-1 rounded-full text-[11px] sm:text-xs font-semibold transition-all cursor-pointer whitespace-nowrap ${
               isPreSemester
                 ? 'glass-liquid-pill pre-sem-guarded text-[#AE422B]'
                 : flashStatus === 'absent'
@@ -330,7 +347,7 @@ function SubjectCard({
             }`}
             title={isPreSemester ? 'Classes have not started yet — tap for What-If Simulator' : undefined}
           >
-            <X className="w-3.5 h-3.5 sm:w-3 sm:h-3" />
+            <X className="w-3 h-3 shrink-0" />
             <span>Absent</span>
           </motion.button>
         </div>

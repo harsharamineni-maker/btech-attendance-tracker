@@ -1,12 +1,18 @@
 import {
+  addDoc,
   arrayUnion,
+  collection,
   deleteField,
   doc,
   FieldPath,
+  getDocs,
   increment,
+  query,
+  runTransaction,
   serverTimestamp,
   setDoc,
   updateDoc,
+  where,
 } from 'firebase/firestore';
 
 function sanitizeKeyToken(raw) {
@@ -143,8 +149,19 @@ export function buildFullUserFirestorePayload(trackerState, user) {
     logs: serializeLogsToFirestoreMap(trackerState.logs),
     officialBaselines: trackerState.officialBaselines || {},
     holidays: trackerState.holidays || [],
+    holidayRanges: trackerState.holidayRanges || trackerState.holidays || [],
     dayOverrides: trackerState.dayOverrides || {},
     calendarEvents: trackerState.calendarEvents || [],
+    subscribedPackId: trackerState.subscribedPackId || null,
+    subscribedPackVersion: Number(trackerState.subscribedPackVersion) || 0,
+    hasCustomTimetableEdits: Boolean(trackerState.hasCustomTimetableEdits),
+    dismissedPackVersion:
+      trackerState.dismissedPackVersion !== null && trackerState.dismissedPackVersion !== undefined
+        ? Number(trackerState.dismissedPackVersion) || null
+        : null,
+    semesterArchives: Array.isArray(trackerState.semesterArchives)
+      ? trackerState.semesterArchives
+      : [],
     readNoticeIds: trackerState.readNoticeIds || [],
     dismissedPinnedIds: trackerState.dismissedPinnedIds || [],
     mascotBond: trackerState.mascotBond || {},
@@ -473,4 +490,201 @@ export async function syncPreferMonogram({
     },
     buildFallbackPayload
   );
+}
+
+const PACKS_CACHE_KEY = 'bunkly_timetable_packs_cache_v1';
+
+function readCachedTimetablePacks() {
+  try {
+    if (typeof localStorage === 'undefined') return [];
+    const raw = localStorage.getItem(PACKS_CACHE_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
+}
+
+function writeCachedTimetablePacks(packs) {
+  try {
+    if (typeof localStorage === 'undefined') return;
+    localStorage.setItem(PACKS_CACHE_KEY, JSON.stringify(packs));
+  } catch {
+    // Ignore storage quota errors
+  }
+}
+
+function isPermissionDeniedError(err) {
+  const code = String(err?.code || '').toLowerCase();
+  const msg = String(err?.message || '').toLowerCase();
+  return code === 'permission-denied' || msg.includes('missing or insufficient permissions');
+}
+
+/**
+ * Fetch active official timetable packs from `timetablePacks` with offline cache
+ * and silent graceful handling of offline or `permission-denied` states.
+ */
+export async function fetchActiveTimetablePacks(db) {
+  const cached = readCachedTimetablePacks();
+  if (!db) {
+    return { packs: cached, fromCache: true, permissionDenied: false, offline: true };
+  }
+  try {
+    const snap = await getDocs(query(collection(db, 'timetablePacks'), where('active', '==', true)));
+    const packs = snap.docs
+      .map((d) => {
+        const data = d.data() || {};
+        return {
+          ...data,
+          packId: data.packId || d.id,
+          updatedAt:
+            typeof data.updatedAt?.toDate === 'function'
+              ? data.updatedAt.toDate().toISOString()
+              : data.updatedAt || null,
+        };
+      })
+      .sort((a, b) => String(b.semesterStart || '').localeCompare(String(a.semesterStart || '')));
+    writeCachedTimetablePacks(packs);
+    return { packs, fromCache: false, permissionDenied: false, offline: false };
+  } catch (err) {
+    if (isPermissionDeniedError(err)) {
+      return { packs: cached, fromCache: true, permissionDenied: true, offline: false };
+    }
+    return { packs: cached, fromCache: true, permissionDenied: false, offline: true };
+  }
+}
+
+/**
+ * Admin-only: atomically publish a new version of an official pack (`timetablePacks/{packId}`).
+ * Increments `version` inside a Firestore transaction unless `forceInitialVersion` is set.
+ */
+export async function publishTimetablePack(db, packData, adminUser = null, { forceInitialVersion = false } = {}) {
+  if (!db || !packData?.packId) {
+    throw new Error('Missing Firestore instance or packId.');
+  }
+  const packRef = doc(db, 'timetablePacks', packData.packId);
+
+  const published = await runTransaction(db, async (tx) => {
+    const existingSnap = await tx.get(packRef);
+    const existingData = existingSnap.exists() ? existingSnap.data() : null;
+    const prevVersion = Number(existingData?.version) || 0;
+    const nextVersion = forceInitialVersion && !existingSnap.exists()
+      ? Math.max(1, Number(packData.version) || 1)
+      : Math.max(prevVersion + 1, Number(packData.version) || 1);
+
+    const payload = {
+      packId: packData.packId,
+      college: String(packData.college || 'VNIT Nagpur').trim(),
+      branch: String(packData.branch || 'CSE').trim(),
+      yearLabel: String(packData.yearLabel || '1st Year').trim(),
+      semesterLabel: String(packData.semesterLabel || '').trim(),
+      semesterStart: String(packData.semesterStart || '').trim(),
+      semesterEnd: String(packData.semesterEnd || '').trim(),
+      batchNumber: Number(packData.batchNumber) || 1,
+      section: String(packData.section || '').trim(),
+      version: nextVersion,
+      changelog: String(packData.changelog || `Updated to v${nextVersion}`).trim(),
+      subjects: Array.isArray(packData.subjects) ? packData.subjects : [],
+      timeSlots: Array.isArray(packData.timeSlots) ? packData.timeSlots : [],
+      timetable: packData.timetable || {},
+      holidays: Array.isArray(packData.holidays) ? packData.holidays : [],
+      holidayRanges: Array.isArray(packData.holidayRanges)
+        ? packData.holidayRanges
+        : Array.isArray(packData.holidays)
+        ? packData.holidays
+        : [],
+      dayOverrides: packData.dayOverrides || {},
+      calendarEvents: Array.isArray(packData.calendarEvents) ? packData.calendarEvents : [],
+      active: packData.active !== false,
+      updatedAt: serverTimestamp(),
+      updatedBy: adminUser?.uid || packData.updatedBy || 'admin',
+      updatedByName: adminUser?.displayName || adminUser?.email || 'Admin',
+    };
+
+    tx.set(packRef, payload, { merge: true });
+    return {
+      ...payload,
+      updatedAt: new Date().toISOString(),
+    };
+  });
+
+  // Update local cache optimistically
+  const prevCached = readCachedTimetablePacks().filter((p) => p?.packId !== published.packId);
+  writeCachedTimetablePacks([published, ...prevCached]);
+  return published;
+}
+
+/**
+ * Community submission: write a student's verified timetable to `timetableSubmissions/{autoId}`.
+ */
+export async function submitBranchTimetable(db, submission, user = null) {
+  if (!db) throw new Error('Cloud sync unavailable while offline.');
+  const payload = {
+    submittedByUid: user?.uid || submission.submittedByUid || '',
+    submittedByName: String(
+      submission.submittedByName || user?.displayName || user?.email || 'Student'
+    ).trim(),
+    college: String(submission.college || 'VNIT Nagpur').trim(),
+    branch: String(submission.branch || '').trim(),
+    yearLabel: String(submission.yearLabel || '').trim(),
+    semesterLabel: String(submission.semesterLabel || '').trim(),
+    semesterStart: String(submission.semesterStart || '').trim(),
+    semesterEnd: String(submission.semesterEnd || '').trim(),
+    section: String(submission.section || '').trim(),
+    subjects: Array.isArray(submission.subjects) ? submission.subjects : [],
+    timeSlots: Array.isArray(submission.timeSlots) ? submission.timeSlots : [],
+    timetable: submission.timetable || {},
+    holidays: Array.isArray(submission.holidays) ? submission.holidays : [],
+    dayOverrides: submission.dayOverrides || {},
+    note: String(submission.note || '').trim(),
+    status: 'pending',
+    createdAt: serverTimestamp(),
+  };
+  const ref = await addDoc(collection(db, 'timetableSubmissions'), payload);
+  return { id: ref.id, ...payload };
+}
+
+/**
+ * Admin-only: fetch pending branch timetable submissions.
+ */
+export async function fetchPendingTimetableSubmissions(db) {
+  if (!db) return { submissions: [], permissionDenied: false, offline: true };
+  try {
+    const snap = await getDocs(
+      query(collection(db, 'timetableSubmissions'), where('status', '==', 'pending'))
+    );
+    const submissions = snap.docs
+      .map((d) => {
+        const data = d.data() || {};
+        return {
+          id: d.id,
+          ...data,
+          createdAt:
+            typeof data.createdAt?.toDate === 'function'
+              ? data.createdAt.toDate().toISOString()
+              : data.createdAt || null,
+        };
+      })
+      .sort((a, b) => String(b.createdAt || '').localeCompare(String(a.createdAt || '')));
+    return { submissions, permissionDenied: false, offline: false };
+  } catch (err) {
+    if (isPermissionDeniedError(err)) {
+      return { submissions: [], permissionDenied: true, offline: false };
+    }
+    return { submissions: [], permissionDenied: false, offline: true };
+  }
+}
+
+/**
+ * Admin-only: mark a pending submission as `'approved'` or `'dismissed'`.
+ */
+export async function resolveTimetableSubmission(db, submissionId, status, adminUid = '') {
+  if (!db || !submissionId) return;
+  const ref = doc(db, 'timetableSubmissions', submissionId);
+  await updateDoc(ref, {
+    status: status === 'approved' ? 'approved' : 'dismissed',
+    resolvedAt: serverTimestamp(),
+    resolvedBy: adminUid || 'admin',
+  });
 }

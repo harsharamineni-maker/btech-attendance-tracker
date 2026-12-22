@@ -596,3 +596,245 @@ export function findUpcomingBridgeDays({
 
   return results;
 }
+
+function getSlotClockBounds(entry, subject, timeSlots = []) {
+  const slotIdx = timeSlots.findIndex((s) => s.id === entry.slotId);
+  const span = getSlotSpanCount(entry, subject, timeSlots);
+  const merged = getMergedTimeRange(slotIdx, span, timeSlots, entry);
+  const startMin = parseClockMinutes(merged.start);
+  const endMin = parseClockMinutes(merged.end);
+  return { slotIdx, span, merged, startMin, endMin };
+}
+
+function resolveDayEntriesSorted(dateIso, stateObj, subjectMap, timeSlots) {
+  const info = getEffectiveDayInfo(dateIso, stateObj);
+  if (!info.slots || info.slots.length === 0) return { info, entries: [] };
+  const enriched = info.slots
+    .map((entry) => {
+      const subject = subjectMap[entry.subjectId];
+      if (!subject) return null;
+      const bounds = getSlotClockBounds(entry, subject, timeSlots);
+      const customW = Number(entry?.customWeight);
+      const subW = Number(subject?.weight);
+      const weight =
+        Number.isFinite(customW) && customW > 0
+          ? customW
+          : Number.isFinite(subW) && subW > 0
+          ? subW
+          : 1;
+      return {
+        entry,
+        subject,
+        weight,
+        slotIdx: bounds.slotIdx,
+        span: bounds.span,
+        timeLabel: bounds.merged.label,
+        startMin: bounds.startMin,
+        endMin: bounds.endMin,
+      };
+    })
+    .filter(Boolean)
+    .sort((a, b) => {
+      if (a.startMin !== null && b.startMin !== null && a.startMin !== b.startMin) {
+        return a.startMin - b.startMin;
+      }
+      return (a.slotIdx >= 0 ? a.slotIdx : 99) - (b.slotIdx >= 0 ? b.slotIdx : 99);
+    });
+  return { info, entries: enriched };
+}
+
+function findNextClassAfter(startDateIso, stateObj, subjectMap, timeSlots, semesterEnd, maxDays = 30) {
+  let probe = startDateIso;
+  for (let i = 0; i < maxDays; i += 1) {
+    if (semesterEnd && probe > semesterEnd) return null;
+    const { info, entries } = resolveDayEntriesSorted(probe, stateObj, subjectMap, timeSlots);
+    if (entries.length > 0) {
+      return { date: probe, info, first: entries[0], count: entries.length };
+    }
+    probe = addDays(probe, 1);
+  }
+  return null;
+}
+
+/**
+ * Pure IST-aware Live Class Beacon selector:
+ *   - State A: pre-semester (nowIst.dateStr < semesterStart)
+ *   - State B: live (startMin <= nowMin < endMin)
+ *   - State C: upcoming (nowMin < startMin)
+ *   - State D: done / holiday / off-day
+ */
+export function getLiveClassBeacon({
+  nowIst,
+  semesterStart = '',
+  semesterEnd = '',
+  timetable = {},
+  timeSlots = [],
+  subjects = [],
+  holidays = [],
+  holidayRanges = [],
+  dayOverrides = {},
+  attendanceLogs = {},
+  subjectStats = {},
+  targetPct = 75,
+  evaluateVerdict = null,
+} = {}) {
+  const dateStr = nowIst?.dateStr || '';
+  const nowMin = Number.isFinite(nowIst?.minutesFromMidnight) ? nowIst.minutesFromMidnight : 0;
+  if (!dateStr) return null;
+
+  const mergedHolidays = mergeHolidayLists(holidays, holidayRanges);
+  const subjectMap = Object.fromEntries((subjects || []).map((s) => [s.id, s]));
+  const simState = {
+    profile: { semesterStart, semesterEnd },
+    timetable: timetable || {},
+    timeSlots: timeSlots || [],
+    holidays: mergedHolidays,
+    dayOverrides: dayOverrides || {},
+  };
+
+  const makeVerdict = (item) => {
+    if (!item || typeof evaluateVerdict !== 'function') return null;
+    return evaluateVerdict({
+      subject: item.subject,
+      stats: subjectStats?.[item.subject.id] || {},
+      weight: item.weight,
+      targetPct,
+    });
+  };
+
+  // State A: Pre-Semester preview of Day-1 First Class
+  if (semesterStart && dateStr < semesterStart) {
+    const day1 = findNextClassAfter(semesterStart, simState, subjectMap, timeSlots, semesterEnd, 14);
+    const first = day1?.first || null;
+    return {
+      mode: 'pre-semester',
+      targetDate: day1?.date || semesterStart,
+      nextClass: first,
+      classesCount: day1?.count || 0,
+      message: `Day-1 First Class · ${formatPrettyDate(day1?.date || semesterStart)}`,
+      verdict: makeVerdict(first),
+    };
+  }
+
+  const { info: todayInfo, entries: todayEntries } = resolveDayEntriesSorted(
+    dateStr,
+    simState,
+    subjectMap,
+    timeSlots
+  );
+
+  // State D (holiday / off-day)
+  if (todayInfo.mode === 'holiday') {
+    const next = findNextClassAfter(addDays(dateStr, 1), simState, subjectMap, timeSlots, semesterEnd);
+    return {
+      mode: 'holiday',
+      holidayLabel: todayInfo.holiday?.label || 'Holiday',
+      nextScheduledDate: next?.date || null,
+      nextClass: next?.first || null,
+      verdict: makeVerdict(next?.first || null),
+    };
+  }
+
+  if (todayInfo.mode === 'weekend' || todayInfo.mode === 'out_of_term' || todayEntries.length === 0) {
+    const next = findNextClassAfter(addDays(dateStr, 1), simState, subjectMap, timeSlots, semesterEnd);
+    return {
+      mode: 'off-day',
+      nextScheduledDate: next?.date || null,
+      nextClass: next?.first || null,
+      verdict: makeVerdict(next?.first || null),
+    };
+  }
+
+  const dayLogs = attendanceLogs?.[dateStr] || [];
+  const findExistingLog = (entry) =>
+    dayLogs.find(
+      (l) =>
+        !l.isExtra &&
+        (l.timetableEntryId === entry.id ||
+          (l.slotId === entry.slotId && l.subjectId === entry.subjectId))
+    ) || null;
+
+  // State B: Active class happening right now
+  const liveItem = todayEntries.find(
+    (item) => item.startMin !== null && item.endMin !== null && nowMin >= item.startMin && nowMin < item.endMin
+  );
+  if (liveItem) {
+    return {
+      mode: 'live',
+      dateStr,
+      slot: liveItem,
+      minutesRemaining: Math.max(1, liveItem.endMin - nowMin),
+      existingLog: findExistingLog(liveItem.entry),
+      verdict: makeVerdict(liveItem),
+    };
+  }
+
+  // State C: Next class later today
+  const upcomingItem = todayEntries.find(
+    (item) => item.startMin !== null && nowMin < item.startMin
+  );
+  if (upcomingItem) {
+    return {
+      mode: 'upcoming',
+      dateStr,
+      slot: upcomingItem,
+      minutesUntilStart: Math.max(1, upcomingItem.startMin - nowMin),
+      existingLog: findExistingLog(upcomingItem.entry),
+      verdict: makeVerdict(upcomingItem),
+    };
+  }
+
+  // State D: Done for today
+  const next = findNextClassAfter(addDays(dateStr, 1), simState, subjectMap, timeSlots, semesterEnd);
+  return {
+    mode: 'done',
+    nextScheduledDate: next?.date || null,
+    nextClass: next?.first || null,
+    verdict: makeVerdict(next?.first || null),
+  };
+}
+
+/**
+ * Pure planner for "Mark All Present Today":
+ * - Strictly blocks pre-semester writes (dateIso < semesterStart)
+ * - Respects dayOverrides & holidays
+ * - ONLY targets unlogged slots (never overwrites existing Absent / OD / Cancelled / Present)
+ */
+export function planMarkAllPresentForDate({ dateIso, state = {}, existingDayLogs = [] } = {}) {
+  const semStart = state.profile?.semesterStart || '';
+  if (semStart && dateIso < semStart) {
+    return {
+      blocked: true,
+      reason: 'pre-semester',
+      semesterStart: semStart,
+      totalScheduled: 0,
+      alreadyLoggedCount: 0,
+      unloggedSlots: [],
+      allLogged: false,
+    };
+  }
+
+  const info = getEffectiveDayInfo(dateIso, state);
+  const scheduled = info.slots || [];
+  const logsArr = Array.isArray(existingDayLogs) ? existingDayLogs : [];
+
+  const isLogged = (ttEntry) =>
+    logsArr.some(
+      (l) =>
+        !l.isExtra &&
+        (l.timetableEntryId === ttEntry.id ||
+          (l.slotId === ttEntry.slotId && l.subjectId === ttEntry.subjectId))
+    );
+
+  const unloggedSlots = scheduled.filter((ttEntry) => !isLogged(ttEntry));
+  const alreadyLoggedCount = scheduled.length - unloggedSlots.length;
+
+  return {
+    blocked: false,
+    reason: scheduled.length === 0 ? (info.mode === 'holiday' ? 'holiday' : 'no-classes') : null,
+    totalScheduled: scheduled.length,
+    alreadyLoggedCount,
+    unloggedSlots,
+    allLogged: scheduled.length > 0 && unloggedSlots.length === 0,
+  };
+}

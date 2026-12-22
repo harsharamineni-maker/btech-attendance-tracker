@@ -1,6 +1,7 @@
 import { lazy, Suspense, useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import {
+  Archive,
   Bell,
   BellRing,
   Calendar as CalendarIcon,
@@ -21,6 +22,7 @@ import {
   Palmtree,
   Plus,
   RotateCcw,
+  Share2,
   ShieldCheck,
   SlidersHorizontal,
   Smartphone,
@@ -37,6 +39,8 @@ import { AnimatePresence, motion } from 'framer-motion';
 import WeeklyTimetableBuilder from '../timetable/WeeklyTimetableBuilder';
 import ModalPortal from '../ui/ModalPortal';
 import ProfileAvatar from '../ui/ProfileAvatar';
+import SemesterRolloverModal from '../modals/SemesterRolloverModal';
+import SubmitTimetableModal from '../modals/SubmitTimetableModal';
 import { useTheme } from '../../context/ThemeContext';
 import EclipseThemeToggle from '../ui/EclipseThemeToggle';
 import { useMascot } from '../../context/MascotContext';
@@ -112,6 +116,9 @@ export default function SettingsPanel({
   onSaveEnrollmentNumber = null,
   onClearBaseline = null,
   onTogglePreferMonogram = null,
+  subjectSummary = null,
+  availablePacks = [],
+  onRolloverSemester = null,
 }) {
   const fileInputRef = useRef(null);
   const savedTimerRef = useRef(null);
@@ -155,6 +162,9 @@ export default function SettingsPanel({
   const [showPdfDetector, setShowPdfDetector] = useState(false);
   const [showScheduleEditorModal, setShowScheduleEditorModal] = useState(false);
   const [showIosInstallSheet, setShowIosInstallSheet] = useState(false);
+  const [showRolloverModal, setShowRolloverModal] = useState(false);
+  const [showSubmitModal, setShowSubmitModal] = useState(false);
+  const [pastSemOpen, setPastSemOpen] = useState(false);
   const [openExtraSection, setOpenExtraSection] = useState(null); // 'reminders' | 'backup' | null
 
   // Timetable, Course & Academic Rule sub-form states
@@ -207,7 +217,12 @@ export default function SettingsPanel({
   ]);
 
   const anyModalOpen =
-    showPdfDetector || vnitModalOpen || showScheduleEditorModal || showIosInstallSheet;
+    showPdfDetector ||
+    vnitModalOpen ||
+    showScheduleEditorModal ||
+    showIosInstallSheet ||
+    showRolloverModal ||
+    showSubmitModal;
 
   useEffect(() => {
     if (!anyModalOpen || !mascotCtx?.registerBusyOverlay) return undefined;
@@ -438,6 +453,7 @@ export default function SettingsPanel({
     onUpdateState((prev) => ({
       ...prev,
       subjects: [...prev.subjects, sub],
+      hasCustomTimetableEdits: true,
     }));
     setNewSubName('');
     setNewSubCode('');
@@ -458,6 +474,7 @@ export default function SettingsPanel({
         ...prev,
         subjects: prev.subjects.filter((s) => s.id !== subId),
         timetable: nextTimetable,
+        hasCustomTimetableEdits: true,
       };
     });
     onShowToast?.('Course removed from tracker.');
@@ -1290,6 +1307,52 @@ export default function SettingsPanel({
 
         {/* Neat Grouped List for Advanced Schedule, Reminders & Backup Tools */}
         <div className="glass-liquid-card rounded-2xl border border-black/[0.06] dark:border-white/[0.10] overflow-hidden divide-y divide-black/[0.06] dark:divide-white/[0.08]">
+          {/* Switch / Start New Semester Rollover */}
+          <button
+            type="button"
+            data-testid="settings-rollover-btn"
+            onClick={() => setShowRolloverModal(true)}
+            className="w-full min-h-[52px] px-4 py-3 flex items-center justify-between gap-3 text-left hover:bg-black/[0.02] dark:hover:bg-white/[0.03] transition-colors cursor-pointer"
+          >
+            <div className="flex items-center gap-2.5 min-w-0">
+              <span className="w-7 h-7 rounded-lg bg-[#3F4F24]/12 dark:bg-[#8FB359]/18 text-[#3F4F24] dark:text-[#9AC062] flex items-center justify-center shrink-0">
+                <Archive className="w-3.5 h-3.5" />
+              </span>
+              <div className="min-w-0">
+                <p className="text-sm font-medium text-[#161A11] dark:text-[#F2ECE0] truncate">
+                  Switch / Start New Semester
+                </p>
+                <p className="text-[11px] text-[#4A5042]/75 dark:text-[#A5AE98]/80 truncate">
+                  Archive current term &amp; load next official pack
+                </p>
+              </div>
+            </div>
+            <ChevronRight className="w-4 h-4 text-[#4A5042]/60 dark:text-[#A5AE98]/60 shrink-0" />
+          </button>
+
+          {/* Community Branch Timetable Submission */}
+          <button
+            type="button"
+            data-testid="settings-submit-timetable-btn"
+            onClick={() => setShowSubmitModal(true)}
+            className="w-full min-h-[52px] px-4 py-3 flex items-center justify-between gap-3 text-left hover:bg-black/[0.02] dark:hover:bg-white/[0.03] transition-colors cursor-pointer"
+          >
+            <div className="flex items-center gap-2.5 min-w-0">
+              <span className="w-7 h-7 rounded-lg bg-[#B5741A]/12 dark:bg-[#E2A84B]/18 text-[#8E5B12] dark:text-[#E2A84B] flex items-center justify-center shrink-0">
+                <Share2 className="w-3.5 h-3.5" />
+              </span>
+              <div className="min-w-0">
+                <p className="text-sm font-medium text-[#161A11] dark:text-[#F2ECE0] truncate">
+                  Submit My Timetable for Other Branches
+                </p>
+                <p className="text-[11px] text-[#4A5042]/75 dark:text-[#A5AE98]/80 truncate">
+                  Share verified schedule for VNIT peers
+                </p>
+              </div>
+            </div>
+            <ChevronRight className="w-4 h-4 text-[#4A5042]/60 dark:text-[#A5AE98]/60 shrink-0" />
+          </button>
+
           {/* Advanced Schedule, Courses, 75% Rules & Holidays */}
           <button
             type="button"
@@ -1488,6 +1551,80 @@ export default function SettingsPanel({
         </div>
       </section>
 
+      {/* Collapsible Past Semesters Archive Section */}
+      {Array.isArray(state.semesterArchives) && state.semesterArchives.length > 0 && (
+        <section aria-label="Past Semesters">
+          <div className="glass-liquid-card rounded-2xl border border-black/[0.06] dark:border-white/[0.10] overflow-hidden">
+            <button
+              type="button"
+              onClick={() => setPastSemOpen((v) => !v)}
+              className="w-full min-h-[52px] px-4 py-3 flex items-center justify-between gap-3 text-left hover:bg-black/[0.02] dark:hover:bg-white/[0.03] cursor-pointer"
+            >
+              <div className="flex items-center gap-2.5 min-w-0">
+                <span className="w-7 h-7 rounded-lg bg-[#3F4F24]/10 dark:bg-[#8FB359]/16 text-[#3F4F24] dark:text-[#9AC062] flex items-center justify-center shrink-0">
+                  <Archive className="w-3.5 h-3.5" />
+                </span>
+                <div className="min-w-0">
+                  <p className="text-sm font-medium text-[#161A11] dark:text-[#F2ECE0]">
+                    Past Semesters ({state.semesterArchives.length})
+                  </p>
+                  <p className="text-[11px] text-[#4A5042]/75 dark:text-[#A5AE98]/80">
+                    Read-only archived term snapshots
+                  </p>
+                </div>
+              </div>
+              <ChevronDown
+                className={`w-4 h-4 text-[#4A5042]/60 shrink-0 transition-transform duration-200 ${
+                  pastSemOpen ? 'rotate-180' : ''
+                }`}
+              />
+            </button>
+
+            {pastSemOpen && (
+              <div className="px-4 pb-4 pt-2 border-t border-black/[0.05] dark:border-white/[0.06] space-y-3">
+                {state.semesterArchives.map((arch) => (
+                  <div
+                    key={arch.id}
+                    className="glass-liquid-inset rounded-2xl p-3 space-y-2"
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <div>
+                        <p className="text-xs font-semibold text-[#161A11] dark:text-[#F2ECE0]">
+                          {arch.semesterLabel}
+                        </p>
+                        <p className="text-[10px] font-mono-num text-[#5C6152] dark:text-[#A5AE98]">
+                          {arch.semesterStart || '—'} → {arch.semesterEnd || '—'}
+                        </p>
+                      </div>
+                      <span className="font-mono-num text-[11px] font-semibold text-[#3F4F24] dark:text-[#9AC062]">
+                        {arch.totalAttendedHours || 0}/{arch.totalHeldHours || 0}h
+                      </span>
+                    </div>
+                    {Array.isArray(arch.subjectsSummary) && arch.subjectsSummary.length > 0 && (
+                      <div className="divide-y divide-black/[0.05] dark:divide-white/[0.06]">
+                        {arch.subjectsSummary.map((s, idx) => (
+                          <div
+                            key={`${arch.id}_${s.code}_${idx}`}
+                            className="py-1 flex items-center justify-between gap-2 text-[11px]"
+                          >
+                            <span className="text-[#4A5042] dark:text-[#D5DFCA] truncate">
+                              <strong className="font-mono-num">{s.code}</strong> · {s.type}
+                            </span>
+                            <span className="font-mono-num text-[#161A11] dark:text-[#F2ECE0] shrink-0">
+                              {s.pct !== null && s.pct !== undefined ? `${s.pct.toFixed(1)}%` : '—'} ({s.attendedHours}/{s.heldHours}h)
+                            </span>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        </section>
+      )}
+
       {/* SECTION 4: ACCOUNT & SIGN OUT */}
       <section aria-label="Account">
         <p className="text-[11px] font-semibold uppercase tracking-[0.12em] text-[#4A5042]/70 dark:text-[#A5AE98]/70 px-1 mb-2">
@@ -1533,6 +1670,33 @@ export default function SettingsPanel({
           )}
         </div>
       </section>
+
+      {/* Self-portaled Rollover & Community Submission Modals */}
+      <AnimatePresence>
+        {showRolloverModal && (
+          <SemesterRolloverModal
+            state={state}
+            subjectSummary={subjectSummary}
+            availablePacks={availablePacks}
+            onClose={() => setShowRolloverModal(false)}
+            onConfirmRollover={onRolloverSemester}
+            onOpenAiScanner={() => setShowPdfDetector(true)}
+            onOpenManualSetup={() => setShowScheduleEditorModal(true)}
+          />
+        )}
+      </AnimatePresence>
+
+      <AnimatePresence>
+        {showSubmitModal && (
+          <SubmitTimetableModal
+            state={state}
+            user={user}
+            isOnline={isOnline}
+            onClose={() => setShowSubmitModal(false)}
+            onShowToast={onShowToast}
+          />
+        )}
+      </AnimatePresence>
 
       {/* PORTAL MODALS (always above sticky navbar with reference-counted body scroll lock) */}
       {anyModalOpen && (
@@ -2094,10 +2258,18 @@ export default function SettingsPanel({
                       timeSlots={state.timeSlots}
                       timetable={state.timetable}
                       onChangeTimetable={(nextTimetable) =>
-                        onUpdateState((prev) => ({ ...prev, timetable: nextTimetable }))
+                        onUpdateState((prev) => ({
+                          ...prev,
+                          timetable: nextTimetable,
+                          hasCustomTimetableEdits: true,
+                        }))
                       }
                       onChangeTimeSlots={(nextSlots) =>
-                        onUpdateState((prev) => ({ ...prev, timeSlots: nextSlots }))
+                        onUpdateState((prev) => ({
+                          ...prev,
+                          timeSlots: nextSlots,
+                          hasCustomTimetableEdits: true,
+                        }))
                       }
                       onOpenPdfDetector={() => {
                         setShowScheduleEditorModal(false);

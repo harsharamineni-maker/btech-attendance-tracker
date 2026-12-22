@@ -7,10 +7,14 @@ import {
   Trash2,
   CalendarDays,
   ChevronDown,
+  CheckCheck,
+  RefreshCw,
+  Archive,
   X,
 } from 'lucide-react';
 import AttendanceOrbCanvas from '../three/AttendanceOrbCanvas';
 import SubjectCard from './SubjectCard';
+import LiveClassBeacon from './LiveClassBeacon';
 import AlertsBanner from './AlertsBanner';
 import StatusPillGroup from '../ui/StatusPill';
 import ComponentTypeBadge from '../ui/ComponentTypeBadge';
@@ -40,11 +44,17 @@ export default function DashboardView({
   onLogScheduledClass,
   onQuickLogSubject,
   onUndoSubjectLog = null,
+  onOpenSubjectHistory = null,
+  onMarkAllPresentToday = null,
   onDeleteExtraLog,
   onResolveUnmarked,
   onResolveAllUnmarkedPresent,
   onOpenExtraModal,
   onJumpToCalendarDate,
+  packUpdateBanner = null,
+  onApplyPackUpdate = null,
+  onDismissPackUpdate = null,
+  onOpenRollover = null,
 }) {
   const [inspectedSubjectId, setInspectedSubjectId] = useState(null);
   const [courseFilter, setCourseFilter] = useState('All');
@@ -102,6 +112,13 @@ export default function DashboardView({
     !isBeforeSemesterStart && !isAfterSemesterEnd && !todayHoliday
       ? todaySchedule.find((entry) => !findTodayLogForEntry(entry))?.id || null
       : null;
+
+  const allTodayLogged =
+    !isBeforeSemesterStart &&
+    !isAfterSemesterEnd &&
+    !todayHoliday &&
+    todaySchedule.length > 0 &&
+    todaySchedule.every((entry) => Boolean(findTodayLogForEntry(entry)));
 
   // Build satellites array for the 3D Astrolabe (include type & weight for differentiation)
   const satellites = useMemo(
@@ -318,6 +335,70 @@ export default function DashboardView({
 
   return (
     <div className="space-y-6">
+      {/* Official Timetable Update Prompt Banner (mid-semester or custom edits) */}
+      {packUpdateBanner && (
+        <div
+          data-testid="pack-update-banner"
+          className="glass-liquid-card rounded-2xl px-4 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-l-4 border-[#3F4F24]"
+        >
+          <div className="flex items-start gap-2.5 min-w-0">
+            <RefreshCw className="w-4 h-4 text-[#3F4F24] dark:text-[#9AC062] shrink-0 mt-0.5" />
+            <div className="min-w-0">
+              <p className="text-xs sm:text-sm font-semibold text-[#161A11] dark:text-[#F2ECE0] leading-snug">
+                Official VNIT Timetable Updated (v{packUpdateBanner.version})
+                {packUpdateBanner.changelog ? ` — ${packUpdateBanner.changelog}` : ''}
+              </p>
+              <p className="text-[11px] text-[#4A5042] dark:text-[#A5AE98] mt-0.5">
+                Existing attendance logs are preserved automatically when you apply this update.
+              </p>
+            </div>
+          </div>
+          <div className="flex items-center gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={() => onDismissPackUpdate?.(packUpdateBanner)}
+              className="glass-liquid-pill min-h-[36px] px-3 py-1.5 rounded-full text-xs font-semibold text-[#4A5042] dark:text-[#D5DFCA] cursor-pointer whitespace-nowrap"
+            >
+              Keep Mine
+            </button>
+            <button
+              type="button"
+              onClick={() => onApplyPackUpdate?.(packUpdateBanner)}
+              className="glass-jewel-olive min-h-[36px] px-3.5 py-1.5 rounded-full text-xs font-semibold cursor-pointer whitespace-nowrap"
+            >
+              Apply Update
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* Automatic Post-Semester Rollover Banner */}
+      {isAfterSemesterEnd && onOpenRollover && (
+        <div
+          data-testid="post-sem-rollover-banner"
+          className="glass-liquid-card rounded-2xl px-4 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-l-4 border-[#B5741A]"
+        >
+          <div className="flex items-start gap-2.5 min-w-0">
+            <Archive className="w-4 h-4 text-[#B5741A] dark:text-[#E2A84B] shrink-0 mt-0.5" />
+            <div className="min-w-0">
+              <p className="text-xs sm:text-sm font-semibold text-[#161A11] dark:text-[#F2ECE0]">
+                Semester completed on {formatPrettyDate(semEnd, true)}
+              </p>
+              <p className="text-[11px] text-[#4A5042] dark:text-[#A5AE98]">
+                Archive this term read-only and roll into your next semester pack in 2 taps.
+              </p>
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={onOpenRollover}
+            className="glass-jewel-olive min-h-[36px] px-4 py-1.5 rounded-full text-xs font-semibold cursor-pointer shrink-0 whitespace-nowrap"
+          >
+            Start Next Semester
+          </button>
+        </div>
+      )}
+
       {/* One-Time Dismissible Companion Switch Promo for Existing Accounts */}
       {mascotCtx && !mascotCtx.hasSeenCompanionChoice && (
         <div className="glass-liquid-card rounded-2xl px-4 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3 border border-[#3F4F24]/25">
@@ -740,16 +821,52 @@ export default function DashboardView({
             </div>
           </div>
 
-          <button
-            type="button"
-            onClick={onOpenExtraModal}
-            className="shrink-0 min-h-[38px] inline-flex items-center justify-center gap-1.5 px-3.5 sm:px-4 py-2 rounded-full bg-[#4F5D2F] text-[#FAF7F0] text-xs font-semibold hover:bg-[#3A4620] shadow-xs cursor-pointer"
-          >
-            <PlusCircle className="w-3.5 h-3.5" />
-            <span className="sm:hidden">Extra</span>
-            <span className="hidden sm:inline">Extra / Makeup Class</span>
-          </button>
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
+            {onMarkAllPresentToday && (isBeforeSemesterStart || (!isAfterSemesterEnd && !todayHoliday && todaySchedule.length > 0)) && (
+              <button
+                type="button"
+                data-testid="mark-all-present-today-btn"
+                disabled={allTodayLogged}
+                onClick={onMarkAllPresentToday}
+                className={`min-h-[38px] inline-flex items-center justify-center gap-1.5 px-3 sm:px-3.5 py-2 rounded-full text-xs font-semibold transition-all whitespace-nowrap ${
+                  allTodayLogged
+                    ? 'glass-liquid-inset text-[#3F4F24]/75 dark:text-[#9AC062]/80 cursor-default'
+                    : isBeforeSemesterStart
+                    ? 'glass-liquid-pill pre-sem-guarded text-[#3F4F24] dark:text-[#9AC062] cursor-pointer'
+                    : 'glass-liquid-pill text-[#3F4F24] dark:text-[#9AC062] hover:border-[#3F4F24]/55 cursor-pointer'
+                }`}
+                title={
+                  allTodayLogged
+                    ? 'All of today’s scheduled classes are already logged'
+                    : isBeforeSemesterStart
+                    ? 'Classes have not started yet — tap for What-If Simulator'
+                    : 'Mark all unlogged classes today as Present'
+                }
+              >
+                <CheckCheck className="w-3.5 h-3.5 shrink-0" />
+                <span>{allTodayLogged ? 'Today Logged' : 'All Present Today'}</span>
+              </button>
+            )}
+
+            <button
+              type="button"
+              onClick={onOpenExtraModal}
+              className="shrink-0 min-h-[38px] inline-flex items-center justify-center gap-1.5 px-3.5 sm:px-4 py-2 rounded-full bg-[#4F5D2F] text-[#FAF7F0] text-xs font-semibold hover:bg-[#3A4620] shadow-xs cursor-pointer"
+            >
+              <PlusCircle className="w-3.5 h-3.5" />
+              <span className="sm:hidden">Extra</span>
+              <span className="hidden sm:inline">Extra / Makeup Class</span>
+            </button>
+          </div>
         </div>
+
+        {/* Live "Up Next · Can I Bunk?" Class Beacon Strip */}
+        <LiveClassBeacon
+          state={state}
+          subjectStatsMap={subjectSummary.subjectStatsMap}
+          targetPct={targetPct}
+          onLogScheduledClass={onLogScheduledClass}
+        />
 
         {isBeforeSemesterStart ? (
           <div className="glass-liquid-inset p-5 sm:p-6 rounded-2xl border-l-2 border-[#3F4F24] flex flex-col sm:flex-row sm:items-center justify-between gap-4">
@@ -1006,6 +1123,7 @@ export default function DashboardView({
                 recoveryInfo={recoveryMap[subject.id] || null}
                 hasUndoHistory={Boolean(subjectHasLogsMap[subject.id])}
                 onInspect3D={handleInspectSubject}
+                onOpenHistory={onOpenSubjectHistory}
                 onQuickLog={onQuickLogSubject}
                 onUndoLast={onUndoSubjectLog}
               />

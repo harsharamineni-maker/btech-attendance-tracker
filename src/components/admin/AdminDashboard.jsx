@@ -14,6 +14,7 @@ import {
   Flame,
   GraduationCap,
   Info,
+  Layers,
   LayoutGrid,
   Megaphone,
   Pencil,
@@ -58,6 +59,7 @@ import { formatLastSeen, getInitials, isUserOnline } from '../../utils/presence'
 import { getBranchMeta, VNIT_S2027_BRANCHES } from '../../data/vnitS2027Preset';
 import StudentDetailDrawer from './StudentDetailDrawer';
 import HolidaySilenceCard from './HolidaySilenceCard';
+import TimetablePacksManager from './TimetablePacksManager';
 
 const YEAR_PILLS = ['All Years', '1st Year', '2nd Year', '3rd Year', '4th Year'];
 
@@ -443,11 +445,13 @@ export default function AdminDashboard({
   adminUid = '',
   adminName = 'Administrator',
   notices = [],
+  adminState = null,
   onShowToast = null,
+  onPacksChanged = null,
 }) {
   const { isOnline } = useOnlineStatus();
   const todayIso = getTodayLocal();
-  const [activeTab, setActiveTab] = useState('overview'); // 'overview' | 'vnit' | 'other' | 'notices'
+  const [activeTab, setActiveTab] = useState('overview'); // 'overview' | 'vnit' | 'other' | 'notices' | 'packs'
   const [rows, setRows] = useState([]);
   const [subscribers, setSubscribers] = useState([]);
   const [subscriberError, setSubscriberError] = useState('');
@@ -1234,6 +1238,7 @@ service cloud.firestore {
             { id: 'vnit', label: 'VNIT Hub', icon: GraduationCap, count: globalMetrics.vnitCount },
             { id: 'other', label: 'Other Colleges', icon: Building2, count: globalMetrics.otherCount },
             { id: 'notices', label: 'Notices', icon: Megaphone, count: notices.length },
+            { id: 'packs', label: 'Timetable Packs', icon: Layers, count: null },
           ].map((tab) => {
             const Icon = tab.icon;
             const active = activeTab === tab.id;
@@ -1250,13 +1255,15 @@ service cloud.firestore {
               >
                 <Icon className="w-3.5 h-3.5" />
                 <span>{tab.label}</span>
-                <span
-                  className={`font-mono-num text-[10px] px-1.5 py-0.5 rounded-full ${
-                    active ? 'bg-white/20 text-[#FCF9F2]' : 'bg-[#161A11]/8 text-[#4A5042]'
-                  }`}
-                >
-                  {tab.count}
-                </span>
+                {tab.count !== null && (
+                  <span
+                    className={`font-mono-num text-[10px] px-1.5 py-0.5 rounded-full ${
+                      active ? 'bg-white/20 text-[#FCF9F2]' : 'bg-[#161A11]/8 text-[#4A5042]'
+                    }`}
+                  >
+                    {tab.count}
+                  </span>
+                )}
               </button>
             );
           })}
@@ -2395,6 +2402,17 @@ service cloud.firestore {
             )}
           </div>
         </div>
+      )}
+
+      {/* ==================== TAB 5: TIMETABLE PACKS ==================== */}
+      {activeTab === 'packs' && (
+        <TimetablePacksManager
+          user={user}
+          adminState={adminState}
+          isOnline={isOnline}
+          onShowToast={onShowToast}
+          onPacksChanged={onPacksChanged}
+        />
       )}
 
       {/* Slide-Over Student Detail Inspector */}

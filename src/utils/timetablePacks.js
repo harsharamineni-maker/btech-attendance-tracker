@@ -1,0 +1,452 @@
+import {
+  buildVnitSchedule,
+  VNIT_S2027_BRANCHES,
+  VNIT_S2027_CALENDAR,
+} from '../data/vnitS2027Preset.js';
+import { getTodayIst } from './dateUtils.js';
+
+export const VNIT_DEFAULT_CSE_PACK_ID = 'vnit-cse-sem2-2027';
+
+function normalizeComponentType(raw) {
+  const val = String(raw || '').trim().toLowerCase();
+  if (val === 'lab' || val === 'practical' || val === 'p') return 'lab';
+  if (val === 'tutorial' || val === 'tut' || val === 't') return 'tutorial';
+  return 'lecture';
+}
+
+/**
+ * Canonical match key for preserving attendance logs across pack updates
+ * even when internal subject IDs change.
+ */
+export function getSubjectMatchKey(subject) {
+  if (!subject || typeof subject !== 'object') return '';
+  const code = String(subject.code || '').trim().toUpperCase();
+  const comp = normalizeComponentType(subject.componentType || subject.type);
+  return code ? `${code}::${comp}` : '';
+}
+
+/**
+ * Build a clean Firestore-safe pack ID slug from college, branch, and semesterLabel.
+ */
+export function slugifyPackId({ college = 'vnit', branch = 'cse', semesterLabel = 'sem2-2027' } = {}) {
+  const parts = [college, branch, semesterLabel]
+    .map((p) =>
+      String(p || '')
+        .toLowerCase()
+        .replace(/nagpur/g, '')
+        .replace(/[^a-z0-9]+/g, '-')
+        .replace(/^-+|-+$/g, '')
+    )
+    .filter(Boolean);
+  return parts.join('-') || `pack-${Date.now()}`;
+}
+
+/**
+ * Build a deterministic default VNIT S2027 seed pack directly from the built-in
+ * verified VNIT preset (zero retyping needed in Admin Dashboard).
+ */
+export function buildDefaultVnitSeedPack({
+  branch = 'CSE',
+  batchNumber = 1,
+  packId = null,
+  version = 1,
+  changelog = 'Initial verified VNIT S2027 timetable & revised academic calendar.',
+  updatedBy = 'admin',
+  updatedAt = null,
+} = {}) {
+  const built = buildVnitSchedule({ branch, batchNumber });
+  const branchCode = built.meta.branch;
+  const resolvedPackId =
+    packId ||
+    (branchCode === 'CSE' && Number(batchNumber) === 1
+      ? VNIT_DEFAULT_CSE_PACK_ID
+      : `vnit-${branchCode.toLowerCase()}-b${built.meta.batchNumber}-sem2-2027`);
+
+  const holidayRanges = (built.holidays || []).map((h) => ({
+    id: h.id,
+    label: h.label,
+    startDate: h.startDate,
+    endDate: h.endDate || h.startDate,
+    category: h.category || 'holiday',
+  }));
+
+  return {
+    packId: resolvedPackId,
+    college: 'VNIT Nagpur',
+    branch: branchCode,
+    yearLabel: '1st Year',
+    semesterLabel: VNIT_S2027_CALENDAR.semesterLabel,
+    semesterStart: VNIT_S2027_CALENDAR.semesterStart,
+    semesterEnd: VNIT_S2027_CALENDAR.lastTeachingDate,
+    batchNumber: built.meta.batchNumber,
+    section: built.meta.section,
+    version: Math.max(1, Number(version) || 1),
+    changelog,
+    subjects: built.subjects,
+    timeSlots: built.timeSlots,
+    timetable: built.timetable,
+    holidays: built.holidays,
+    holidayRanges,
+    dayOverrides: built.dayOverrides,
+    calendarEvents: built.calendarEvents,
+    active: true,
+    updatedAt: updatedAt || `${VNIT_S2027_CALENDAR.semesterStart}T00:00:00+05:30`,
+    updatedBy,
+  };
+}
+
+/**
+ * Offline fallback list of official VNIT S2027 packs (1 default entry per branch).
+ */
+export function buildLocalFallbackVnitPacks() {
+  return VNIT_S2027_BRANCHES.map((branchMeta) =>
+    buildDefaultVnitSeedPack({
+      branch: branchMeta.code,
+      batchNumber: 1,
+      packId:
+        branchMeta.code === 'CSE'
+          ? VNIT_DEFAULT_CSE_PACK_ID
+          : `vnit-${branchMeta.code.toLowerCase()}-sem2-2027`,
+      version: 1,
+      changelog: `Verified VNIT S2027 (${branchMeta.code}) preset.`,
+      updatedBy: 'builtin',
+    })
+  );
+}
+
+/**
+ * Merge Firestore active packs with built-in local fallbacks (Firestore wins on matching packId).
+ */
+export function mergePacksWithFallback(remotePacks = [], fallbackPacks = []) {
+  const byId = new Map();
+  (Array.isArray(fallbackPacks) ? fallbackPacks : []).forEach((p) => {
+    if (p?.packId) byId.set(p.packId, p);
+  });
+  (Array.isArray(remotePacks) ? remotePacks : []).forEach((p) => {
+    if (p?.packId && p.active !== false) byId.set(p.packId, p);
+  });
+  return [...byId.values()].sort((a, b) => {
+    const semCmp = String(b.semesterStart || '').localeCompare(String(a.semesterStart || ''));
+    if (semCmp !== 0) return semCmp;
+    return String(a.branch || '').localeCompare(String(b.branch || ''));
+  });
+}
+
+/**
+ * Detect whether an existing VNIT Sem 2 CSE state matches the default preset
+ * so legacy accounts auto-link cleanly to `vnit-cse-sem2-2027` (v1).
+ */
+export function isMatchingDefaultVnitCsePreset(state) {
+  if (!state || !Array.isArray(state.subjects) || state.subjects.length === 0) return false;
+  const branch = String(state.studentProfile?.branch || state.profile?.branch || '').toUpperCase();
+  const isCse = branch.includes('CSE');
+  const isVnit =
+    Boolean(state.studentProfile?.isVnitS2027) ||
+    String(state.studentProfile?.college || '').toUpperCase().includes('VNIT') ||
+    state.profile?.semesterStart === VNIT_S2027_CALENDAR.semesterStart;
+  if (!isCse || !isVnit) return false;
+
+  const codes = new Set(state.subjects.map((s) => String(s?.code || '').trim().toUpperCase()));
+  return codes.has('CSLA102') || codes.has('CSLA103') || codes.has('ECLA101');
+}
+
+/**
+ * Deterministic pack update evaluator:
+ * - No update if inactive or version <= userPackVersion.
+ * - Pre-semester + no custom edits -> auto-apply silently (with toast).
+ * - Mid-semester OR manual custom edits -> prompt banner (unless dismissed for this version).
+ */
+export function evaluatePackUpdate({
+  userPackId,
+  userPackVersion,
+  hasCustomEdits = false,
+  dismissedPackVersion = null,
+  remotePack = null,
+  todayIst = getTodayIst(),
+  semesterStart = '',
+}) {
+  if (!remotePack || !remotePack.active) return { action: 'none', pack: null, reason: 'inactive' };
+  if (userPackId && remotePack.packId && userPackId !== remotePack.packId) {
+    return { action: 'none', pack: null, reason: 'different-pack' };
+  }
+  const remoteVersion = Number(remotePack.version) || 0;
+  const currentVersion = Number(userPackVersion) || 0;
+  if (remoteVersion <= currentVersion) {
+    return { action: 'none', pack: null, reason: 'up-to-date' };
+  }
+
+  const effectiveStart = remotePack.semesterStart || semesterStart || '';
+  const isPreSemester = Boolean(effectiveStart && todayIst < effectiveStart);
+
+  if (isPreSemester && !hasCustomEdits) {
+    return { action: 'auto-apply', pack: remotePack, reason: 'pre-semester-clean' };
+  }
+
+  if (dismissedPackVersion !== null && dismissedPackVersion !== undefined && Number(dismissedPackVersion) === remoteVersion) {
+    return { action: 'none', pack: remotePack, reason: 'dismissed' };
+  }
+
+  return {
+    action: 'prompt-banner',
+    pack: remotePack,
+    reason: hasCustomEdits ? 'custom-edits' : 'mid-semester',
+  };
+}
+
+/**
+ * Apply an updated timetable pack non-destructively within the same semester.
+ * Preserves ALL existing attendance logs (remapping subject IDs via `code::componentType`
+ * when internal IDs change) and resets custom-edit/dismissal flags.
+ */
+export function applyPackPreservingAttendance(state, pack) {
+  if (!state || !pack) return state;
+
+  const oldSubjects = Array.isArray(state.subjects) ? state.subjects : [];
+  const nextSubjects = Array.isArray(pack.subjects) ? pack.subjects : oldSubjects;
+
+  const nextByKey = new Map();
+  nextSubjects.forEach((sub) => {
+    const key = getSubjectMatchKey(sub);
+    if (key) nextByKey.set(key, sub);
+  });
+
+  const oldIdToNextId = {};
+  oldSubjects.forEach((oldSub) => {
+    const key = getSubjectMatchKey(oldSub);
+    const matched = key ? nextByKey.get(key) : null;
+    if (matched && oldSub.id && matched.id) {
+      oldIdToNextId[oldSub.id] = matched.id;
+    } else if (oldSub.id) {
+      oldIdToNextId[oldSub.id] = oldSub.id;
+    }
+  });
+
+  const remapLogs = (rawLogs) => {
+    const out = {};
+    Object.entries(rawLogs || {}).forEach(([dateIso, dayVal]) => {
+      if (Array.isArray(dayVal)) {
+        out[dateIso] = dayVal.map((entry) => {
+          if (!entry || typeof entry !== 'object') return entry;
+          const mappedId = entry.subjectId ? oldIdToNextId[entry.subjectId] || entry.subjectId : entry.subjectId;
+          return mappedId === entry.subjectId ? entry : { ...entry, subjectId: mappedId };
+        });
+      } else if (dayVal && typeof dayVal === 'object') {
+        const dayMap = {};
+        Object.entries(dayVal).forEach(([k, entry]) => {
+          if (!entry || typeof entry !== 'object') return;
+          const mappedId = entry.subjectId ? oldIdToNextId[entry.subjectId] || entry.subjectId : entry.subjectId;
+          dayMap[k] = mappedId === entry.subjectId ? entry : { ...entry, subjectId: mappedId };
+        });
+        out[dateIso] = dayMap;
+      }
+    });
+    return out;
+  };
+
+  const nextBaselines = {};
+  Object.entries(state.officialBaselines || {}).forEach(([oldKey, val]) => {
+    const mapped = oldIdToNextId[oldKey] || oldKey;
+    nextBaselines[mapped] = val;
+  });
+
+  const nextHolidays = Array.isArray(pack.holidays)
+    ? pack.holidays
+    : Array.isArray(pack.holidayRanges)
+    ? pack.holidayRanges
+    : state.holidays || [];
+
+  const nextHolidayRanges = Array.isArray(pack.holidayRanges)
+    ? pack.holidayRanges
+    : nextHolidays;
+
+  const nextSemStart = pack.semesterStart || state.profile?.semesterStart || '';
+  const nextSemEnd = pack.semesterEnd || state.profile?.semesterEnd || '';
+  const nextTimeSlots =
+    Array.isArray(pack.timeSlots) && pack.timeSlots.length > 0
+      ? pack.timeSlots
+      : state.timeSlots || [];
+
+  return {
+    ...state,
+    profile: {
+      ...(state.profile || {}),
+      semesterStart: nextSemStart,
+      semesterEnd: nextSemEnd,
+      trackingStartDate: nextSemStart || state.profile?.trackingStartDate || '',
+    },
+    subjects: nextSubjects,
+    timeSlots: nextTimeSlots,
+    timetable: pack.timetable || state.timetable || {},
+    holidays: nextHolidays,
+    holidayRanges: nextHolidayRanges,
+    dayOverrides: pack.dayOverrides || state.dayOverrides || {},
+    calendarEvents: Array.isArray(pack.calendarEvents)
+      ? pack.calendarEvents
+      : state.calendarEvents || [],
+    logs: remapLogs(state.logs),
+    officialBaselines: nextBaselines,
+    subscribedPackId: pack.packId || state.subscribedPackId || null,
+    subscribedPackVersion: Number(pack.version) || 1,
+    hasCustomTimetableEdits: false,
+    dismissedPackVersion: null,
+  };
+}
+
+/**
+ * Produce a compact read-only semester archive snapshot without mutating source state.
+ */
+export function buildSemesterArchive({
+  subjects = [],
+  logs = null,
+  attendanceLogs = null,
+  subjectStatsMap = null,
+  semesterLabel = '',
+  semesterStart = '',
+  semesterEnd = '',
+  odCountsAsPresent = true,
+  archivedAt = null,
+} = {}) {
+  const sourceLogs = logs || attendanceLogs || {};
+  const subjectById = new Map((Array.isArray(subjects) ? subjects : []).map((s) => [s.id, s]));
+
+  // Aggregate logs per subject when subjectStatsMap isn't supplied
+  const agg = new Map();
+  (Array.isArray(subjects) ? subjects : []).forEach((s) => {
+    agg.set(s.id, {
+      attendedHours: Number(s.initialAttended) || 0,
+      heldHours: Number(s.initialTotal) || 0,
+    });
+  });
+
+  if (!subjectStatsMap) {
+    Object.values(sourceLogs || {}).forEach((dayVal) => {
+      const entries = Array.isArray(dayVal)
+        ? dayVal
+        : dayVal && typeof dayVal === 'object'
+        ? Object.values(dayVal)
+        : [];
+      entries.forEach((entry) => {
+        if (!entry || typeof entry !== 'object' || !entry.subjectId) return;
+        const sub = subjectById.get(entry.subjectId);
+        if (!sub) return;
+        const status = String(entry.status || '').toLowerCase();
+        if (status === 'cancelled' || status === 'scheduled' || !status) return;
+        const weight = Math.max(
+          1,
+          Number(entry.customWeight ?? entry.weight ?? sub.weight) || 1
+        );
+        const rec = agg.get(sub.id) || { attendedHours: 0, heldHours: 0 };
+        if (status === 'present' || (status === 'od' && odCountsAsPresent)) {
+          rec.attendedHours += weight;
+          rec.heldHours += weight;
+        } else if (status === 'absent') {
+          rec.heldHours += weight;
+        } else if (status === 'od' && !odCountsAsPresent) {
+          // OD neutral when not counted as present
+        }
+        agg.set(sub.id, rec);
+      });
+    });
+  }
+
+  let totalAttendedHours = 0;
+  let totalHeldHours = 0;
+  const subjectsSummary = (Array.isArray(subjects) ? subjects : []).map((sub) => {
+    const stats = subjectStatsMap?.[sub.id];
+    const rec = agg.get(sub.id) || { attendedHours: 0, heldHours: 0 };
+    const attendedHours = stats ? Number(stats.attended) || 0 : rec.attendedHours;
+    const heldHours = stats ? Number(stats.total) || 0 : rec.heldHours;
+    const pct = heldHours > 0 ? Math.round((attendedHours / heldHours) * 1000) / 10 : null;
+    totalAttendedHours += attendedHours;
+    totalHeldHours += heldHours;
+    return {
+      code: sub.code || '',
+      name: sub.name || '',
+      type: sub.type || 'Lecture',
+      attendedHours,
+      heldHours,
+      pct,
+    };
+  });
+
+  const overallPct =
+    totalHeldHours > 0 ? Math.round((totalAttendedHours / totalHeldHours) * 1000) / 10 : null;
+  const cleanLabel =
+    String(semesterLabel || '').trim() ||
+    (semesterStart && semesterEnd ? `${semesterStart} to ${semesterEnd}` : 'Archived Semester');
+  const archiveId = `arch_${semesterStart || 'term'}_${semesterEnd || 'end'}_${Date.now()}`;
+
+  return {
+    id: archiveId,
+    semesterLabel: cleanLabel,
+    semesterStart: semesterStart || '',
+    semesterEnd: semesterEnd || '',
+    archivedAt: archivedAt || `${getTodayIst()}T00:00:00+05:30`,
+    overallPct,
+    totalHeldHours,
+    totalAttendedHours,
+    subjectsSummary,
+  };
+}
+
+/**
+ * Roll over cleanly into the next semester pack:
+ * - Saves read-only archive snapshot into `semesterArchives`.
+ * - Replaces subjects/timetable/holidays/dates and clears logs & baselines.
+ * - Preserves profile, theme, monogram toggle, Companion XP/moments, and push settings.
+ */
+export function rolloverToNextSemester(state, nextPack, archiveSnapshot = null) {
+  if (!state || !nextPack) return state;
+
+  const existingArchives = Array.isArray(state.semesterArchives) ? state.semesterArchives : [];
+  const nextArchives = archiveSnapshot
+    ? [archiveSnapshot, ...existingArchives.filter((a) => a?.id !== archiveSnapshot.id)]
+    : existingArchives;
+
+  const nextHolidays = Array.isArray(nextPack.holidays)
+    ? nextPack.holidays
+    : Array.isArray(nextPack.holidayRanges)
+    ? nextPack.holidayRanges
+    : [];
+  const nextTimeSlots =
+    Array.isArray(nextPack.timeSlots) && nextPack.timeSlots.length > 0
+      ? nextPack.timeSlots
+      : state.timeSlots || [];
+
+  return {
+    ...state,
+    profile: {
+      ...(state.profile || {}),
+      branch: nextPack.branch
+        ? nextPack.section
+          ? `${nextPack.branch} (${nextPack.section})`
+          : nextPack.branch
+        : state.profile?.branch || '',
+      semesterStart: nextPack.semesterStart || state.profile?.semesterStart || '',
+      semesterEnd: nextPack.semesterEnd || state.profile?.semesterEnd || '',
+      trackingStartDate: nextPack.semesterStart || state.profile?.trackingStartDate || '',
+      onboardingCompleted: true,
+    },
+    studentProfile: {
+      ...(state.studentProfile || {}),
+      branch: nextPack.branch || state.studentProfile?.branch || '',
+      year: nextPack.yearLabel || state.studentProfile?.year || '',
+      college: nextPack.college || state.studentProfile?.college || '',
+      section: nextPack.section || state.studentProfile?.section || '',
+    },
+    subjects: Array.isArray(nextPack.subjects) ? nextPack.subjects : [],
+    timeSlots: nextTimeSlots,
+    timetable: nextPack.timetable || { Mon: [], Tue: [], Wed: [], Thu: [], Fri: [], Sat: [] },
+    holidays: nextHolidays,
+    holidayRanges: Array.isArray(nextPack.holidayRanges) ? nextPack.holidayRanges : nextHolidays,
+    dayOverrides: nextPack.dayOverrides || {},
+    calendarEvents: Array.isArray(nextPack.calendarEvents) ? nextPack.calendarEvents : [],
+    logs: {},
+    officialBaselines: {},
+    subscribedPackId: nextPack.packId || null,
+    subscribedPackVersion: Number(nextPack.version) || 1,
+    hasCustomTimetableEdits: false,
+    dismissedPackVersion: null,
+    semesterArchives: nextArchives,
+  };
+}

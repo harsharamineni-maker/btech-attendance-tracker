@@ -28,6 +28,8 @@ import MascotProfileOnboarding from './components/MascotProfileOnboarding';
 import OnboardingWizard from './components/onboarding/OnboardingWizard';
 import DashboardView from './components/dashboard/DashboardView';
 import ExtraClassModal from './components/dashboard/ExtraClassModal';
+import SubjectQuickHistoryModal from './components/modals/SubjectQuickHistoryModal';
+import SemesterRolloverModal from './components/modals/SemesterRolloverModal';
 import NotificationPromptModal from './components/modals/NotificationPromptModal';
 import {
   readNotifPromptState,
@@ -49,7 +51,7 @@ import InteractiveTour from './components/InteractiveTour';
 import TourErrorBoundary from './components/TourErrorBoundary';
 import MascotCompanion from './components/MascotCompanion';
 import { MascotProvider, useMascot } from './context/MascotContext';
-import { getEffectiveDayInfo } from './utils/scheduleEngine';
+import { getEffectiveDayInfo, planMarkAllPresentForDate } from './utils/scheduleEngine';
 
 function MascotBridge({ apiRef }) {
   const ctx = useMascot();
@@ -92,6 +94,7 @@ import {
 } from './utils/storage';
 import {
   buildFullUserFirestorePayload,
+  fetchActiveTimetablePacks,
   getLogEntryStorageKey,
   getSubjectComponentKey,
   normalizeLogsWithMetadata,
@@ -103,6 +106,13 @@ import {
   syncOfficialBaseline,
   syncPreferMonogram,
 } from './utils/firestoreSync';
+import {
+  applyPackPreservingAttendance,
+  evaluatePackUpdate,
+  isMatchingDefaultVnitCsePreset,
+  rolloverToNextSemester,
+  VNIT_DEFAULT_CSE_PACK_ID,
+} from './utils/timetablePacks';
 import {
   buildPushMetadata,
   getActivePushSubscription,
@@ -121,8 +131,14 @@ const NON_LOG_SYNC_KEYS = [
   'timeSlots',
   'timetable',
   'holidays',
+  'holidayRanges',
   'dayOverrides',
   'calendarEvents',
+  'subscribedPackId',
+  'subscribedPackVersion',
+  'hasCustomTimetableEdits',
+  'dismissedPackVersion',
+  'semesterArchives',
   'readNoticeIds',
   'dismissedPinnedIds',
   'notifications',
@@ -237,6 +253,9 @@ export default function App() {
   const [calendarFocusDate, setCalendarFocusDate] = useState(null);
   const [pendingWhatIfDate, setPendingWhatIfDate] = useState(null);
   const [extraModalDate, setExtraModalDate] = useState(null);
+  const [historyModalSubjectId, setHistoryModalSubjectId] = useState(null);
+  const [rolloverModalOpen, setRolloverModalOpen] = useState(false);
+  const [availablePacks, setAvailablePacks] = useState([]);
   const [profSyncModal, setProfSyncModal] = useState({ open: false, subject: null });
   const [noticesOpen, setNoticesOpen] = useState(false);
   const [mobileProfileOpen, setMobileProfileOpen] = useState(false);
@@ -272,6 +291,7 @@ export default function App() {
   const legacyArrayDatesRef = useRef(new Set());
   const lastSyncedSnapshotRef = useRef(null);
   const pendingFullWriteRef = useRef(false);
+  const autoAppliedPackKeyRef = useRef(null);
 
   useEffect(() => {
     setHeaderAvatarFailed(false);
@@ -281,7 +301,7 @@ export default function App() {
     if (isOnline) setOfflinePopoverOpen(false);
   }, [isOnline]);
 
-  const showToast = useCallback((message, tone = 'info', actionLabel = null, onAction = null) => {
+  const showToast = useCallback((message, tone = 'info', actionLabel = null, onAction = null, customDurationMs = null) => {
     if (toastTimerRef.current) {
       clearTimeout(toastTimerRef.current);
       toastTimerRef.current = null;
@@ -291,7 +311,14 @@ export default function App() {
     const resolvedLabel = typeof actionLabel === 'function' ? '↺ Undo' : actionLabel;
     const resolvedFn = typeof actionLabel === 'function' ? actionLabel : onAction;
     setToast({ id, message, tone, actionLabel: resolvedLabel, onAction: resolvedFn });
-    const duration = resolvedFn ? (tourOpenRef.current ? 20000 : 6000) : 3400;
+    const duration =
+      typeof customDurationMs === 'number' && customDurationMs > 0
+        ? customDurationMs
+        : resolvedFn
+        ? tourOpenRef.current
+          ? 20000
+          : 6000
+        : 3400;
     toastTimerRef.current = setTimeout(() => {
       setToast((curr) => (curr && curr.id === id ? null : curr));
     }, duration);
@@ -678,6 +705,80 @@ export default function App() {
     });
     return () => unsub();
   }, [user]);
+
+  // Fetch versioned official timetable packs (graceful offline & permission-denied fallback)
+  const refreshTimetablePacks = useCallback(async () => {
+    if (!db) return;
+    const res = await fetchActiveTimetablePacks(db);
+    if (Array.isArray(res?.packs)) {
+      setAvailablePacks(res.packs);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (!user || !db) return;
+    refreshTimetablePacks();
+  }, [user, refreshTimetablePacks]);
+
+  // Auto-link legacy VNIT Sem 2 CSE accounts to vnit-cse-sem2-2027 (v1) if unset
+  useEffect(() => {
+    if (dataLoading || (!user && !localPreviewMode)) return;
+    if (!state.profile?.onboardingCompleted || state.subscribedPackId) return;
+    if (isMatchingDefaultVnitCsePreset(state)) {
+      setState((prev) =>
+        prev.subscribedPackId
+          ? prev
+          : {
+              ...prev,
+              subscribedPackId: VNIT_DEFAULT_CSE_PACK_ID,
+              subscribedPackVersion: Math.max(1, Number(prev.subscribedPackVersion) || 1),
+            }
+      );
+    }
+  }, [dataLoading, user, localPreviewMode, state.profile?.onboardingCompleted, state.subscribedPackId, state.subjects, state.studentProfile, state.profile?.branch, state.profile?.semesterStart]);
+
+  // Evaluate official pack updates (auto-apply pre-semester clean vs prompt banner)
+  const packEvaluation = useMemo(() => {
+    if (!state.subscribedPackId || availablePacks.length === 0) return { action: 'none', pack: null, reason: 'none' };
+    const remotePack =
+      availablePacks.find((p) => p.packId === state.subscribedPackId) || null;
+    if (!remotePack) return { action: 'none', pack: null, reason: 'not-found' };
+    return evaluatePackUpdate({
+      userPackId: state.subscribedPackId,
+      userPackVersion: state.subscribedPackVersion,
+      hasCustomEdits: state.hasCustomTimetableEdits,
+      dismissedPackVersion: state.dismissedPackVersion,
+      remotePack,
+      todayIst: getTodayIst(),
+      semesterStart: state.profile?.semesterStart || '',
+    });
+  }, [
+    availablePacks,
+    state.subscribedPackId,
+    state.subscribedPackVersion,
+    state.hasCustomTimetableEdits,
+    state.dismissedPackVersion,
+    state.profile?.semesterStart,
+  ]);
+
+  useEffect(() => {
+    if (dataLoading || (!user && !localPreviewMode)) return;
+    if (packEvaluation.action !== 'auto-apply' || !packEvaluation.pack) return;
+    const key = `${packEvaluation.pack.packId}@${packEvaluation.pack.version}`;
+    if (autoAppliedPackKeyRef.current === key) return;
+    autoAppliedPackKeyRef.current = key;
+    pendingFullWriteRef.current = true;
+    const targetPack = packEvaluation.pack;
+    setState((prev) => applyPackPreservingAttendance(prev, targetPack));
+    showToast(
+      `Official VNIT timetable updated (v${targetPack.version}): ${
+        targetPack.changelog || 'Schedule synced.'
+      }`
+    );
+  }, [packEvaluation, dataLoading, user, localPreviewMode, showToast]);
+
+  const packUpdateBanner =
+    packEvaluation.action === 'prompt-banner' ? packEvaluation.pack : null;
 
   useEffect(() => {
     if (user) {
@@ -1924,6 +2025,260 @@ export default function App() {
     showToast('Loaded demo B.Tech CSE schedule!');
   };
 
+  const handleMarkAllPresentToday = useCallback(() => {
+    const curr = stateRef.current;
+    const todayIst = getTodayIst();
+    const existingDayLogs = curr.logs?.[todayIst] || [];
+    const plan = planMarkAllPresentForDate({
+      dateIso: todayIst,
+      state: curr,
+      existingDayLogs,
+    });
+
+    if (plan.blocked) {
+      showToast(
+        `Classes start ${formatPrettyDate(plan.semesterStart)} — try skipping scenarios in What-If Simulator instead.`,
+        'info',
+        'Open What-If',
+        () => {
+          setActiveTab('simulator');
+          setToast(null);
+        }
+      );
+      return;
+    }
+
+    if (plan.allLogged || plan.unloggedSlots.length === 0) return;
+
+    const subjectMap = Object.fromEntries((curr.subjects || []).map((s) => [s.id, s]));
+    const nowMs = Date.now();
+    const addedEntries = [];
+
+    plan.unloggedSlots.forEach((ttEntry, idx) => {
+      const sub = subjectMap[ttEntry.subjectId];
+      if (!sub) return;
+      const w = getEntryWeight(ttEntry, sub);
+      const rawEntry = {
+        id: `log_${todayIst}_${ttEntry.id}_${nowMs}_${idx}`,
+        timetableEntryId: ttEntry.id,
+        subjectId: sub.id,
+        slotId: ttEntry.slotId,
+        weight: w,
+        status: 'present',
+        isExtra: false,
+        createdAt: nowMs + idx,
+        timestamp: nowMs + idx,
+      };
+      addedEntries.push({
+        ...rawEntry,
+        firestoreKey: getLogEntryStorageKey(rawEntry),
+      });
+    });
+
+    if (addedEntries.length === 0) return;
+    const addedIds = new Set(addedEntries.map((e) => e.id));
+    const nextDayLogs = [...existingDayLogs, ...addedEntries];
+
+    setOrbPulseKey((k) => k + 1);
+    setState((prev) => ({
+      ...prev,
+      logs: {
+        ...prev.logs,
+        [todayIst]: [...(prev.logs[todayIst] || []), ...addedEntries],
+      },
+    }));
+
+    if (user?.uid && db) {
+      syncBatchLogMarks({
+        db,
+        uid: user.uid,
+        items: addedEntries.map((entry) => ({ dateIso: todayIst, entry })),
+        legacyArrayDates: legacyArrayDatesRef.current,
+        stateLogs: { ...(curr.logs || {}), [todayIst]: nextDayLogs },
+        buildFallbackPayload: () => buildFullUserFirestorePayload(stateRef.current, user),
+      }).catch(() => {});
+    }
+
+    const undoBatchFn = () => {
+      setOrbPulseKey((k) => k + 1);
+      const remaining = (stateRef.current.logs?.[todayIst] || []).filter(
+        (l) => !addedIds.has(l.id)
+      );
+      setState((prev) => ({
+        ...prev,
+        logs: {
+          ...prev.logs,
+          [todayIst]: (prev.logs[todayIst] || []).filter((l) => !addedIds.has(l.id)),
+        },
+      }));
+      addedEntries.forEach((entry) => {
+        dispatchAtomicLogDelete(todayIst, entry, remaining);
+      });
+      setToast(null);
+    };
+
+    const count = addedEntries.length;
+    showToast(
+      `Marked ${count} ${count === 1 ? 'class' : 'classes'} Present for today`,
+      'info',
+      '↺ Undo',
+      undoBatchFn,
+      5000
+    );
+  }, [user, showToast, dispatchAtomicLogDelete]);
+
+  const handleQuickLogSpecialStatus = useCallback(
+    (subject, status) => {
+      const curr = stateRef.current;
+      const semStartGuard = curr.profile?.semesterStart || '';
+      const todayIst = getTodayIst();
+      if (semStartGuard && todayIst < semStartGuard && !tourOpenRef.current) {
+        showToast(
+          `Classes start ${formatPrettyDate(semStartGuard)} — try skipping scenarios in What-If Simulator instead.`,
+          'info',
+          'Open What-If',
+          () => {
+            setHistoryModalSubjectId(null);
+            setActiveTab('simulator');
+            setToast(null);
+          }
+        );
+        return;
+      }
+
+      const existingTodayLogs = curr.logs?.[todayIst] || [];
+      const dayInfo = getEffectiveDayInfo(todayIst, curr);
+      const matchingSlot = (dayInfo.slots || []).find(
+        (ttEntry) =>
+          ttEntry.subjectId === subject.id &&
+          !existingTodayLogs.some(
+            (l) =>
+              !l.isExtra &&
+              (l.timetableEntryId === ttEntry.id ||
+                (l.slotId === ttEntry.slotId && l.subjectId === ttEntry.subjectId))
+          )
+      );
+
+      if (matchingSlot) {
+        const w = getEntryWeight(matchingSlot, subject);
+        handleLogScheduledClass(todayIst, matchingSlot, subject, w, status);
+        return;
+      }
+
+      const nowMs = Date.now();
+      const usedWeight = Number(subject.weight) || 1;
+      const rawEntry = {
+        id: `special_${todayIst}_${subject.id}_${nowMs}`,
+        subjectId: subject.id,
+        weight: usedWeight,
+        status,
+        isExtra: true,
+        date: todayIst,
+        label: status === 'od' ? 'Duty / Medical Leave (OD)' : 'Cancelled by Prof',
+        note: status === 'od' ? 'OD' : 'Cancelled',
+        createdAt: nowMs,
+        timestamp: nowMs,
+      };
+      const newEntry = { ...rawEntry, firestoreKey: getLogEntryStorageKey(rawEntry) };
+      const nextDayLogs = [...existingTodayLogs, newEntry];
+      setOrbPulseKey((k) => k + 1);
+      setState((prev) => ({
+        ...prev,
+        logs: { ...prev.logs, [todayIst]: [...(prev.logs[todayIst] || []), newEntry] },
+      }));
+      dispatchAtomicLogWrite(todayIst, newEntry, nextDayLogs);
+      showToast(
+        `Marked ${status === 'od' ? 'OD' : 'Cancelled'} · ${subject.code} (${usedWeight}h)`,
+        'info',
+        '↺ Undo',
+        () => {
+          const remaining = (stateRef.current.logs?.[todayIst] || []).filter(
+            (l) => l.id !== newEntry.id
+          );
+          setState((prev) => ({
+            ...prev,
+            logs: { ...prev.logs, [todayIst]: remaining },
+          }));
+          dispatchAtomicLogDelete(todayIst, newEntry, remaining);
+          setToast(null);
+        }
+      );
+    },
+    [showToast, dispatchAtomicLogWrite, dispatchAtomicLogDelete]
+  );
+
+  const handleUpdateHistoryEntryStatus = useCallback(
+    (dateIso, entry, nextStatus) => {
+      if (!dateIso || !entry || !nextStatus) return;
+      const updated = { ...entry, status: nextStatus, timestamp: Date.now() };
+      const nextDayLogs = (stateRef.current.logs?.[dateIso] || []).map((l) =>
+        l.id === entry.id ? updated : l
+      );
+      setOrbPulseKey((k) => k + 1);
+      setState((prev) => ({
+        ...prev,
+        logs: {
+          ...prev.logs,
+          [dateIso]: (prev.logs[dateIso] || []).map((l) => (l.id === entry.id ? updated : l)),
+        },
+      }));
+      dispatchAtomicLogWrite(dateIso, updated, nextDayLogs);
+      showToast(`Updated to ${nextStatus.toUpperCase()}`);
+    },
+    [dispatchAtomicLogWrite, showToast]
+  );
+
+  const handleDeleteHistoryEntry = useCallback(
+    (dateIso, entry) => {
+      if (!dateIso || !entry) return;
+      const remaining = (stateRef.current.logs?.[dateIso] || []).filter((l) => l.id !== entry.id);
+      setOrbPulseKey((k) => k + 1);
+      setState((prev) => ({
+        ...prev,
+        logs: {
+          ...prev.logs,
+          [dateIso]: (prev.logs[dateIso] || []).filter((l) => l.id !== entry.id),
+        },
+      }));
+      dispatchAtomicLogDelete(dateIso, entry, remaining);
+      showToast('Session log cleared.');
+    },
+    [dispatchAtomicLogDelete, showToast]
+  );
+
+  const handleApplyPackUpdate = useCallback(
+    (pack) => {
+      if (!pack) return;
+      pendingFullWriteRef.current = true;
+      setState((prev) => applyPackPreservingAttendance(prev, pack));
+      showToast(`Applied official timetable v${pack.version}. Attendance logs preserved.`);
+    },
+    [showToast]
+  );
+
+  const handleDismissPackUpdate = useCallback((pack) => {
+    if (!pack) return;
+    setState((prev) => ({
+      ...prev,
+      dismissedPackVersion: Number(pack.version) || null,
+    }));
+  }, []);
+
+  const handleRolloverSemester = useCallback(
+    async ({ archiveSnapshot, nextPack }) => {
+      if (!nextPack) return;
+      pendingFullWriteRef.current = true;
+      setState((prev) => rolloverToNextSemester(prev, nextPack, archiveSnapshot));
+      setActiveTab('dashboard');
+      showToast(
+        `Archived "${archiveSnapshot?.semesterLabel || 'previous term'}" & started ${
+          nextPack.branch
+        } (${nextPack.semesterLabel || 'New Semester'})!`
+      );
+    },
+    [showToast]
+  );
+
   const handleResetOnboarding = () => {
     pendingFullWriteRef.current = true;
     const fresh = createInitialState();
@@ -2071,6 +2426,7 @@ export default function App() {
         <OnboardingWizard
           initialState={state}
           user={user}
+          availablePacks={availablePacks}
           onComplete={(completedState) => {
             pendingFullWriteRef.current = true;
             setState((prev) => {
@@ -2276,7 +2632,7 @@ export default function App() {
           !dataLoading
       )}
       isTourActive={tourOpen}
-      isBusyHidden={noticesOpen || Boolean(extraModalDate) || profSyncModal.open}
+      isBusyHidden={noticesOpen || Boolean(extraModalDate) || profSyncModal.open || Boolean(historyModalSubjectId) || rolloverModalOpen}
       unreadNoticeCount={unreadActiveNotices.length}
       streak={streak}
       onJumpToCalendarDate={handleJumpToCalendarDate}
@@ -2730,11 +3086,17 @@ export default function App() {
                   onLogScheduledClass={handleLogScheduledClass}
                   onQuickLogSubject={handleQuickLogSubject}
                   onUndoSubjectLog={handleUndoSubjectLog}
+                  onOpenSubjectHistory={(sub) => setHistoryModalSubjectId(sub?.id || null)}
+                  onMarkAllPresentToday={handleMarkAllPresentToday}
                   onDeleteExtraLog={handleDeleteExtraLog}
                   onResolveUnmarked={handleResolveUnmarked}
                   onResolveAllUnmarkedPresent={handleResolveAllUnmarkedPresent}
                   onOpenExtraModal={() => setExtraModalDate(todayIso)}
                   onJumpToCalendarDate={handleJumpToCalendarDate}
+                  packUpdateBanner={packUpdateBanner}
+                  onApplyPackUpdate={handleApplyPackUpdate}
+                  onDismissPackUpdate={handleDismissPackUpdate}
+                  onOpenRollover={() => setRolloverModalOpen(true)}
                 />
               </motion.div>
             )}
@@ -2816,6 +3178,9 @@ export default function App() {
                   onSaveEnrollmentNumber={handleSaveEnrollmentNumber}
                   onTogglePreferMonogram={handleTogglePreferMonogram}
                   onClearBaseline={handleClearOfficialBaseline}
+                  subjectSummary={subjectSummary}
+                  availablePacks={availablePacks}
+                  onRolloverSemester={handleRolloverSemester}
                   onTestReminder={() =>
                     triggerNotification(
                       'Attendance Reminder',
@@ -2841,7 +3206,9 @@ export default function App() {
                   adminUid={user?.uid}
                   adminName={user?.displayName || state.profile?.studentName || 'Administrator'}
                   notices={allNotices}
+                  adminState={state}
                   onShowToast={showToast}
+                  onPacksChanged={refreshTimetablePacks}
                 />
               </motion.div>
             )}
@@ -2874,8 +3241,30 @@ export default function App() {
         onSelectTab={setActiveTab}
       />
 
-      {/* Extra / Makeup Class Modal */}
+      {/* Extra / Makeup Class & Quick History Modals */}
       <AnimatePresence>
+        {rolloverModalOpen && (
+          <SemesterRolloverModal
+            key="dashboard_rollover_modal"
+            state={state}
+            subjectSummary={subjectSummary}
+            availablePacks={availablePacks}
+            onClose={() => setRolloverModalOpen(false)}
+            onConfirmRollover={handleRolloverSemester}
+          />
+        )}
+        {historyModalSubjectId && (
+          <SubjectQuickHistoryModal
+            key={`history_${historyModalSubjectId}`}
+            subject={(state.subjects || []).find((s) => s.id === historyModalSubjectId) || null}
+            stats={subjectSummary.subjectStatsMap?.[historyModalSubjectId] || {}}
+            state={state}
+            onClose={() => setHistoryModalSubjectId(null)}
+            onQuickLogStatus={handleQuickLogSpecialStatus}
+            onUpdateEntryStatus={handleUpdateHistoryEntryStatus}
+            onDeleteEntry={handleDeleteHistoryEntry}
+          />
+        )}
         {extraModalDate && (
           <ExtraClassModal
             subjects={state.subjects}

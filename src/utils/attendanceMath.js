@@ -608,6 +608,72 @@ export function formatWhatIfRowDelta({
 }
 
 /**
+ * Instant "Can I Bunk?" verdict for a single scheduled class slot using real weighted hours.
+ */
+export function evaluateBunkVerdict({
+  subject = {},
+  stats = {},
+  weight = 1,
+  targetPct = 75,
+} = {}) {
+  const w = Math.max(1, Number(weight ?? subject?.weight) || 1);
+  const target = Number(targetPct ?? stats?.targetPct) || 75;
+  const isLab = ['lab', 'practical'].includes(String(subject?.type || '').toLowerCase()) || w >= 2;
+  const held = Math.max(0, Number(stats?.total) || 0);
+  const attended = Math.max(0, Number(stats?.attended) || 0);
+
+  if (held <= 0) {
+    const budgetSessions = Number.isFinite(Number(stats?.endSemSkipsLeftSessions))
+      ? Math.max(0, Number(stats.endSemSkipsLeftSessions))
+      : 0;
+    const noun = isLab
+      ? budgetSessions === 1
+        ? 'lab skip'
+        : 'lab skips'
+      : budgetSessions === 1
+      ? 'skip'
+      : 'skips';
+    return {
+      safe: true,
+      tone: isLab ? 'amber' : 'sage',
+      label: isLab ? '2× weight Lab' : 'Day-1 Ready',
+      detail: `1st session · ${budgetSessions} ${noun} in Sem budget`,
+      projectedPct: null,
+      skipsLeftAfter: budgetSessions,
+    };
+  }
+
+  const afterHeld = held + w;
+  const projectedPct = (attended / afterHeld) * 100;
+  if (projectedPct + 1e-9 >= target) {
+    // Remaining safe weighted hours after skipping this slot: attended / (afterHeld + extra) >= target/100
+    const maxTotalHoursAllowed = Math.floor((attended * 100) / target + 1e-9);
+    const skipsLeftHoursAfter = Math.max(0, maxTotalHoursAllowed - afterHeld);
+    const skipsLeftAfter = Math.floor(skipsLeftHoursAfter / w);
+    const isBorderline = projectedPct < target + 3;
+    return {
+      safe: true,
+      tone: isBorderline ? 'amber' : 'emerald',
+      label: 'Safe to bunk',
+      detail: `Stays ${projectedPct.toFixed(1)}% · ${skipsLeftAfter} skip${
+        skipsLeftAfter === 1 ? '' : 's'
+      } left after`,
+      projectedPct,
+      skipsLeftAfter,
+    };
+  }
+
+  return {
+    safe: false,
+    tone: 'coral',
+    label: 'Must attend',
+    detail: `Skipping drops you to ${projectedPct.toFixed(1)}%`,
+    projectedPct,
+    skipsLeftAfter: 0,
+  };
+}
+
+/**
  * Backwards-compatible wrapper computing subject stats + forecast.
  */
 export function calculateSubjectStats(

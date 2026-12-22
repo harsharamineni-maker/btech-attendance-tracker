@@ -66,8 +66,14 @@ export function createInitialState() {
     logs: {},
     officialBaselines: {},
     holidays: [],
+    holidayRanges: [],
     dayOverrides: {},
     calendarEvents: [],
+    subscribedPackId: null,
+    subscribedPackVersion: 0,
+    hasCustomTimetableEdits: false,
+    dismissedPackVersion: null,
+    semesterArchives: [],
     readNoticeIds: [],
     dismissedPinnedIds: [],
     mascotBond: {
@@ -191,11 +197,31 @@ export function normalizeTrackerState(parsed) {
         ? { ...parsed.officialBaselines }
         : {},
     holidays: Array.isArray(parsed.holidays) ? parsed.holidays : [],
+    holidayRanges: Array.isArray(parsed.holidayRanges)
+      ? parsed.holidayRanges
+      : Array.isArray(parsed.holidays)
+      ? parsed.holidays
+      : [],
     dayOverrides:
       parsed.dayOverrides && typeof parsed.dayOverrides === 'object' && !Array.isArray(parsed.dayOverrides)
         ? parsed.dayOverrides
         : {},
     calendarEvents: Array.isArray(parsed.calendarEvents) ? parsed.calendarEvents : [],
+    subscribedPackId:
+      typeof parsed.subscribedPackId === 'string' && parsed.subscribedPackId.trim()
+        ? parsed.subscribedPackId.trim()
+        : null,
+    subscribedPackVersion: Math.max(0, Number(parsed.subscribedPackVersion) || 0),
+    hasCustomTimetableEdits: Boolean(parsed.hasCustomTimetableEdits),
+    dismissedPackVersion:
+      parsed.dismissedPackVersion !== null &&
+      parsed.dismissedPackVersion !== undefined &&
+      parsed.dismissedPackVersion !== ''
+        ? Number(parsed.dismissedPackVersion) || null
+        : null,
+    semesterArchives: Array.isArray(parsed.semesterArchives)
+      ? parsed.semesterArchives.filter((a) => a && typeof a === 'object')
+      : [],
     readNoticeIds: Array.isArray(parsed.readNoticeIds) ? parsed.readNoticeIds : [],
     dismissedPinnedIds: Array.isArray(parsed.dismissedPinnedIds)
       ? parsed.dismissedPinnedIds

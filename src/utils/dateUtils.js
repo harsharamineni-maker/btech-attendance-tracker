@@ -51,6 +51,65 @@ export function getTodayIst(date = new Date()) {
 }
 
 /**
+ * Return current date & clock minutes strictly in Asia/Kolkata (IST).
+ * Accepts an optional Date / timestamp for deterministic testing.
+ */
+export function getNowIstParts(now = new Date()) {
+  const dt = now instanceof Date ? now : new Date(now);
+  try {
+    const parts = new Intl.DateTimeFormat('en-GB', {
+      timeZone: 'Asia/Kolkata',
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+      hour: '2-digit',
+      minute: '2-digit',
+      hour12: false,
+    }).formatToParts(dt);
+    const get = (type) => parts.find((p) => p.type === type)?.value || '';
+    const year = get('year');
+    const month = get('month');
+    const day = get('day');
+    let hour = parseInt(get('hour'), 10);
+    if (hour === 24) hour = 0;
+    const minute = parseInt(get('minute'), 10);
+    if (/^\d{4}$/.test(year) && /^\d{2}$/.test(month) && /^\d{2}$/.test(day) && Number.isFinite(hour) && Number.isFinite(minute)) {
+      return {
+        dateStr: `${year}-${month}-${day}`,
+        hour,
+        minute,
+        minutesFromMidnight: hour * 60 + minute,
+      };
+    }
+  } catch {
+    // Fallback below if Intl formatToParts unavailable
+  }
+  const istMs = dt.getTime() + 5.5 * 3600000;
+  const d = new Date(istMs);
+  const hour = d.getUTCHours();
+  const minute = d.getUTCMinutes();
+  return {
+    dateStr: `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, '0')}-${String(
+      d.getUTCDate()
+    ).padStart(2, '0')}`,
+    hour,
+    minute,
+    minutesFromMidnight: hour * 60 + minute,
+  };
+}
+
+/**
+ * Compact human-readable countdown (e.g., 14 -> "14m", 74 -> "1h 14m", 60 -> "1h").
+ */
+export function formatMinutesCountdown(totalMinutes) {
+  const m = Math.max(0, Math.round(Number(totalMinutes) || 0));
+  if (m < 60) return `${m}m`;
+  const h = Math.floor(m / 60);
+  const rem = m % 60;
+  return rem === 0 ? `${h}h` : `${h}h ${rem}m`;
+}
+
+/**
  * Iterate day-by-day from startIso to endIso (inclusive) using local dates.
  */
 export function eachDateInRange(startIso, endIso, maxDays = 450) {

@@ -1,4 +1,4 @@
-import { lazy, Suspense, useState } from 'react';
+import { lazy, Suspense, useMemo, useState } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import {
   Lock,
@@ -21,6 +21,10 @@ const PdfTimetableDetectorModal = lazy(() =>
 );
 import FooterBadge from '../ui/FooterBadge';
 import { getTodayLocal } from '../../utils/dateUtils';
+import {
+  buildLocalFallbackVnitPacks,
+  mergePacksWithFallback,
+} from '../../utils/timetablePacks';
 
 const STEPS = [
   { id: 1, title: 'Semester Setup', icon: Calendar },
@@ -32,6 +36,7 @@ const STEPS = [
 export default function OnboardingWizard({
   initialState,
   user = null,
+  availablePacks = [],
   onComplete,
   onLoadDemo,
   onSignOut = null,
@@ -54,6 +59,60 @@ export default function OnboardingWizard({
   const [subType, setSubType] = useState('Lecture');
   const [subWeight, setSubWeight] = useState(1);
   const [formError, setFormError] = useState('');
+
+  const officialPacks = useMemo(
+    () => mergePacksWithFallback(availablePacks, buildLocalFallbackVnitPacks()),
+    [availablePacks]
+  );
+
+  const groupedOfficialPacks = useMemo(() => {
+    const groups = new Map();
+    officialPacks.forEach((p) => {
+      const label = p.semesterLabel || 'Official VNIT Packs';
+      if (!groups.has(label)) groups.set(label, []);
+      groups.get(label).push(p);
+    });
+    return [...groups.entries()];
+  }, [officialPacks]);
+
+  const handleSelectOfficialPack = (pack) => {
+    if (!pack) return;
+    setLaunching(true);
+    setTimeout(() => {
+      onComplete({
+        ...initialState,
+        profile: {
+          ...profile,
+          branch: pack.section ? `${pack.branch} (${pack.section})` : pack.branch || profile.branch,
+          semesterStart: pack.semesterStart || profile.semesterStart,
+          semesterEnd: pack.semesterEnd || profile.semesterEnd,
+          trackingStartDate: pack.semesterStart || profile.semesterStart,
+          onboardingCompleted: true,
+        },
+        studentProfile: {
+          ...(initialState.studentProfile || {}),
+          college: pack.college || 'VNIT Nagpur',
+          branch: pack.branch || initialState.studentProfile?.branch || '',
+          year: pack.yearLabel || initialState.studentProfile?.year || '1st Year',
+          section: pack.section || '',
+          batch: Number(pack.batchNumber) || 1,
+          isVnitS2027: Boolean(pack.packId?.startsWith('vnit-') && pack.semesterStart === '2027-01-04'),
+          completed: true,
+        },
+        subjects: Array.isArray(pack.subjects) ? pack.subjects : [],
+        timeSlots: Array.isArray(pack.timeSlots) && pack.timeSlots.length > 0 ? pack.timeSlots : timeSlots,
+        timetable: pack.timetable || timetable,
+        holidays: Array.isArray(pack.holidays) ? pack.holidays : [],
+        holidayRanges: Array.isArray(pack.holidayRanges) ? pack.holidayRanges : pack.holidays || [],
+        dayOverrides: pack.dayOverrides || {},
+        calendarEvents: Array.isArray(pack.calendarEvents) ? pack.calendarEvents : [],
+        subscribedPackId: pack.packId || null,
+        subscribedPackVersion: Number(pack.version) || 1,
+        hasCustomTimetableEdits: false,
+        dismissedPackVersion: null,
+      });
+    }, 350);
+  };
 
   const handleTypeChange = (type) => {
     setSubType(type);
@@ -278,34 +337,72 @@ export default function OnboardingWizard({
                 transition={{ duration: 0.22 }}
                 className="space-y-6"
               >
-                {/* Prominent One-Click Demo & AI PDF CTA */}
-                <div className="glass-liquid-inset p-4 sm:p-5 rounded-2xl flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-                  <div>
-                    <p className="text-[#161A11] font-semibold text-sm">
-                      Want to explore immediately?
-                    </p>
-                    <p className="text-xs text-[#4A5042] mt-1">
-                      Pre-load realistic B.Tech CSE courses or auto-extract your schedule from PDFs, screenshots, text, or CSV.
-                    </p>
-                  </div>
-                  <div className="flex flex-wrap items-center gap-2 shrink-0">
-                    <button
-                      type="button"
-                      onClick={() => setShowPdfDetector(true)}
-                      className="glass-liquid-pill inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-full text-[#2E3B18] text-xs sm:text-sm font-semibold cursor-pointer"
-                    >
-                      <FileUp className="w-4 h-4 text-[#3F4F24]" />
-                      <span>Import Calendar & Timetable</span>
-                    </button>
+                {/* Primary: Official Preloaded VNIT Packs (2-tap setup) */}
+                <div className="glass-liquid-inset p-4 sm:p-5 rounded-2xl space-y-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div>
+                      <p className="text-[#161A11] dark:text-[#F2ECE0] font-semibold text-sm">
+                        Official Preloaded VNIT Packs
+                      </p>
+                      <p className="text-xs text-[#4A5042] dark:text-[#A5AE98] mt-0.5">
+                        Pick your branch pack to launch immediately with verified subjects, labs, holidays &amp; working Saturdays.
+                      </p>
+                    </div>
                     <motion.button
                       type="button"
                       whileHover={{ scale: 1.02 }}
                       whileTap={{ scale: 0.97 }}
                       onClick={handleTriggerDemo}
-                      className="inline-flex items-center justify-center gap-2 px-5 py-2.5 rounded-full bg-[#3A4620] text-[#FCF9F2] text-sm font-semibold hover:bg-[#2E3B18] shadow-sm cursor-pointer"
+                      className="glass-liquid-pill px-3.5 py-1.5 rounded-full text-xs font-semibold text-[#3A4620] cursor-pointer whitespace-nowrap"
                     >
-                      <span>Load Demo Schedule</span>
+                      Try Demo
                     </motion.button>
+                  </div>
+
+                  <div className="space-y-2.5">
+                    {groupedOfficialPacks.map(([semLabel, items]) => (
+                      <div key={semLabel} className="space-y-1.5">
+                        <p className="text-[10px] font-semibold uppercase tracking-wider text-[#3F4F24] dark:text-[#9AC062]">
+                          {semLabel}
+                        </p>
+                        <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-2 max-h-40 overflow-y-auto pr-0.5">
+                          {items.map((pack) => (
+                            <button
+                              key={pack.packId}
+                              type="button"
+                              onClick={() => handleSelectOfficialPack(pack)}
+                              className="glass-liquid-pill rounded-xl px-3 py-2 text-left hover:border-[#3F4F24]/55 transition-all cursor-pointer"
+                            >
+                              <div className="flex items-center justify-between gap-1">
+                                <span className="text-xs font-semibold text-[#161A11] dark:text-[#F2ECE0] truncate">
+                                  {pack.branch}
+                                </span>
+                                <span className="font-mono-num text-[10px] text-[#3F4F24] dark:text-[#9AC062]">
+                                  v{pack.version || 1}
+                                </span>
+                              </div>
+                              <p className="text-[10px] text-[#5C6152] dark:text-[#A5AE98] truncate">
+                                {pack.subjects?.length || 0} subjects
+                              </p>
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+
+                  <div className="pt-2.5 border-t border-black/[0.06] dark:border-white/[0.08] flex flex-wrap items-center justify-between gap-2">
+                    <span className="text-[11px] text-[#4A5042] dark:text-[#A5AE98]">
+                      Branch not listed? Scan timetable with AI or build manually.
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => setShowPdfDetector(true)}
+                      className="glass-jewel-olive inline-flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-full text-xs font-semibold cursor-pointer whitespace-nowrap"
+                    >
+                      <FileUp className="w-3.5 h-3.5" />
+                      <span>Scan Timetable with AI</span>
+                    </button>
                   </div>
                 </div>
 
