@@ -135,6 +135,9 @@ function localVisionApiPlugin(mode) {
 }
 
 export default defineConfig(({ mode }) => ({
+  build: {
+    cssMinify: 'esbuild',
+  },
   plugins: [
     react(),
     tailwindcss(),
