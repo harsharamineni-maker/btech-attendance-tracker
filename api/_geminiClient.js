@@ -1,13 +1,15 @@
 const DEFAULT_FAILOVER_CHAIN = [
-  'gemini-3.8-flash',
-  'gemini-4-hydrogen',
   'gemini-3.5-flash-lite',
+  'gemini-2.5-flash',
+  'gemini-2.5-flash-lite',
+  'gemini-3.6-flash',
 ];
 
-const TEXT_OR_IMAGE_TIMEOUT_MS = 16000;
-const NATIVE_PDF_TIMEOUT_MS = 24000;
-const FAILOVER_DELAY_MS = 500;
-const FINAL_RETRY_DELAY_MS = 900;
+const TEXT_OR_IMAGE_TIMEOUT_MS = 25000;
+const NATIVE_PDF_TIMEOUT_MS = 35000;
+const FAILOVER_DELAY_MS = 2000;
+const FAILOVER_JITTER_MS = 1500;
+const FINAL_RETRY_DELAY_MS = 2000;
 
 function sleep(ms) {
   return new Promise((resolve) => setTimeout(resolve, ms));
@@ -42,8 +44,10 @@ export function buildGenerationConfig(
   responseSchema = null,
   temperature = null
 ) {
-  const isV4OrV3 = /^gemini-(?:4|3\.)/i.test(String(modelName || ''));
-  const isV4 = /^gemini-4/i.test(String(modelName || ''));
+  const name = String(modelName || '').toLowerCase();
+  const isGemini25 = /gemini-2\.5/.test(name);
+  const isGemini35Or36 = /gemini-(?:3\.[56]|3\.)/.test(name);
+  const isGemini4 = /gemini-4/.test(name);
   const cfg = {
     responseMimeType: 'application/json',
     maxOutputTokens,
@@ -51,10 +55,19 @@ export function buildGenerationConfig(
   if (responseSchema && typeof responseSchema === 'object') {
     cfg.responseSchema = responseSchema;
   }
-  if (typeof temperature === 'number' && Number.isFinite(temperature) && !isV4) {
+  if (
+    typeof temperature === 'number' &&
+    Number.isFinite(temperature) &&
+    !isGemini4 &&
+    !isGemini35Or36
+  ) {
     cfg.temperature = temperature;
   }
-  if (isV4OrV3) {
+  if (isGemini25) {
+    cfg.thinkingConfig = { thinkingBudget: 0 };
+  } else if (isGemini35Or36) {
+    cfg.thinkingConfig = { thinkingLevel: 'MINIMAL' };
+  } else if (isGemini4) {
     cfg.thinkingConfig = { thinkingLevel: 'low' };
   }
   return cfg;
@@ -204,6 +217,7 @@ export async function callGeminiWithFailover({
   timeoutMs = isNativePdf ? NATIVE_PDF_TIMEOUT_MS : TEXT_OR_IMAGE_TIMEOUT_MS,
   failoverDelayMs = FAILOVER_DELAY_MS,
   finalRetryDelayMs = FINAL_RETRY_DELAY_MS,
+  retrySameModelOnTransient = false,
 }) {
   const baseChain =
     Array.isArray(modelChain) && modelChain.length > 0
@@ -250,6 +264,31 @@ export async function callGeminiWithFailover({
       });
     }
 
+    // Optional single same-model jittered backoff retry on 503/429/504/timeout
+    if (
+      !result.ok &&
+      retrySameModelOnTransient &&
+      ([429, 503, 504].includes(result.status) || result.transientNetwork)
+    ) {
+      const waitMs = 2000 + Math.floor(Math.random() * 1500);
+      if (!silentLogs) {
+        console.warn(
+          `[${logTag}] ${modelName} hit ${result.status}; retrying same model after ${waitMs}ms…`
+        );
+      }
+      await sleep(waitMs);
+      result = await attemptSingleModel({
+        apiKey,
+        modelName,
+        contents,
+        systemInstruction,
+        maxOutputTokens,
+        responseSchema,
+        temperature,
+        timeoutMs,
+      });
+    }
+
     if (result.ok) {
       return result;
     }
@@ -277,7 +316,7 @@ export async function callGeminiWithFailover({
         );
       }
       if (failoverDelayMs > 0) {
-        const jitter = Math.floor(Math.random() * 140);
+        const jitter = Math.floor(Math.random() * (failoverDelayMs >= 1000 ? FAILOVER_JITTER_MS : 140));
         await sleep(failoverDelayMs + jitter);
       }
     }

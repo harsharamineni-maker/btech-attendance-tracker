@@ -26,16 +26,27 @@ export function getSubjectMatchKey(subject) {
 }
 
 /**
- * Build a clean Firestore-safe pack ID slug from college, branch, optional sectionOrBatch, and semesterLabel.
- * Backward-compatible: omits sectionOrBatch when empty so existing `vnit-cse-sem2-2027` stays identical.
+ * Build a clean Firestore-safe pack ID slug from college, branch, optional section, batch,
+ * sectionOrBatch, and semesterLabel.
+ * Backward-compatible: omits empty optional segments so `vnit-cse-sem2-2027` stays identical.
  */
 export function slugifyPackId({
   college = 'vnit',
   branch = 'cse',
+  section = '',
+  batch = '',
   sectionOrBatch = '',
   semesterLabel = 'sem2-2027',
 } = {}) {
-  const parts = [college, branch, sectionOrBatch, semesterLabel]
+  const batchToken =
+    batch !== '' && batch !== null && batch !== undefined
+      ? /^b\d+$/i.test(String(batch).trim())
+        ? String(batch).trim().toLowerCase()
+        : `b${String(batch).replace(/[^0-9a-z]/gi, '').toLowerCase()}`
+      : '';
+  const middleParts = section || batchToken ? [section, batchToken] : [sectionOrBatch];
+
+  const parts = [college, branch, ...middleParts, semesterLabel]
     .filter((p) => String(p || '').trim().length > 0)
     .map((p) =>
       String(p || '')
@@ -170,6 +181,293 @@ export function groupPacksByTermAndBranch(packs = []) {
       }));
     return { semesterLabel, branches };
   });
+}
+
+/**
+ * 4-level hierarchy for 50+ VNIT first-year packs:
+ * Term -> Branch -> Section -> Packs (Batches).
+ */
+export function groupPacksByTermBranchSection(packs = []) {
+  const termMap = new Map();
+  (Array.isArray(packs) ? packs : []).forEach((pack) => {
+    if (!pack || pack.active === false) return;
+    const termLabel = String(pack.semesterLabel || 'Official VNIT Packs').trim();
+    const branchCode = String(pack.branch || 'OTHER').trim().toUpperCase();
+    const secLabel = String(pack.section || 'General').trim().toUpperCase();
+    if (!termMap.has(termLabel)) termMap.set(termLabel, new Map());
+    const branchMap = termMap.get(termLabel);
+    if (!branchMap.has(branchCode)) branchMap.set(branchCode, new Map());
+    const secMap = branchMap.get(branchCode);
+    if (!secMap.has(secLabel)) secMap.set(secLabel, []);
+    secMap.get(secLabel).push(pack);
+  });
+
+  return [...termMap.entries()].map(([semesterLabel, branchMap]) => ({
+    semesterLabel,
+    branches: [...branchMap.entries()]
+      .sort(([a], [b]) => a.localeCompare(b))
+      .map(([branch, secMap]) => ({
+        branch,
+        sections: [...secMap.entries()]
+          .sort(([a], [b]) => a.localeCompare(b))
+          .map(([section, items]) => ({
+            section,
+            packs: items.sort(
+              (a, b) => (Number(a.batchNumber) || 1) - (Number(b.batchNumber) || 1)
+            ),
+          })),
+      })),
+  }));
+}
+
+export const SAMPLE_PACK_JSON_TEMPLATE = {
+  college: 'VNIT Nagpur',
+  branch: 'CSE',
+  section: 'R1',
+  batchNumber: 1,
+  sectionOrBatch: 'R1 · Batch 1',
+  yearLabel: '1st Year',
+  semesterLabel: 'Summer 2027 (Sem 2)',
+  changelog: 'Initial verified timetable pack',
+  subjects: [
+    { id: 'CSLA102-L', code: 'CSLA102', name: 'Data Structures and Program Design - I', type: 'Lecture', weight: 1 },
+    { id: 'CSLA102-P', code: 'CSLA102', name: 'Data Structures and Program Design - I (Lab)', type: 'Lab', weight: 2 },
+  ],
+  timetable: {
+    Mon: [{ id: 'm1', slotId: 'slot_3', subjectId: 'CSLA102-P', startTime: '10:00', endTime: '11:55', durationHours: 2, span: 2 }],
+    Tue: [{ id: 't1', slotId: 'slot_6', subjectId: 'CSLA102-L', startTime: '14:00', endTime: '14:55', durationHours: 1, span: 1 }],
+    Wed: [],
+    Thu: [],
+    Fri: [],
+    Sat: [],
+  },
+};
+
+const VALID_WEEKDAYS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+
+/**
+ * Deterministic validator & normalizer for Admin JSON Pack Import.
+ * Accepts:
+ *  - Single pack object `{ branch, subjects, timetable, ... }`
+ *  - Array `[pack1, pack2, ...]`
+ *  - Wrapper `{ packs: [...] }`
+ * Returns `{ validPacks, errors }` with crisp human-readable messages.
+ */
+export function parseAndValidatePacksJson(rawJsonText, sharedDefaults = null) {
+  const errors = [];
+  const validPacks = [];
+  const trimmed = String(rawJsonText || '').trim();
+  if (!trimmed) {
+    return { validPacks: [], errors: ['Paste a JSON object/array or upload a .json file first.'] };
+  }
+
+  let parsed;
+  try {
+    parsed = JSON.parse(trimmed);
+  } catch (err) {
+    return { validPacks: [], errors: [`Invalid JSON syntax: ${err?.message || 'Could not parse JSON'}`] };
+  }
+
+  let rawList;
+  if (Array.isArray(parsed)) {
+    rawList = parsed;
+  } else if (parsed && typeof parsed === 'object' && Array.isArray(parsed.packs)) {
+    rawList = parsed.packs;
+  } else if (parsed && typeof parsed === 'object') {
+    rawList = [parsed];
+  } else {
+    return { validPacks: [], errors: ['JSON root must be a pack object, an array of packs, or { "packs": [...] }.'] };
+  }
+
+  if (rawList.length === 0) {
+    return { validPacks: [], errors: ['No packs found in JSON array.'] };
+  }
+
+  const useShared = Boolean(sharedDefaults && typeof sharedDefaults === 'object');
+
+  rawList.forEach((rawPack, idx) => {
+    const label = `Pack #${idx + 1}`;
+    if (!rawPack || typeof rawPack !== 'object' || Array.isArray(rawPack)) {
+      errors.push(`${label}: must be a JSON object.`);
+      return;
+    }
+
+    const branch = String(rawPack.branch || '').trim().toUpperCase();
+    if (!branch) {
+      errors.push(`${label}: missing required field "branch".`);
+      return;
+    }
+
+    if (!Array.isArray(rawPack.subjects) || rawPack.subjects.length === 0) {
+      errors.push(`${label} (${branch}): "subjects" must be a non-empty array.`);
+      return;
+    }
+
+    const subjectErrors = [];
+    const normalizedSubjects = [];
+    rawPack.subjects.forEach((sub, sIdx) => {
+      if (!sub || typeof sub !== 'object') {
+        subjectErrors.push(`${label} (${branch}) subject[${sIdx}]: must be an object.`);
+        return;
+      }
+      const id = String(sub.id || '').trim();
+      const code = String(sub.code || '').trim().toUpperCase();
+      const name = String(sub.name || '').trim();
+      const rawType = String(sub.type || '').trim();
+      if (!id || !code || !name || !rawType) {
+        subjectErrors.push(`${label} (${branch}) subject[${sIdx}]: requires "id", "code", "name", and "type".`);
+        return;
+      }
+      const lowType = rawType.toLowerCase();
+      const type = lowType === 'lab' || lowType === 'practical' ? 'Lab' : lowType === 'tutorial' ? 'Tutorial' : 'Lecture';
+      const weight = Math.max(1, Number(sub.weight) || (type === 'Lab' ? 2 : 1));
+      normalizedSubjects.push({
+        ...sub,
+        id,
+        code,
+        name,
+        type,
+        componentType: type.toLowerCase(),
+        weight,
+        initialAttended: Number(sub.initialAttended) || 0,
+        initialTotal: Number(sub.initialTotal) || 0,
+      });
+    });
+
+    if (subjectErrors.length > 0) {
+      errors.push(...subjectErrors);
+      return;
+    }
+
+    if (!rawPack.timetable || typeof rawPack.timetable !== 'object' || Array.isArray(rawPack.timetable)) {
+      errors.push(`${label} (${branch}): missing required object "timetable".`);
+      return;
+    }
+
+    const normalizedTimetable = { Mon: [], Tue: [], Wed: [], Thu: [], Fri: [], Sat: [] };
+    const slotErrors = [];
+    const subjectIds = new Set(normalizedSubjects.map((s) => s.id));
+    let totalHours = 0;
+
+    Object.entries(rawPack.timetable).forEach(([dayKey, entries]) => {
+      const canonicalDay = VALID_WEEKDAYS.find((d) => d.toLowerCase() === dayKey.slice(0, 3).toLowerCase());
+      if (!canonicalDay) return;
+      if (!Array.isArray(entries)) {
+        slotErrors.push(`${label} (${branch}) timetable.${dayKey}: must be an array.`);
+        return;
+      }
+      entries.forEach((slot, eIdx) => {
+        if (!slot || typeof slot !== 'object') {
+          slotErrors.push(`${label} (${branch}) timetable.${dayKey}[${eIdx}]: must be an object.`);
+          return;
+        }
+        const subId = String(slot.subjectId || '').trim();
+        const startTime = String(slot.startTime || '').trim();
+        const endTime = String(slot.endTime || '').trim();
+        const dur = Number(slot.durationHours ?? slot.span ?? slot.durationSlots ?? 1);
+        if (!subId || !subjectIds.has(subId)) {
+          slotErrors.push(`${label} (${branch}) timetable.${dayKey}[${eIdx}]: invalid or unknown "subjectId" (${subId || 'empty'}).`);
+          return;
+        }
+        if (!startTime || !endTime || !Number.isFinite(dur) || dur <= 0) {
+          slotErrors.push(`${label} (${branch}) timetable.${dayKey}[${eIdx}]: requires valid "startTime", "endTime", and positive "durationHours".`);
+          return;
+        }
+        totalHours += dur;
+        normalizedTimetable[canonicalDay].push({
+          ...slot,
+          id: String(slot.id || `jp_${canonicalDay}_${eIdx}_${subId}`),
+          slotId: String(slot.slotId || `slot_${eIdx + 1}`),
+          subjectId: subId,
+          startTime,
+          endTime,
+          durationHours: dur,
+          span: dur,
+          durationSlots: dur,
+          customWeight: dur > 1 ? dur : slot.customWeight,
+          mergedLabel: slot.mergedLabel || `${startTime} – ${endTime}`,
+        });
+      });
+    });
+
+    if (slotErrors.length > 0) {
+      errors.push(...slotErrors);
+      return;
+    }
+
+    const college = String(rawPack.college || (useShared ? sharedDefaults.college : '') || 'VNIT Nagpur').trim();
+    const yearLabel = String(rawPack.yearLabel || (useShared ? sharedDefaults.yearLabel : '') || '1st Year').trim();
+    const semesterLabel = String(
+      rawPack.semesterLabel || (useShared ? sharedDefaults.semesterLabel : '') || VNIT_S2027_CALENDAR.semesterLabel
+    ).trim();
+    const section = String(rawPack.section || '').trim();
+    const batchNumber = Number(rawPack.batchNumber) || 1;
+    const sectionOrBatch = String(rawPack.sectionOrBatch || (section ? `${section} · Batch ${batchNumber}` : '')).trim();
+    const packId =
+      String(rawPack.packId || '').trim() ||
+      slugifyPackId({
+        college,
+        branch,
+        section,
+        batch: rawPack.batchNumber ? batchNumber : '',
+        sectionOrBatch,
+        semesterLabel,
+      });
+
+    const holidaysSrc = useShared && Array.isArray(sharedDefaults.holidays)
+      ? sharedDefaults.holidays
+      : Array.isArray(rawPack.holidays)
+      ? rawPack.holidays
+      : [];
+    const holidayRangesSrc = useShared && Array.isArray(sharedDefaults.holidayRanges)
+      ? sharedDefaults.holidayRanges
+      : Array.isArray(rawPack.holidayRanges)
+      ? rawPack.holidayRanges
+      : holidaysSrc;
+    const overridesSrc = useShared && sharedDefaults.dayOverrides
+      ? sharedDefaults.dayOverrides
+      : rawPack.dayOverrides || {};
+    const eventsSrc = useShared && Array.isArray(sharedDefaults.calendarEvents)
+      ? sharedDefaults.calendarEvents
+      : Array.isArray(rawPack.calendarEvents)
+      ? rawPack.calendarEvents
+      : [];
+
+    validPacks.push({
+      draftId: `json_${packId}_${idx}`,
+      packId,
+      college,
+      branch,
+      section,
+      batchNumber,
+      sectionOrBatch,
+      yearLabel,
+      semesterLabel,
+      semesterStart: String(
+        (useShared ? sharedDefaults.semesterStart : '') || rawPack.semesterStart || ''
+      ).trim(),
+      semesterEnd: String(
+        (useShared ? sharedDefaults.semesterEnd : '') || rawPack.semesterEnd || ''
+      ).trim(),
+      holidays: cloneHolidays(holidaysSrc),
+      holidayRanges: cloneHolidays(holidayRangesSrc),
+      dayOverrides: cloneDayOverrides(overridesSrc),
+      calendarEvents: eventsSrc.map((e) => ({ ...e })),
+      changelog: String(rawPack.changelog || (useShared ? sharedDefaults.changelog : '') || 'Imported via JSON').trim(),
+      subjects: normalizedSubjects,
+      timeSlots:
+        Array.isArray(rawPack.timeSlots) && rawPack.timeSlots.length > 0
+          ? rawPack.timeSlots.map((s) => ({ ...s }))
+          : useShared && Array.isArray(sharedDefaults.timeSlots) && sharedDefaults.timeSlots.length > 0
+          ? sharedDefaults.timeSlots.map((s) => ({ ...s }))
+          : [],
+      timetable: normalizedTimetable,
+      weeklyHours: totalHours,
+      active: rawPack.active !== false,
+    });
+  });
+
+  return { validPacks, errors };
 }
 
 /**

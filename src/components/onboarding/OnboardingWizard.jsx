@@ -23,7 +23,7 @@ import FooterBadge from '../ui/FooterBadge';
 import { getTodayLocal } from '../../utils/dateUtils';
 import {
   buildLocalFallbackVnitPacks,
-  groupPacksByTermAndBranch,
+  groupPacksByTermBranchSection,
   mergePacksWithFallback,
 } from '../../utils/timetablePacks';
 
@@ -87,7 +87,7 @@ export default function OnboardingWizard({
         .toLowerCase()
         .includes(q);
     });
-    return groupPacksByTermAndBranch(filtered);
+    return groupPacksByTermBranchSection(filtered);
   }, [officialPacks, packBranchFilter, packSearch]);
 
   const handleSelectOfficialPack = (pack) => {
@@ -406,32 +406,40 @@ export default function OnboardingWizard({
                         <p className="text-[10px] font-semibold uppercase tracking-wider text-[#3F4F24] dark:text-[#9AC062]">
                           {term.semesterLabel}
                         </p>
-                        <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-2 max-h-40 overflow-y-auto pr-0.5">
+                        <div className="space-y-2 max-h-44 overflow-y-auto pr-0.5">
                           {term.branches.map((bg) =>
-                            bg.packs.map((pack) => {
-                              const subTag = pack.sectionOrBatch || pack.section || '';
-                              return (
-                                <button
-                                  key={pack.packId}
-                                  type="button"
-                                  onClick={() => handleSelectOfficialPack(pack)}
-                                  className="glass-liquid-pill rounded-xl px-3 py-2 text-left hover:border-[#3F4F24]/55 transition-all cursor-pointer"
-                                >
-                                  <div className="flex items-center justify-between gap-1">
-                                    <span className="text-xs font-semibold text-[#161A11] dark:text-[#F2ECE0] truncate">
-                                      {pack.branch}
-                                      {subTag ? ` · ${subTag}` : ''}
-                                    </span>
-                                    <span className="font-mono-num text-[10px] text-[#3F4F24] dark:text-[#9AC062]">
-                                      v{pack.version || 1}
-                                    </span>
-                                  </div>
-                                  <p className="text-[10px] text-[#5C6152] dark:text-[#A5AE98] truncate">
-                                    {pack.subjects?.length || 0} subjects
-                                  </p>
-                                </button>
-                              );
-                            })
+                            bg.sections.map((sec) => (
+                              <div key={`${bg.branch}_${sec.section}`} className="space-y-1">
+                                <p className="text-[10px] font-semibold text-[#5C6152] dark:text-[#A5AE98]">
+                                  {bg.branch} · {sec.section}
+                                </p>
+                                <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-1.5">
+                                  {sec.packs.map((pack) => {
+                                    const subTag = pack.sectionOrBatch || `Batch ${pack.batchNumber || 1}`;
+                                    return (
+                                      <button
+                                        key={pack.packId}
+                                        type="button"
+                                        onClick={() => handleSelectOfficialPack(pack)}
+                                        className="glass-liquid-pill rounded-xl px-2.5 py-1.5 text-left hover:border-[#3F4F24]/55 transition-all cursor-pointer"
+                                      >
+                                        <div className="flex items-center justify-between gap-1">
+                                          <span className="text-[11px] font-semibold text-[#161A11] dark:text-[#F2ECE0] truncate">
+                                            {subTag}
+                                          </span>
+                                          <span className="font-mono-num text-[9px] text-[#3F4F24] dark:text-[#9AC062]">
+                                            v{pack.version || 1}
+                                          </span>
+                                        </div>
+                                        <p className="text-[10px] text-[#5C6152] dark:text-[#A5AE98] truncate">
+                                          {pack.subjects?.length || 0} subj
+                                        </p>
+                                      </button>
+                                    );
+                                  })}
+                                </div>
+                              </div>
+                            ))
                           )}
                         </div>
                       </div>

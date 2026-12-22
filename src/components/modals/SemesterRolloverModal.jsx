@@ -16,7 +16,7 @@ import { formatPrettyDate, getTodayIst } from '../../utils/dateUtils';
 import {
   buildLocalFallbackVnitPacks,
   buildSemesterArchive,
-  groupPacksByTermAndBranch,
+  groupPacksByTermBranchSection,
   mergePacksWithFallback,
 } from '../../utils/timetablePacks';
 
@@ -98,7 +98,7 @@ export default function SemesterRolloverModal({
   }, [packs, branchFilter, packQuery]);
 
   const termGroups = useMemo(
-    () => groupPacksByTermAndBranch(filteredPacks),
+    () => groupPacksByTermBranchSection(filteredPacks),
     [filteredPacks]
   );
 
@@ -296,55 +296,65 @@ export default function SemesterRolloverModal({
                     </p>
                   ) : (
                     termGroups.map((term) => (
-                      <div key={term.semesterLabel} className="space-y-2">
+                      <div key={term.semesterLabel} className="space-y-2.5">
                         <p className="text-[11px] font-semibold uppercase tracking-wider text-[#3F4F24] dark:text-[#9AC062]">
                           {term.semesterLabel}
                         </p>
-                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                          {term.branches.map((bg) =>
-                            bg.packs.map((pack) => {
-                              const active = selectedPack?.packId === pack.packId;
-                              const subTag = pack.sectionOrBatch || pack.section || '';
-                              return (
-                                <button
-                                  key={pack.packId}
-                                  type="button"
-                                  onClick={() => setSelectedPackId(pack.packId)}
-                                  className={`text-left rounded-2xl p-3 border transition-all cursor-pointer ${
-                                    active
-                                      ? 'glass-jewel-olive border-[#3F4F24]/50'
-                                      : 'glass-liquid-inset border-black/[0.06] dark:border-white/[0.10] hover:border-[#3F4F24]/40'
-                                  }`}
-                                >
-                                  <div className="flex items-center justify-between gap-2">
-                                    <span className="text-xs font-semibold truncate">
-                                      {pack.branch}
-                                      {subTag ? ` · ${subTag}` : ''}
-                                    </span>
-                                    <span
-                                      className={`font-mono-num text-[10px] px-1.5 py-0.5 rounded-full shrink-0 ${
-                                        active
-                                          ? 'bg-white/20 text-[#FCF9F2]'
-                                          : 'bg-black/[0.06] dark:bg-white/[0.10] text-[#4A5042] dark:text-[#A5AE98]'
-                                      }`}
-                                    >
-                                      v{pack.version || 1}
-                                    </span>
-                                  </div>
-                                  <p
-                                    className={`text-[11px] mt-1 truncate ${
-                                      active
-                                        ? 'text-[#FCF9F2]/85'
-                                        : 'text-[#5C6152] dark:text-[#A5AE98]'
-                                    }`}
-                                  >
-                                    {pack.subjects?.length || 0} subjects ·{' '}
-                                    {pack.semesterStart ? formatPrettyDate(pack.semesterStart) : 'TBD'}
+                        <div className="space-y-2.5">
+                          {term.branches.map((bg) => (
+                            <div key={bg.branch} className="space-y-1.5">
+                              {bg.sections.map((sec) => (
+                                <div key={`${bg.branch}_${sec.section}`} className="space-y-1">
+                                  <p className="text-[10px] font-semibold text-[#5C6152] dark:text-[#A5AE98] px-0.5">
+                                    {bg.branch} · Section {sec.section}
                                   </p>
-                                </button>
-                              );
-                            })
-                          )}
+                                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
+                                    {sec.packs.map((pack) => {
+                                      const active = selectedPack?.packId === pack.packId;
+                                      const batchLabel = pack.sectionOrBatch || `Batch ${pack.batchNumber || 1}`;
+                                      return (
+                                        <button
+                                          key={pack.packId}
+                                          type="button"
+                                          onClick={() => setSelectedPackId(pack.packId)}
+                                          className={`text-left rounded-2xl p-2.5 border transition-all cursor-pointer ${
+                                            active
+                                              ? 'glass-jewel-olive border-[#3F4F24]/50'
+                                              : 'glass-liquid-inset border-black/[0.06] dark:border-white/[0.10] hover:border-[#3F4F24]/40'
+                                          }`}
+                                        >
+                                          <div className="flex items-center justify-between gap-2">
+                                            <span className="text-xs font-semibold truncate">
+                                              {batchLabel}
+                                            </span>
+                                            <span
+                                              className={`font-mono-num text-[10px] px-1.5 py-0.5 rounded-full shrink-0 ${
+                                                active
+                                                  ? 'bg-white/20 text-[#FCF9F2]'
+                                                  : 'bg-black/[0.06] dark:bg-white/[0.10] text-[#4A5042] dark:text-[#A5AE98]'
+                                              }`}
+                                            >
+                                              v{pack.version || 1}
+                                            </span>
+                                          </div>
+                                          <p
+                                            className={`text-[11px] mt-0.5 truncate ${
+                                              active
+                                                ? 'text-[#FCF9F2]/85'
+                                                : 'text-[#5C6152] dark:text-[#A5AE98]'
+                                            }`}
+                                          >
+                                            {pack.subjects?.length || 0} subjects ·{' '}
+                                            {pack.semesterStart ? formatPrettyDate(pack.semesterStart) : 'TBD'}
+                                          </p>
+                                        </button>
+                                      );
+                                    })}
+                                  </div>
+                                </div>
+                              ))}
+                            </div>
+                          ))}
                         </div>
                       </div>
                     ))

@@ -5,9 +5,10 @@ import {
   Copy,
   Database,
   DownloadCloud,
-  FileUp,
+  FileJson,
   Inbox,
   Layers,
+  Pencil,
   RefreshCw,
   Send,
   ShieldAlert,
@@ -28,7 +29,8 @@ import {
 } from '../../utils/timetablePacks';
 import { formatPrettyDate } from '../../utils/dateUtils';
 
-const MasterPdfImporter = lazy(() => import('./MasterPdfImporter'));
+const ImportJsonPacksModal = lazy(() => import('./ImportJsonPacksModal'));
+const EditLivePackModal = lazy(() => import('./EditLivePackModal'));
 
 function countWeeklySlots(timetable) {
   return Object.values(timetable || {}).reduce(
@@ -51,7 +53,8 @@ export default function TimetablePacksManager({
   const [seeding, setSeeding] = useState(false);
   const [publishing, setPublishing] = useState(false);
   const [resolvingId, setResolvingId] = useState(null);
-  const [showMasterImporter, setShowMasterImporter] = useState(false);
+  const [showJsonImporter, setShowJsonImporter] = useState(false);
+  const [editingLivePack, setEditingLivePack] = useState(null);
 
   // Quick Publish form state
   const [packId, setPackId] = useState(VNIT_DEFAULT_CSE_PACK_ID);
@@ -176,6 +179,31 @@ export default function TimetablePacksManager({
       batchNumber: sourcePack.batchNumber || 1,
     });
     onShowToast?.(`Cloned ${sourcePack.packId} into Quick Publish form — edit batch/ID & publish.`);
+  };
+
+  const handleCopyPackJson = async (pack) => {
+    const clean = {
+      packId: pack.packId,
+      college: pack.college || 'VNIT Nagpur',
+      branch: pack.branch || '',
+      section: pack.section || '',
+      batchNumber: pack.batchNumber || 1,
+      sectionOrBatch: pack.sectionOrBatch || '',
+      yearLabel: pack.yearLabel || '1st Year',
+      semesterLabel: pack.semesterLabel || '',
+      semesterStart: pack.semesterStart || '',
+      semesterEnd: pack.semesterEnd || '',
+      changelog: pack.changelog || '',
+      subjects: pack.subjects || [],
+      timeSlots: pack.timeSlots || [],
+      timetable: pack.timetable || {},
+    };
+    try {
+      await navigator.clipboard.writeText(JSON.stringify(clean, null, 2));
+      onShowToast?.(`Copied JSON for ${pack.packId}!`);
+    } catch {
+      onShowToast?.('Clipboard unavailable in this browser.', 'error');
+    }
   };
 
   const handlePublishUpdate = async (e) => {
@@ -320,12 +348,12 @@ export default function TimetablePacksManager({
         <div className="flex flex-wrap items-center gap-2">
           <button
             type="button"
-            data-testid="open-master-pdf-importer-btn"
-            onClick={() => setShowMasterImporter(true)}
+            data-testid="open-json-importer-btn"
+            onClick={() => setShowJsonImporter(true)}
             className="glass-jewel-olive inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full text-xs font-semibold cursor-pointer"
           >
-            <FileUp className="w-3.5 h-3.5" />
-            <span>Import Multi-Branch PDF</span>
+            <FileJson className="w-3.5 h-3.5" />
+            <span>Import JSON Pack(s)</span>
           </button>
           <button
             type="button"
@@ -422,7 +450,16 @@ export default function TimetablePacksManager({
                   <span>
                     {pack.subjects?.length || 0} subjects · {countWeeklySlots(pack.timetable)} slots
                   </span>
-                  <div className="flex items-center gap-2">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <button
+                      type="button"
+                      data-testid="edit-live-pack-btn"
+                      onClick={() => setEditingLivePack(pack)}
+                      className="inline-flex items-center gap-1 text-[#3F4F24] dark:text-[#9AC062] font-semibold hover:underline cursor-pointer"
+                    >
+                      <Pencil className="w-3 h-3" />
+                      <span>Edit</span>
+                    </button>
                     <button
                       type="button"
                       data-testid="clone-pack-btn"
@@ -430,11 +467,17 @@ export default function TimetablePacksManager({
                       className="inline-flex items-center gap-1 text-[#3F4F24] dark:text-[#9AC062] font-semibold hover:underline cursor-pointer"
                     >
                       <Copy className="w-3 h-3" />
-                      <span>Clone Pack</span>
+                      <span>Clone</span>
                     </button>
-                    <span>
-                      {pack.updatedAt ? `Updated ${formatPrettyDate(String(pack.updatedAt).slice(0, 10))}` : 'Ready'}
-                    </span>
+                    <button
+                      type="button"
+                      data-testid="copy-pack-json-btn"
+                      onClick={() => handleCopyPackJson(pack)}
+                      className="inline-flex items-center gap-1 text-[#4A5042] dark:text-[#D5DFCA] font-semibold hover:underline cursor-pointer"
+                    >
+                      <FileJson className="w-3 h-3" />
+                      <span>Copy JSON</span>
+                    </button>
                   </div>
                 </div>
               </div>
@@ -657,19 +700,32 @@ export default function TimetablePacksManager({
           </div>
         )}
       </div>
-      {/* Lazy-Loaded Multi-Branch Master PDF Bulk Importer */}
+      {/* Lazy-Loaded JSON Pack Importer & Live Pack Editor */}
       <Suspense fallback={null}>
         <AnimatePresence>
-          {showMasterImporter && (
-            <MasterPdfImporter
+          {showJsonImporter && (
+            <ImportJsonPacksModal
               user={user}
               adminState={adminState}
               existingPacks={packs}
               isOnline={isOnline}
-              onClose={() => setShowMasterImporter(false)}
+              onClose={() => setShowJsonImporter(false)}
               onShowToast={onShowToast}
               onPublished={() => {
                 loadData();
+                onPacksChanged?.();
+              }}
+            />
+          )}
+          {editingLivePack && (
+            <EditLivePackModal
+              pack={editingLivePack}
+              user={user}
+              isOnline={isOnline}
+              onClose={() => setEditingLivePack(null)}
+              onShowToast={onShowToast}
+              onPublished={(saved) => {
+                setPacks((prev) => [saved, ...prev.filter((p) => p.packId !== saved.packId)]);
                 onPacksChanged?.();
               }}
             />

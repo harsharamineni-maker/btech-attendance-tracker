@@ -14,6 +14,9 @@ import {
   validateAndSanitizeTimetable,
 } from './_scheduleValidator.js';
 
+export const maxDuration = 120;
+export const config = { maxDuration: 120 };
+
 export {
   expandCompoundBatchEntries,
   normalizeBatchTokens,
