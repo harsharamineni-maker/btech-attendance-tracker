@@ -21,6 +21,8 @@ export function computePushPayloadHash(payload) {
     action: String(payload.action || 'upsert'),
     endpoint: String(payload.subscription?.endpoint || ''),
     enabled: Boolean(payload.enabled),
+    permissionState: String(payload.permissionState || ''),
+    disabledReason: String(payload.disabledReason || ''),
     frequency: payload.frequency === '3x' ? '3x' : '2x',
     lockScreenStyle: payload.lockScreenStyle === 'discreet' ? 'discreet' : 'companion',
     companionId: payload.companionId === 'boy' ? 'boy' : 'girl',
@@ -310,6 +312,54 @@ export async function syncPushSubscription({
   } catch {
     return { ok: false, reason: 'network_error' };
   }
+}
+
+/**
+ * Check real browser notification permission + PushManager subscription status and
+ * sync transitions (`denied` or `missing_subscription`) cleanly with per-uid deduplication.
+ * Never creates unnecessary docs for `default` users who never enabled push.
+ */
+export async function syncPushPermissionState({
+  uid,
+  previouslyEnabled = false,
+  fetchImpl = null,
+} = {}) {
+  if (!uid || typeof window === 'undefined') return { ok: false, skipped: true, reason: 'no_user' };
+  const permissionState =
+    'Notification' in window ? String(Notification.permission || 'default') : 'unsupported';
+
+  if (permissionState === 'denied') {
+    return syncPushSubscription({
+      uid,
+      action: 'permission',
+      subscription: null,
+      metadata: {
+        enabled: false,
+        permissionState: 'denied',
+        disabledReason: 'blocked_in_browser',
+      },
+      fetchImpl,
+    });
+  }
+
+  if (permissionState === 'granted' && previouslyEnabled) {
+    const activeSub = await getActivePushSubscription();
+    if (!activeSub) {
+      return syncPushSubscription({
+        uid,
+        action: 'permission',
+        subscription: null,
+        metadata: {
+          enabled: false,
+          permissionState: 'missing_subscription',
+          disabledReason: 'subscription_lost',
+        },
+        fetchImpl,
+      });
+    }
+  }
+
+  return { ok: true, skipped: true, reason: 'no_transition', permissionState };
 }
 
 export async function sendTestPushNotification({

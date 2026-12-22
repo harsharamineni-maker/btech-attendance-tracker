@@ -196,19 +196,42 @@ function StudentAvatar({ name, photoURL, isOnline, size = 'md', failedUrls, onIm
 }
 
 function PushBadge({ sub }) {
-  if (!sub?.enabled) return null;
-  const freq = sub.frequency === '3x' ? '3x' : '2x';
-  const styleLabel = sub.lockScreenStyle === 'discreet' ? 'Discreet' : 'Companion';
-  return (
-    <span
-      title={`Push On · ${freq}/day · ${styleLabel}`}
-      className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-semibold bg-[#3F4F24]/12 text-[#2E3B18] dark:bg-[#8FB359]/18 dark:text-[#C5E395] border border-[#3F4F24]/25 whitespace-nowrap"
-    >
-      <BellRing className="w-2.5 h-2.5" />
-      <span>Push On</span>
-      <span className="opacity-70 font-mono-num">· {freq}</span>
-    </span>
-  );
+  if (!sub) return null;
+  if (sub.enabled === true) {
+    const freq = sub.frequency === '3x' ? '3x' : '2x';
+    const styleLabel = sub.lockScreenStyle === 'discreet' ? 'Discreet' : 'Companion';
+    return (
+      <span
+        title={`Push On · ${freq}/day · ${styleLabel}`}
+        className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-semibold bg-[#3F4F24]/12 text-[#2E3B18] dark:bg-[#8FB359]/18 dark:text-[#C5E395] border border-[#3F4F24]/25 whitespace-nowrap"
+      >
+        <BellRing className="w-2.5 h-2.5" />
+        <span>Push On</span>
+        <span className="opacity-70 font-mono-num">· {freq}</span>
+      </span>
+    );
+  }
+  if (sub.permissionState === 'denied') {
+    return (
+      <span
+        title="Notifications blocked in browser/phone settings"
+        className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-semibold bg-[#AE422B]/12 text-[#872E1B] dark:bg-[#E26D56]/18 dark:text-[#F8B4A6] border border-[#AE422B]/30 whitespace-nowrap"
+      >
+        <span>Blocked</span>
+      </span>
+    );
+  }
+  if (sub.permissionState === 'revoked' || sub.disabledReason === 'push_service_gone') {
+    return (
+      <span
+        title={sub.revokedAt ? `Revoked (${sub.revokedAt.slice(0, 10)})` : 'Subscription expired or revoked'}
+        className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-semibold bg-[#C98A2E]/14 text-[#87530E] dark:bg-[#E2A84B]/18 dark:text-[#F3CA7E] border border-[#C98A2E]/30 whitespace-nowrap"
+      >
+        <span>Revoked</span>
+      </span>
+    );
+  }
+  return null;
 }
 
 function StudentDirectoryList({
@@ -732,6 +755,10 @@ service cloud.firestore {
     const activeTodayCount = rows.filter((r) => r.isActiveToday).length;
     const onlineNowCount = rows.filter((r) => isUserOnline(r.presence, nowMs)).length;
     const pushEnabledCount = subscribers.filter((s) => s?.enabled === true).length;
+    const blockedCount = subscribers.filter((s) => s?.permissionState === 'denied').length;
+    const revokedCount = subscribers.filter(
+      (s) => s?.permissionState === 'revoked' || s?.disabledReason === 'push_service_gone'
+    ).length;
     const vnitStudents = rows.filter((r) => r.isVnit);
     const otherStudents = rows.filter((r) => !r.isVnit);
     const needsAttentionCount = rows.filter((r) => r.atRiskCount > 0).length;
@@ -740,6 +767,8 @@ service cloud.firestore {
       activeTodayCount,
       onlineNowCount,
       pushEnabledCount,
+      blockedCount,
+      revokedCount,
       vnitCount: vnitStudents.length,
       otherCount: otherStudents.length,
       needsAttentionCount,
@@ -754,6 +783,7 @@ service cloud.firestore {
     const filtered = rows.filter((r) => {
       if (overviewRisk === 'online' && !isUserOnline(r.presence, nowMs)) return false;
       if (overviewRisk === 'push_on' && !subscriberMap.get(r.uid)?.enabled) return false;
+      if (overviewRisk === 'push_blocked' && subscriberMap.get(r.uid)?.permissionState !== 'denied') return false;
       if (overviewRisk === 'no_push' && subscriberMap.get(r.uid)?.enabled) return false;
       if (overviewRisk === 'danger' && r.atRiskCount === 0) return false;
       if (overviewRisk === 'safe' && r.status !== 'safe') return false;
@@ -1362,7 +1392,11 @@ service cloud.firestore {
                   </p>
                 ) : (
                   <p className="text-[11px] text-[#5C6152] font-medium mt-0.5">
-                    {overviewRisk === 'push_on' ? 'Showing subscribed' : 'Web Push on'}
+                    {overviewRisk === 'push_on'
+                      ? 'Showing subscribed'
+                      : globalMetrics.blockedCount > 0
+                      ? `${globalMetrics.blockedCount} blocked`
+                      : 'Web Push on'}
                   </p>
                 )}
               </div>
@@ -1473,6 +1507,7 @@ service cloud.firestore {
                 { id: 'all', label: `All (${rows.length})` },
                 { id: 'online', label: `Online Now (${globalMetrics.onlineNowCount})` },
                 { id: 'push_on', label: `Push On (${globalMetrics.pushEnabledCount})` },
+                { id: 'push_blocked', label: `Push Blocked (${globalMetrics.blockedCount})` },
                 {
                   id: 'no_push',
                   label: `No Push (${rows.filter((r) => !subscriberMap.get(r.uid)?.enabled).length})`,

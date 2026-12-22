@@ -451,3 +451,26 @@ export async function syncEnrollmentNumber({
     buildFallbackPayload
   );
 }
+
+/**
+ * Atomically persist the user's `preferMonogram` avatar preference via `{ merge: true }`
+ * / dot-notation updateDoc without touching `presence` or other profile fields.
+ */
+export async function syncPreferMonogram({
+  db,
+  uid,
+  preferMonogram,
+  buildFallbackPayload = null,
+}) {
+  if (!db || !uid) return;
+  const userRef = doc(db, 'users', uid);
+  await safePatchUserDoc(
+    userRef,
+    {
+      'profile.preferMonogram': Boolean(preferMonogram),
+      lastSyncedAt: serverTimestamp(),
+      lastUpdated: serverTimestamp(),
+    },
+    buildFallbackPayload
+  );
+}

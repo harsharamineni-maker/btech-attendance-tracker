@@ -591,7 +591,7 @@ export default function ProfSheetSyncModal({
 
   return createPortal(
     <div
-      className="fixed inset-0 z-[90] flex items-end sm:items-center justify-center p-0 sm:p-4 bg-[#14190E]/50 backdrop-blur-[3px]"
+      className="fixed inset-0 z-[90] flex items-end sm:items-center justify-center p-0 sm:p-4 glass-modal-scrim"
       onClick={(e) => {
         if (e.target === e.currentTarget) onClose?.();
       }}

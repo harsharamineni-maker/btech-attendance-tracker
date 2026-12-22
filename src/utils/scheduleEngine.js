@@ -1,4 +1,11 @@
-import { getDayShort, getHolidayForDate, isWithinSemester } from './dateUtils.js';
+import {
+  addDays,
+  eachDateInRange,
+  formatPrettyDate,
+  getDayShort,
+  getHolidayForDate,
+  isWithinSemester,
+} from './dateUtils.js';
 
 const WEEKDAYS_MON_FRI = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri'];
 
@@ -455,4 +462,137 @@ export function getEffectiveDayInfo(dateIso, state = {}) {
     override: null,
     calendarEvents: matchingEvents,
   };
+}
+
+/**
+ * Normalize holidays + optional holidayRanges into a single array of { startDate, endDate, label }.
+ */
+export function mergeHolidayLists(holidays = [], holidayRanges = []) {
+  const out = [];
+  if (Array.isArray(holidays)) {
+    for (const h of holidays) {
+      if (h?.startDate) out.push(h);
+    }
+  }
+  if (Array.isArray(holidayRanges)) {
+    for (const r of holidayRanges) {
+      if (!r?.startDate) continue;
+      out.push({
+        startDate: r.startDate,
+        endDate: r.endDate || r.startDate,
+        label: r.label || 'Holiday',
+        category: r.category || 'holiday',
+      });
+    }
+  }
+  return out;
+}
+
+/**
+ * Dynamic Bridge-Day & Long-Weekend Radar.
+ * Finds every working day D within [max(fromDate, semesterStart), min(fromDate + maxLookaheadDays, semesterEnd)]
+ * flanked on both sides (D - 1 and D + 1) by off-days (weekend without override, 0-class Sat without override,
+ * or holiday). Respects working-day overrides strictly (e.g., Sat Jan 9 -> Tue is NEVER an off-day).
+ */
+export function findUpcomingBridgeDays({
+  fromDate,
+  semesterStart = '',
+  semesterEnd = '',
+  holidays = [],
+  holidayRanges = [],
+  dayOverrides = {},
+  timetable = {},
+  timeSlots = [],
+  maxLookaheadDays = 45,
+} = {}) {
+  if (!fromDate || !semesterEnd) return [];
+  const mergedHolidays = mergeHolidayLists(holidays, holidayRanges);
+  const scanStart = semesterStart && fromDate < semesterStart ? semesterStart : fromDate;
+  const maxEnd = addDays(fromDate, Math.max(1, Number(maxLookaheadDays) || 45));
+  const scanEnd = maxEnd < semesterEnd ? maxEnd : semesterEnd;
+  if (scanStart > scanEnd) return [];
+
+  const simState = {
+    profile: { semesterStart, semesterEnd },
+    holidays: mergedHolidays,
+    dayOverrides: dayOverrides || {},
+    timetable: timetable || {},
+    timeSlots: timeSlots || [],
+  };
+
+  const inspectOffDay = (dateIso) => {
+    const holiday = getHolidayForDate(dateIso, mergedHolidays);
+    if (holiday) return { isOff: true, holidayLabel: holiday.label || 'Holiday' };
+
+    const override = dayOverrides && dayOverrides[dateIso] ? dayOverrides[dateIso] : null;
+    if (override && override.followDay) {
+      const ovSlots = normalizeDaySlots(timetable[override.followDay], timeSlots);
+      return { isOff: ovSlots.length === 0, holidayLabel: null };
+    }
+
+    const rawDay = getDayShort(dateIso);
+    if (rawDay === 'Sun') return { isOff: true, holidayLabel: null };
+    if (rawDay === 'Sat') {
+      const satSlots = normalizeDaySlots(timetable.Sat, timeSlots);
+      return { isOff: satSlots.length === 0, holidayLabel: null };
+    }
+
+    const regSlots = normalizeDaySlots(timetable[rawDay], timeSlots);
+    return { isOff: regSlots.length === 0, holidayLabel: null };
+  };
+
+  const candidates = eachDateInRange(scanStart, scanEnd, 180);
+  const results = [];
+
+  for (let i = 0; i < candidates.length; i += 1) {
+    const d = candidates[i];
+    const info = getEffectiveDayInfo(d, simState);
+    if (info.mode === 'out_of_term' || info.mode === 'holiday' || info.slots.length === 0) {
+      continue;
+    }
+
+    const prevCheck = inspectOffDay(addDays(d, -1));
+    const nextCheck = inspectOffDay(addDays(d, 1));
+    if (!prevCheck.isOff || !nextCheck.isOff) continue;
+
+    let streakStart = d;
+    let streakEnd = d;
+    let holidayLabel = prevCheck.holidayLabel || nextCheck.holidayLabel || null;
+
+    // Walk backward across consecutive off-days
+    for (let step = 1; step <= 14; step += 1) {
+      const probe = addDays(d, -step);
+      const chk = inspectOffDay(probe);
+      if (!chk.isOff) break;
+      streakStart = probe;
+      if (!holidayLabel && chk.holidayLabel) holidayLabel = chk.holidayLabel;
+    }
+
+    // Walk forward across consecutive off-days
+    for (let step = 1; step <= 14; step += 1) {
+      const probe = addDays(d, step);
+      const chk = inspectOffDay(probe);
+      if (!chk.isOff) break;
+      streakEnd = probe;
+      if (!holidayLabel && chk.holidayLabel) holidayLabel = chk.holidayLabel;
+    }
+
+    const streakDates = eachDateInRange(streakStart, streakEnd, 31);
+    const offStreakDays = Math.max(3, streakDates.length);
+
+    results.push({
+      date: d,
+      weekday: info.rawWeekday,
+      effectiveWeekday: info.effectiveWeekday,
+      offStreakDays,
+      streakStart,
+      streakEnd,
+      label: `${offStreakDays}-Day Weekend`,
+      shortLabel: `${offStreakDays}-Day Weekend (${formatPrettyDate(d).replace(/^[A-Za-z]+,\s*/, '')})`,
+      holidayLabel,
+      classesCount: info.slots.length,
+    });
+  }
+
+  return results;
 }

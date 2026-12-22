@@ -39,6 +39,7 @@ export function createInitialState() {
       companionId: 'girl',
       hasSeenCompanionChoice: false,
       enrollmentNumber: '',
+      preferMonogram: false,
     },
     studentProfile: {
       name: '',
@@ -126,6 +127,7 @@ export function normalizeTrackerState(parsed) {
   }
   resolvedProfile.companionId = parsed.profile?.companionId === 'boy' ? 'boy' : 'girl';
   resolvedProfile.hasSeenCompanionChoice = Boolean(parsed.profile?.hasSeenCompanionChoice);
+  resolvedProfile.preferMonogram = Boolean(parsed.profile?.preferMonogram);
   resolvedProfile.enrollmentNumber = String(
     parsed.profile?.enrollmentNumber ?? parsed.studentProfile?.enrollmentNumber ?? ''
   )

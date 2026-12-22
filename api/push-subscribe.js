@@ -15,6 +15,22 @@ import {
 } from './_firestoreAdmin.js';
 import { getIstDateAndWeekday, normalizeWeekdayKey, pickPushCopy } from './_pushTemplates.js';
 
+const ALLOWED_PERMISSION_STATES = new Set([
+  'granted',
+  'denied',
+  'default',
+  'revoked',
+  'missing_subscription',
+  'unsupported',
+]);
+const ALLOWED_DISABLED_REASONS = new Set([
+  '',
+  'user_toggled_off',
+  'blocked_in_browser',
+  'subscription_lost',
+  'push_service_gone',
+]);
+
 function configureVapid() {
   const publicKey = String(process.env.VAPID_PUBLIC_KEY || process.env.VITE_VAPID_PUBLIC_KEY || '').trim();
   const privateKey = String(process.env.VAPID_PRIVATE_KEY || '').trim();
@@ -77,13 +93,67 @@ export default async function handler(req, res) {
       return res.status(400).json({ ok: false, reason: 'missing_uid' });
     }
 
-    if (!isFirestoreAdminConfigured()) {
+    const getSubFn = typeof req._getSubImpl === 'function' ? req._getSubImpl : getPushSubscriptionDoc;
+    const setSubFn = typeof req._setSubImpl === 'function' ? req._setSubImpl : setPushSubscriptionDoc;
+    const usingMocks =
+      typeof req._getSubImpl === 'function' || typeof req._setSubImpl === 'function';
+
+    if (!usingMocks && !isFirestoreAdminConfigured()) {
       return res.status(200).json({ ok: false, reason: 'missing_service_account' });
     }
 
-    if (action === 'delete' || body.enabled === false) {
+    if (action === 'hard_delete') {
       const delRes = await deletePushSubscriptionDoc(uid);
       return res.status(200).json({ ok: delRes.ok, deleted: true });
+    }
+
+    const rawPermState = String(body.permissionState || '').trim().toLowerCase();
+    const rawDisabledReason = String(body.disabledReason || '').trim().toLowerCase();
+
+    // Soft-disable / permission-state sync (no subscription payload required!)
+    if (
+      action === 'delete' ||
+      action === 'permission' ||
+      body.enabled === false ||
+      rawPermState === 'denied' ||
+      rawPermState === 'missing_subscription'
+    ) {
+      const existingRes = await getSubFn(uid).catch(() => ({ ok: false, doc: null }));
+      const existing = existingRes?.ok && existingRes.doc ? { ...existingRes.doc } : {};
+      delete existing.id;
+
+      const resolvedPermState = ALLOWED_PERMISSION_STATES.has(rawPermState)
+        ? rawPermState
+        : existing.permissionState === 'revoked'
+        ? 'revoked'
+        : 'default';
+      const resolvedReason = ALLOWED_DISABLED_REASONS.has(rawDisabledReason)
+        ? rawDisabledReason
+        : resolvedPermState === 'denied'
+        ? 'blocked_in_browser'
+        : resolvedPermState === 'missing_subscription'
+        ? 'subscription_lost'
+        : action === 'delete' || body.enabled === false
+        ? 'user_toggled_off'
+        : '';
+
+      const softData = {
+        ...existing,
+        uid,
+        subscription: null,
+        enabled: false,
+        permissionState: resolvedPermState,
+        disabledReason: resolvedReason,
+        updatedAt: Date.now(),
+      };
+      const writeRes = await setSubFn(uid, softData);
+      return res.status(200).json({
+        ok: Boolean(writeRes?.ok),
+        saved: Boolean(writeRes?.ok),
+        enabled: false,
+        permissionState: resolvedPermState,
+        disabledReason: resolvedReason,
+      });
     }
 
     const subscription = body.subscription;
@@ -129,7 +199,7 @@ export default async function handler(req, res) {
         : null;
 
     // Preserve server-owned anti-repetition history & daily send counters across settings syncs
-    const existingRes = await getPushSubscriptionDoc(uid).catch(() => ({ ok: false, doc: null }));
+    const existingRes = await getSubFn(uid).catch(() => ({ ok: false, doc: null }));
     const existing = existingRes?.ok ? existingRes.doc : null;
 
     const docData = {
@@ -142,6 +212,9 @@ export default async function handler(req, res) {
         },
       },
       enabled: true,
+      permissionState: 'granted',
+      disabledReason: '',
+      revokedAt: null,
       frequency: body.frequency === '3x' ? '3x' : '2x',
       lockScreenStyle: body.lockScreenStyle === 'discreet' ? 'discreet' : 'companion',
       companionId: body.companionId === 'boy' ? 'boy' : 'girl',
@@ -179,7 +252,7 @@ export default async function handler(req, res) {
       updatedAt: Date.now(),
     };
 
-    const writeRes = await setPushSubscriptionDoc(uid, docData);
+    const writeRes = await setSubFn(uid, docData);
     return res.status(200).json({ ok: writeRes.ok, saved: writeRes.ok });
   } catch (err) {
     return res.status(200).json({

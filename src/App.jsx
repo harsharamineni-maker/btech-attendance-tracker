@@ -39,6 +39,11 @@ import {
 import FooterBadge from './components/ui/FooterBadge';
 import AmbientLightPools from './components/ui/AmbientLightPools';
 import LiquidGlassDefs from './components/ui/LiquidGlassDefs';
+import LiquidGlassSurface, { applyChromiumRefractClass } from './components/ui/LiquidGlassSurface';
+import EclipseThemeToggle from './components/ui/EclipseThemeToggle';
+import ProfileAvatar from './components/ui/ProfileAvatar';
+import DesktopNavBar from './components/layout/DesktopNavBar';
+import BottomNavDock from './components/layout/BottomNavDock';
 import NoticesDrawer from './components/notices/NoticesDrawer';
 import InteractiveTour from './components/InteractiveTour';
 import TourErrorBoundary from './components/TourErrorBoundary';
@@ -78,7 +83,7 @@ import {
   getSubjectWiseSummary,
   getUnmarkedPastClasses,
 } from './utils/attendanceMath';
-import { formatLocalDate, getDayShort, getHolidayForDate, getTodayLocal } from './utils/dateUtils';
+import { formatLocalDate, formatPrettyDate, getDayShort, getHolidayForDate, getTodayIst, getTodayLocal } from './utils/dateUtils';
 import {
   createInitialState,
   loadTrackerState,
@@ -96,12 +101,14 @@ import {
   syncLogEntryDelete,
   syncLogEntryMark,
   syncOfficialBaseline,
+  syncPreferMonogram,
 } from './utils/firestoreSync';
 import {
   buildPushMetadata,
   getActivePushSubscription,
   resetPushSyncDedupe,
   subscribeToPush,
+  syncPushPermissionState,
   syncPushSubscription,
 } from './utils/pushNotifications';
 import { startPresenceHeartbeat } from './utils/presence';
@@ -154,6 +161,10 @@ export default function App() {
       return false;
     }
   });
+
+  useEffect(() => {
+    applyChromiumRefractClass();
+  }, []);
 
   useEffect(() => {
     document.documentElement.setAttribute('data-reduced-glass', reducedGlass ? 'true' : 'false');
@@ -224,10 +235,13 @@ export default function App() {
   const [state, setState] = useState(() => createInitialState());
   const [activeTab, setActiveTab] = useState('dashboard');
   const [calendarFocusDate, setCalendarFocusDate] = useState(null);
+  const [pendingWhatIfDate, setPendingWhatIfDate] = useState(null);
   const [extraModalDate, setExtraModalDate] = useState(null);
   const [profSyncModal, setProfSyncModal] = useState({ open: false, subject: null });
   const [noticesOpen, setNoticesOpen] = useState(false);
   const [mobileProfileOpen, setMobileProfileOpen] = useState(false);
+  const [desktopProfileOpen, setDesktopProfileOpen] = useState(false);
+  const [headerAvatarFailed, setHeaderAvatarFailed] = useState(false);
   const [allNotices, setAllNotices] = useState([]);
   const [toast, setToast] = useState(null);
   const [orbPulseKey, setOrbPulseKey] = useState(0);
@@ -260,6 +274,10 @@ export default function App() {
   const pendingFullWriteRef = useRef(false);
 
   useEffect(() => {
+    setHeaderAvatarFailed(false);
+  }, [user?.photoURL]);
+
+  useEffect(() => {
     if (isOnline) setOfflinePopoverOpen(false);
   }, [isOnline]);
 
@@ -277,6 +295,32 @@ export default function App() {
     toastTimerRef.current = setTimeout(() => {
       setToast((curr) => (curr && curr.id === id ? null : curr));
     }, duration);
+  }, []);
+
+  const handleTogglePreferMonogram = useCallback(
+    (nextVal) => {
+      const clean = Boolean(nextVal);
+      setState((prev) => ({
+        ...prev,
+        profile: { ...prev.profile, preferMonogram: clean },
+      }));
+      if (user?.uid && db) {
+        syncPreferMonogram({
+          db,
+          uid: user.uid,
+          preferMonogram: clean,
+          buildFallbackPayload: () => buildFullUserFirestorePayload(stateRef.current, user),
+        }).catch(() => {});
+      }
+      showToast(clean ? 'Switched to Bunkly glass monogram!' : 'Using your Google profile photo.');
+    },
+    [user, showToast]
+  );
+
+  const handleTestDateInWhatIf = useCallback((dateIso) => {
+    if (!dateIso) return;
+    setPendingWhatIfDate(dateIso);
+    setActiveTab('simulator');
   }, []);
 
   const handleOpenProfSync = useCallback((subject = null) => {
@@ -976,6 +1020,43 @@ export default function App() {
     });
   }, [user?.uid]);
 
+  // Sync real browser notification permission state (denied / lost subscription) safely & deduped
+  useEffect(() => {
+    if (!user?.uid || typeof window === 'undefined') return undefined;
+    let permStatus = null;
+    const runCheck = () => {
+      if (typeof navigator !== 'undefined' && navigator.onLine === false) return;
+      syncPushPermissionState({
+        uid: user.uid,
+        previouslyEnabled: Boolean(
+          stateRef.current?.notifications?.enabled || stateRef.current?.notifications?.pushSubscribed
+        ),
+      }).catch(() => {});
+    };
+    runCheck();
+    const onVis = () => {
+      if (document.visibilityState === 'visible') runCheck();
+    };
+    document.addEventListener('visibilitychange', onVis);
+    try {
+      if (navigator.permissions?.query) {
+        navigator.permissions
+          .query({ name: 'notifications' })
+          .then((status) => {
+            permStatus = status;
+            status.onchange = runCheck;
+          })
+          .catch(() => {});
+      }
+    } catch {
+      // Safari / iOS may throw on permissions.query('notifications')
+    }
+    return () => {
+      document.removeEventListener('visibilitychange', onVis);
+      if (permStatus) permStatus.onchange = null;
+    };
+  }, [user?.uid]);
+
   // Keep lightweight pushSubscriptions/{uid} metadata synced (1.5s debounce + hash dedupe)
   useEffect(() => {
     if (!user?.uid || !state.notifications?.enabled || !state.notifications?.pushSubscribed) return undefined;
@@ -1302,7 +1383,37 @@ export default function App() {
       });
   }, []);
 
+  useEffect(() => {
+    if (!desktopProfileOpen && !mobileProfileOpen) return undefined;
+    const onKeyDown = (e) => {
+      if (e.key === 'Escape') {
+        setDesktopProfileOpen(false);
+        setMobileProfileOpen(false);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [desktopProfileOpen, mobileProfileOpen]);
+
   const handleLogScheduledClass = (dateIso, ttEntry, subject, weight, newStatus) => {
+    const semStartGuard = stateRef.current.profile?.semesterStart || '';
+    if (
+      semStartGuard &&
+      getTodayIst() < semStartGuard &&
+      newStatus !== null &&
+      !tourOpenRef.current
+    ) {
+      showToast(
+        `Classes start ${formatPrettyDate(semStartGuard)} — try skipping scenarios in What-If Simulator instead.`,
+        'info',
+        'Open What-If',
+        () => {
+          setActiveTab('simulator');
+          setToast(null);
+        }
+      );
+      return;
+    }
     const currDayLogs = stateRef.current.logs?.[dateIso] || [];
     const prevIdx = currDayLogs.findIndex(
       (l) =>
@@ -1435,6 +1546,19 @@ export default function App() {
   const handleQuickLogSubject = useCallback(
     (subject, status) => {
       const curr = stateRef.current;
+      const semStartGuard = curr.profile?.semesterStart || '';
+      if (semStartGuard && getTodayIst() < semStartGuard && !tourOpenRef.current) {
+        showToast(
+          `Classes start ${formatPrettyDate(semStartGuard)} — try skipping scenarios in What-If Simulator instead.`,
+          'info',
+          'Open What-If',
+          () => {
+            setActiveTab('simulator');
+            setToast(null);
+          }
+        );
+        return;
+      }
       setOrbPulseKey((k) => k + 1);
       const semStart = curr.profile?.semesterStart || '';
       const semEnd = curr.profile?.semesterEnd || '';
@@ -2198,12 +2322,17 @@ export default function App() {
             {/* Subtle top scroll backdrop gradient behind pinned header */}
             <div
               aria-hidden="true"
-              className="pointer-events-none fixed top-0 inset-x-0 h-20 z-40 bg-gradient-to-b from-[#F2EDE4]/95 via-[#F2EDE4]/70 to-transparent dark:from-[#12150F]/95 dark:via-[#12150F]/70"
+              className="pointer-events-none fixed top-0 inset-x-0 h-20 z-40 bg-gradient-to-b from-[#F2EDE4]/35 via-[#F2EDE4]/12 to-transparent dark:from-[#12150F]/35 dark:via-[#12150F]/12"
             />
 
             {/* Desktop / Tablet Pinned Floating Header (md+) */}
             <header className="hidden md:block fixed top-3 inset-x-4 max-w-6xl mx-auto z-50">
-              <div className="glass-liquid-chrome glass-scroll-chrome glass-refract-chrome glass-pointer-glint rounded-full h-14 px-4 lg:px-5 flex items-center justify-between gap-2.5 overflow-hidden">
+              <LiquidGlassSurface
+                as="div"
+                bezelWidth={22}
+                scale={44}
+                className="lg-lens desktop-nav-shell glass-liquid-chrome glass-scroll-chrome glass-pointer-glint rounded-full h-14 px-4 lg:px-5 flex items-center justify-between gap-2.5"
+              >
                 <div className="flex items-center gap-2.5 min-w-0">
                   <img
                     src="/brand-mark.png"
@@ -2252,62 +2381,29 @@ export default function App() {
                 </div>
 
                 <div className="flex items-center gap-2">
-                  <nav
-                    aria-label="Desktop Navigation"
-                    className="no-scrollbar flex items-center gap-1 overflow-x-auto p-1 rounded-full glass-liquid-inset"
-                  >
-                    {visibleTabs.map((tab) => {
-                      const Icon = tab.icon;
-                      const isActive = activeTab === tab.id;
-                      return (
-                        <button
-                          key={tab.id}
-                          type="button"
-                          data-tour={tab.tourId || undefined}
-                          onClick={() => setActiveTab(tab.id)}
-                          className={`relative inline-flex items-center gap-1.5 px-2.5 lg:px-3 py-1 rounded-full text-xs font-semibold whitespace-nowrap transition-colors cursor-pointer active:scale-[0.955] ${
-                            isActive
-                              ? 'text-[#FCF9F2]'
-                              : 'text-[#3A4620] hover:text-[#161A11]'
-                          }`}
-                        >
-                          {isActive && (
-                            <motion.span
-                              layoutId="desktop-nav-droplet"
-                              transition={{ type: 'spring', stiffness: 420, damping: 28, mass: 0.85 }}
-                              className="glass-jewel-olive absolute inset-0 rounded-full"
-                            />
-                          )}
-                          <Icon className="relative z-10 w-3.5 h-3.5" />
-                          <span className="relative z-10">{tab.label}</span>
-                        </button>
-                      );
-                    })}
-                  </nav>
+                  <DesktopNavBar
+                    tabs={visibleTabs}
+                    activeTab={activeTab}
+                    onSelectTab={setActiveTab}
+                  />
 
-                  <button
-                    type="button"
-                    onClick={() => {
-                      const nextResolved = isDark ? 'light' : 'dark';
+                  <EclipseThemeToggle
+                    size="compact"
+                    isDark={isDark}
+                    onToggle={(nextResolved) => {
                       toggleTheme();
                       mascotApiRef.current?.notifyThemeChange?.(nextResolved);
                     }}
-                    className="glass-liquid-pill inline-flex items-center justify-center w-8 h-8 rounded-full text-[#161A11] dark:text-[#F2ECE0] hover:border-[#3F4F24]/50 dark:hover:border-[#8FB359]/50 cursor-pointer shrink-0"
-                    title={isDark ? 'Switch to Warm Beige (Light)' : 'Switch to Dark Moss'}
-                    aria-label={isDark ? 'Switch to light mode' : 'Switch to dark mode'}
-                  >
-                    {isDark ? (
-                      <Sun className="w-3.5 h-3.5 text-[#E2A84B]" />
-                    ) : (
-                      <Moon className="w-3.5 h-3.5 text-[#3F4F24]" />
-                    )}
-                  </button>
+                  />
 
                   {(user || localPreviewMode) && (
                     <button
                       type="button"
                       data-tour="notices-bell"
-                      onClick={() => setNoticesOpen(true)}
+                      onClick={() => {
+                        setDesktopProfileOpen(false);
+                        setNoticesOpen(true);
+                      }}
                       className="relative glass-liquid-pill inline-flex items-center justify-center w-8 h-8 rounded-full text-[#161A11] dark:text-[#F2ECE0] hover:border-[#3F4F24]/50 cursor-pointer shrink-0"
                       title="Notices & Announcements"
                       aria-label="Open notifications"
@@ -2323,22 +2419,105 @@ export default function App() {
                     </button>
                   )}
 
-                  <button
-                    type="button"
-                    onClick={handleSignOut}
-                    className="glass-liquid-pill inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-semibold text-[#AE422B] hover:border-[#AE422B]/50 transition-colors cursor-pointer shrink-0"
-                    title={user ? `Sign out (${user.email})` : 'Exit Local Mode'}
-                  >
-                    <LogOut className="w-3.5 h-3.5" />
-                    <span className="hidden lg:inline">Sign Out</span>
-                  </button>
+                  {/* Compact Profile Orb with minimal Liquid Glass Popover */}
+                  <div className="relative shrink-0">
+                    <button
+                      type="button"
+                      onClick={() => setDesktopProfileOpen((v) => !v)}
+                      aria-label="Account menu"
+                      aria-expanded={desktopProfileOpen}
+                      data-testid="desktop-profile-orb"
+                      className="rounded-full flex items-center justify-center cursor-pointer transition-transform active:scale-95 focus:outline-none focus-visible:ring-2 focus-visible:ring-[#3F4F24]/50"
+                      title={user?.email || 'Account menu'}
+                    >
+                      <ProfileAvatar
+                        photoURL={user?.photoURL || ''}
+                        name={state.profile.studentName || user?.displayName || 'Student'}
+                        preferMonogram={Boolean(state.profile?.preferMonogram)}
+                        sizeClass="w-8 h-8"
+                        textClass="text-xs"
+                      />
+                    </button>
+
+                    <AnimatePresence>
+                      {desktopProfileOpen && (
+                        <>
+                          <div
+                            className="fixed inset-0 z-40"
+                            onClick={() => setDesktopProfileOpen(false)}
+                            aria-hidden="true"
+                          />
+                          <motion.div
+                            initial={{ opacity: 0, y: -6, scale: 0.95 }}
+                            animate={{ opacity: 1, y: 0, scale: 1 }}
+                            exit={{ opacity: 0, y: -6, scale: 0.95 }}
+                            transition={{ duration: 0.16, ease: [0.22, 1, 0.36, 1] }}
+                            className="absolute right-0 top-11 z-50 w-56 glass-liquid-modal rounded-2xl p-2 space-y-1 shadow-xl"
+                            role="menu"
+                          >
+                            <div className="px-2.5 py-2 border-b border-black/[0.06] dark:border-white/[0.08]">
+                              <p className="text-xs font-semibold text-[#161A11] dark:text-[#F2ECE0] truncate">
+                                {state.profile.studentName || user?.displayName || 'Student'}
+                              </p>
+                              <p className="text-[11px] text-[#4A5042] dark:text-[#A5AE98] truncate">
+                                {user?.email || 'Offline Local Mode'}
+                              </p>
+                            </div>
+                            <button
+                              type="button"
+                              role="menuitem"
+                              onClick={() => {
+                                setDesktopProfileOpen(false);
+                                setActiveTab('settings');
+                              }}
+                              className="w-full px-2.5 py-2 rounded-xl flex items-center gap-2 text-xs font-medium text-[#161A11] dark:text-[#F2ECE0] hover:bg-black/[0.045] dark:hover:bg-white/[0.08] transition-colors cursor-pointer"
+                            >
+                              <Settings className="w-3.5 h-3.5 text-[#3F4F24] dark:text-[#9AC062]" />
+                              <span>Profile &amp; Settings</span>
+                            </button>
+                            {isAdmin && (
+                              <button
+                                type="button"
+                                role="menuitem"
+                                onClick={() => {
+                                  setDesktopProfileOpen(false);
+                                  setActiveTab('admin');
+                                }}
+                                className="w-full px-2.5 py-2 rounded-xl flex items-center gap-2 text-xs font-medium text-[#161A11] dark:text-[#F2ECE0] hover:bg-black/[0.045] dark:hover:bg-white/[0.08] transition-colors cursor-pointer"
+                              >
+                                <ShieldCheck className="w-3.5 h-3.5 text-[#3F4F24] dark:text-[#9AC062]" />
+                                <span>Admin Dashboard</span>
+                              </button>
+                            )}
+                            <button
+                              type="button"
+                              role="menuitem"
+                              onClick={() => {
+                                setDesktopProfileOpen(false);
+                                handleSignOut();
+                              }}
+                              className="w-full px-2.5 py-2 rounded-xl flex items-center gap-2 text-xs font-semibold text-[#AE422B] dark:text-[#E57A6E] hover:bg-[#AE422B]/8 dark:hover:bg-[#E57A6E]/12 transition-colors cursor-pointer"
+                            >
+                              <LogOut className="w-3.5 h-3.5" />
+                              <span>Sign Out</span>
+                            </button>
+                          </motion.div>
+                        </>
+                      )}
+                    </AnimatePresence>
+                  </div>
                 </div>
-              </div>
+              </LiquidGlassSurface>
             </header>
 
             {/* Mobile Pinned Top Header (< md) */}
             <header className="md:hidden fixed top-[max(0.5rem,env(safe-area-inset-top))] inset-x-3 z-50">
-              <div className="glass-liquid-chrome glass-scroll-chrome rounded-[24px] h-14 px-3.5 flex items-center justify-between gap-2.5">
+              <LiquidGlassSurface
+                as="div"
+                bezelWidth={20}
+                scale={44}
+                className="lg-lens glass-liquid-chrome glass-scroll-chrome rounded-[24px] h-14 px-3.5 flex items-center justify-between gap-2.5"
+              >
                 <div className="flex items-center gap-2.5 min-w-0">
                   <img
                     src="/brand-mark.png"
@@ -2387,22 +2566,14 @@ export default function App() {
                 </div>
 
                 <div className="relative flex items-center gap-1.5 shrink-0">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      const nextResolved = isDark ? 'light' : 'dark';
+                  <EclipseThemeToggle
+                    size="compact"
+                    isDark={isDark}
+                    onToggle={(nextResolved) => {
                       toggleTheme();
                       mascotApiRef.current?.notifyThemeChange?.(nextResolved);
                     }}
-                    className="glass-liquid-pill inline-flex items-center justify-center w-9 h-9 rounded-full text-[#161A11] dark:text-[#F2ECE0] cursor-pointer"
-                    aria-label={isDark ? 'Switch to light mode' : 'Switch to dark mode'}
-                  >
-                    {isDark ? (
-                      <Sun className="w-4 h-4 text-[#E2A84B]" />
-                    ) : (
-                      <Moon className="w-4 h-4 text-[#3F4F24]" />
-                    )}
-                  </button>
+                  />
                   {(user || localPreviewMode) && (
                     <button
                       type="button"
@@ -2427,21 +2598,17 @@ export default function App() {
                   <button
                     type="button"
                     onClick={() => setMobileProfileOpen((v) => !v)}
-                    className="relative inline-flex items-center justify-center w-10 h-10 rounded-full cursor-pointer"
+                    className="relative inline-flex items-center justify-center w-10 h-10 rounded-full shrink-0 cursor-pointer"
                     aria-label="Account menu"
                     aria-expanded={mobileProfileOpen}
                   >
-                    {user?.photoURL ? (
-                      <img
-                        src={user.photoURL}
-                        alt={user.displayName || 'Student'}
-                        className="w-10 h-10 rounded-full border border-white/85 object-cover shadow-xs"
-                      />
-                    ) : (
-                      <span className="glass-liquid-pill w-10 h-10 rounded-full text-xs font-semibold text-[#3A4620] flex items-center justify-center">
-                        {userInitial}
-                      </span>
-                    )}
+                    <ProfileAvatar
+                      photoURL={user?.photoURL || ''}
+                      name={state.profile.studentName || user?.displayName || 'Student'}
+                      preferMonogram={Boolean(state.profile?.preferMonogram)}
+                      sizeClass="w-10 h-10"
+                      textClass="text-sm"
+                    />
                   </button>
 
                   <AnimatePresence>
@@ -2483,7 +2650,7 @@ export default function App() {
                     )}
                   </AnimatePresence>
                 </div>
-              </div>
+              </LiquidGlassSurface>
             </header>
           </>,
           document.body
@@ -2580,7 +2747,12 @@ export default function App() {
                 exit={{ opacity: 0, y: -6 }}
                 transition={{ duration: 0.2 }}
               >
-                <WhatIfSimulator state={state} baselineSummary={subjectSummary} />
+                <WhatIfSimulator
+                  state={state}
+                  baselineSummary={subjectSummary}
+                  pendingWhatIfDate={pendingWhatIfDate}
+                  onConsumePendingDate={() => setPendingWhatIfDate(null)}
+                />
               </motion.div>
             )}
 
@@ -2602,6 +2774,7 @@ export default function App() {
                   onOpenExtraModalForDate={(d) => setExtraModalDate(d)}
                   onToggleHoliday={handleToggleHoliday}
                   onSetDayOverride={handleSetDayOverride}
+                  onTestDateInWhatIf={handleTestDateInWhatIf}
                 />
               </motion.div>
             )}
@@ -2641,6 +2814,7 @@ export default function App() {
                   }}
                   onOpenProfSync={handleOpenProfSync}
                   onSaveEnrollmentNumber={handleSaveEnrollmentNumber}
+                  onTogglePreferMonogram={handleTogglePreferMonogram}
                   onClearBaseline={handleClearOfficialBaseline}
                   onTestReminder={() =>
                     triggerNotification(
@@ -2693,60 +2867,12 @@ export default function App() {
         onRemoveSyncedDayOverride={handleRemoveSyncedDayOverride}
       />
 
-      {/* Detached Floating Mobile Bottom Dock (portaled directly to document.body) */}
-      {typeof document !== 'undefined' &&
-        createPortal(
-          <nav
-            aria-label="Mobile Navigation"
-            style={{
-              position: 'fixed',
-              left: 12,
-              right: 12,
-              bottom: 'calc(12px + env(safe-area-inset-bottom, 0px))',
-              zIndex: 60,
-            }}
-            className="md:hidden mx-auto max-w-md rounded-full px-1.5 py-1.5 glass-liquid-chrome glass-scroll-chrome"
-          >
-            <div
-              className="relative grid items-center gap-1"
-              style={{
-                gridTemplateColumns: `repeat(${visibleTabs.length}, minmax(0, 1fr))`,
-              }}
-            >
-              {visibleTabs.map((tab) => {
-                const Icon = tab.icon;
-                const isActive = activeTab === tab.id;
-                return (
-                  <motion.button
-                    key={tab.id}
-                    type="button"
-                    data-tour={tab.tourId || undefined}
-                    whileTap={{ scale: 0.94 }}
-                    onClick={() => setActiveTab(tab.id)}
-                    className={`relative min-h-[48px] flex flex-col items-center justify-center gap-0.5 py-1.5 px-1 rounded-full transition-colors cursor-pointer ${
-                      isActive
-                        ? 'text-[#FAF7F0] font-semibold'
-                        : 'text-[#434A3B] hover:text-[#171C11]'
-                    }`}
-                  >
-                    {isActive && (
-                      <motion.span
-                        layoutId="mobile-nav-droplet"
-                        transition={{ type: 'spring', stiffness: 420, damping: 28, mass: 0.85 }}
-                        className="glass-jewel-olive absolute inset-0 rounded-full"
-                      />
-                    )}
-                    <Icon className="relative z-10 w-4 h-4" />
-                    <span className="relative z-10 text-[11px] leading-tight truncate max-w-full">
-                      {tab.mobileLabel || tab.label}
-                    </span>
-                  </motion.button>
-                );
-              })}
-            </div>
-          </nav>,
-          document.body
-        )}
+      {/* Detached Floating iOS 26 Liquid Glass Sliding Bottom Dock */}
+      <BottomNavDock
+        tabs={visibleTabs}
+        activeTab={activeTab}
+        onSelectTab={setActiveTab}
+      />
 
       {/* Extra / Makeup Class Modal */}
       <AnimatePresence>
@@ -2857,7 +2983,7 @@ export default function App() {
                       toast.tone === 'error' ? 'text-[#AE422B]' : 'text-[#3F4F24]'
                     }`}
                   />
-                  <span className="truncate">{toast.message}</span>
+                  <span className="leading-snug">{toast.message}</span>
                 </div>
                 <div className="flex items-center gap-1.5 shrink-0">
                   {toast.onAction && (

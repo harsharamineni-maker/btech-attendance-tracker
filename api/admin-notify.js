@@ -10,10 +10,10 @@
 import * as webpushMod from 'web-push';
 const webpush = webpushMod.default || webpushMod;
 import {
-  deletePushSubscriptionDoc,
   isAdminClaims,
   isFirestoreAdminConfigured,
   listPushSubscriptionDocs,
+  revokePushSubscriptionDoc,
   verifyFirebaseIdToken,
 } from './_firestoreAdmin.js';
 
@@ -43,9 +43,14 @@ function sanitizeNoticeTagId(rawId) {
 }
 
 function toSafeSubscriber(sub) {
+  const permState = String(sub?.permissionState || (sub?.enabled ? 'granted' : 'default')).trim();
+  const disabledReason = String(sub?.disabledReason || '').trim();
   return {
     uid: String(sub?.uid || sub?.id || '').trim(),
     enabled: Boolean(sub?.enabled),
+    permissionState: permState,
+    disabledReason,
+    revokedAt: sub?.revokedAt ? String(sub.revokedAt) : null,
     frequency: sub?.frequency === '3x' ? '3x' : '2x',
     lockScreenStyle: sub?.lockScreenStyle === 'discreet' ? 'discreet' : 'companion',
     lastSentDate: sub?.lastSentDate ? String(sub.lastSentDate).slice(0, 12) : null,
@@ -114,10 +119,16 @@ export default async function handler(req, res) {
       .map(toSafeSubscriber)
       .filter((s) => Boolean(s.uid));
     const count = subscribers.filter((s) => s.enabled).length;
+    const blockedCount = subscribers.filter((s) => s.permissionState === 'denied').length;
+    const revokedCount = subscribers.filter(
+      (s) => s.permissionState === 'revoked' || s.disabledReason === 'push_service_gone'
+    ).length;
 
     return res.status(200).json({
       ok: true,
       count,
+      blockedCount,
+      revokedCount,
       subscribers,
     });
   }
@@ -135,8 +146,12 @@ export default async function handler(req, res) {
   const url = sanitizeRelativeUrl(body.url);
   const noticeTagId = sanitizeNoticeTagId(body.noticeId);
 
-  const deleteFn =
-    typeof req._deleteSubImpl === 'function' ? req._deleteSubImpl : deletePushSubscriptionDoc;
+  const revokeFn =
+    typeof req._revokeSubImpl === 'function'
+      ? req._revokeSubImpl
+      : typeof req._deleteSubImpl === 'function'
+      ? req._deleteSubImpl
+      : revokePushSubscriptionDoc;
   const sendFn =
     typeof req._sendPushImpl === 'function'
       ? req._sendPushImpl
@@ -195,7 +210,7 @@ export default async function handler(req, res) {
         } catch (err) {
           const code = Number(err?.statusCode || 0);
           if (code === 404 || code === 410) {
-            await deleteFn(sub.id);
+            await revokeFn(sub.id, sub);
             return { status: 'pruned' };
           }
           return { status: 'failed' };

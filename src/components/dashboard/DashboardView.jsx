@@ -20,6 +20,7 @@ import {
   diffDaysLocal,
   formatPrettyDate,
   getHolidayForDate,
+  getTodayIst,
   getTodayLocal,
 } from '../../utils/dateUtils';
 import {
@@ -27,7 +28,7 @@ import {
   getMergedTimeRange,
   getSlotSpanCount,
 } from '../../utils/scheduleEngine';
-import { getEntryWeight, STATUS_COLORS } from '../../utils/attendanceMath';
+import { getEntryWeight, projectRecoveryDate, STATUS_COLORS } from '../../utils/attendanceMath';
 
 export default function DashboardView({
   state,
@@ -53,11 +54,12 @@ export default function DashboardView({
   const mascotCtx = useMascot();
 
   const todayIso = getTodayLocal();
+  const todayIstIso = getTodayIst();
   const todayInfo = getEffectiveDayInfo(todayIso, state);
   const todayDay = todayInfo.rawWeekday;
   const semStart = state.profile?.semesterStart || '';
   const semEnd = state.profile?.semesterEnd || '';
-  const isBeforeSemesterStart = Boolean(semStart && todayIso < semStart);
+  const isBeforeSemesterStart = Boolean(semStart && todayIstIso < semStart);
   const isAfterSemesterEnd = Boolean(semEnd && todayIso > semEnd);
   const todayHoliday = todayInfo.holiday || getHolidayForDate(todayIso, state.holidays || []);
   const daysUntilSemesterStart = isBeforeSemesterStart ? diffDaysLocal(todayIso, semStart) : 0;
@@ -267,6 +269,39 @@ export default function DashboardView({
     return { lectures, labs, tutorials, distinctTypes };
   }, [state.subjects]);
 
+  const recoveryMap = useMemo(() => {
+    const map = {};
+    state.subjects.forEach((sub) => {
+      const st = subjectSummary.subjectStatsMap[sub.id];
+      if (!st || st.total <= 0 || st.status !== 'danger') return;
+      map[sub.id] = projectRecoveryDate({
+        subject: sub,
+        currentAttended: st.attended,
+        currentHeld: st.total,
+        targetPct,
+        fromDate: todayIstIso,
+        semesterStart: semStart,
+        semesterEnd: semEnd,
+        holidays: state.holidays || [],
+        dayOverrides: state.dayOverrides || {},
+        timetable: state.timetable || {},
+        timeSlots: state.timeSlots || [],
+      });
+    });
+    return map;
+  }, [
+    state.subjects,
+    state.holidays,
+    state.dayOverrides,
+    state.timetable,
+    state.timeSlots,
+    subjectSummary.subjectStatsMap,
+    targetPct,
+    todayIstIso,
+    semStart,
+    semEnd,
+  ]);
+
   const filteredSubjects = useMemo(() => {
     if (courseFilter === 'All') return state.subjects;
     if (courseFilter === 'At Risk') {
@@ -411,18 +446,28 @@ export default function DashboardView({
 
             <div className="flex-1 w-full space-y-4">
               <div>
-                <p
-                  className="text-[11px] uppercase tracking-[0.16em] font-semibold"
-                  style={{ color: summaryMeta.hex }}
-                >
-                  {subjectSummary.dangerCount > 0
-                    ? 'Eligibility At Risk'
-                    : subjectSummary.borderlineCount > 0
-                    ? 'Borderline Margin'
-                    : subjectSummary.trackedCount > 0
-                    ? 'All Subjects Eligible'
-                    : 'Ready to Track'}
-                </p>
+                <div className="flex flex-wrap items-center gap-2">
+                  <p
+                    className="text-[11px] uppercase tracking-[0.16em] font-semibold"
+                    style={{ color: summaryMeta.hex }}
+                  >
+                    {subjectSummary.dangerCount > 0
+                      ? 'Eligibility At Risk'
+                      : subjectSummary.borderlineCount > 0
+                      ? 'Borderline Margin'
+                      : subjectSummary.trackedCount > 0
+                      ? 'All Subjects Eligible'
+                      : 'Ready to Track'}
+                  </p>
+                  {isBeforeSemesterStart && (
+                    <span
+                      data-testid="pre-semester-badge"
+                      className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-semibold bg-[#3F4F24]/10 dark:bg-[#8FB359]/16 text-[#3F4F24] dark:text-[#9AC062] border border-[#3F4F24]/20 dark:border-[#8FB359]/25 whitespace-nowrap"
+                    >
+                      Pre-Semester · Starts {formatPrettyDate(semStart)}
+                    </span>
+                  )}
+                </div>
                 <h2 className="font-display font-medium text-2xl sm:text-[1.75rem] tracking-[-0.02em] text-[#161A11] mt-1 leading-tight">
                   {subjectSummary.trackedCount === 0
                     ? 'Start Logging Classes'
@@ -890,8 +935,8 @@ export default function DashboardView({
         <div className="flex items-center justify-between gap-2">
           <div className="flex items-center gap-2 min-w-0">
             <BookOpen className="w-4 h-4 text-[#4F5D2F] shrink-0" />
-            <h2 className="font-display text-lg sm:text-xl font-semibold text-[#1F2418] truncate">
-              Course Attendance & {targetPct}% Eligibility
+            <h2 className="font-display text-lg sm:text-xl font-semibold text-[#1F2418] whitespace-nowrap">
+              All Courses
             </h2>
           </div>
           <span className="text-xs text-[#5C6152] font-mono-num shrink-0">
@@ -899,10 +944,10 @@ export default function DashboardView({
           </span>
         </div>
 
-        {/* Single-Row Segmented Component Filter Strip */}
+        {/* Single-Row Segmented Component Filter Strip (Unified Sliding Liquid Glass Pill) */}
         {state.subjects.length > 0 &&
           (componentCounts.distinctTypes > 1 || subjectSummary.dangerCount > 0) && (
-            <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-1">
+            <div className="inline-flex max-w-full items-center gap-0.5 overflow-x-auto no-scrollbar p-1 rounded-full bg-black/[0.045] dark:bg-white/[0.08] border border-white/60 dark:border-white/12">
               {[
                 { id: 'All', label: `All (${state.subjects.length})` },
                 ...(componentCounts.lectures > 0
@@ -924,17 +969,17 @@ export default function DashboardView({
                     key={tab.id}
                     type="button"
                     onClick={() => setCourseFilter(tab.id)}
-                    className={`relative shrink-0 min-h-[34px] px-3 py-1 rounded-full text-[11px] font-semibold border transition-colors cursor-pointer whitespace-nowrap active:scale-[0.955] ${
+                    className={`relative shrink-0 min-h-[32px] px-3 py-1 rounded-full text-[11px] transition-colors cursor-pointer whitespace-nowrap active:scale-[0.96] ${
                       active
-                        ? 'border-transparent text-[#FCF9F2]'
-                        : 'glass-liquid-pill text-[#3A4620] hover:border-[#4F5D2F]/55'
+                        ? 'text-[#14190E] dark:text-[#F8F4EC] font-semibold'
+                        : 'text-[#3B4234] dark:text-[#C5CCC0] hover:text-[#14190E] dark:hover:text-[#F8F4EC] font-medium'
                     }`}
                   >
                     {active && (
                       <motion.span
                         layoutId="course-filter-pill"
-                        transition={{ type: 'spring', stiffness: 420, damping: 28, mass: 0.85 }}
-                        className="glass-jewel-olive absolute inset-0 rounded-full"
+                        transition={{ type: 'spring', stiffness: 420, damping: 28, mass: 0.8 }}
+                        className="dock-lens-indicator absolute inset-0 rounded-full"
                       />
                     )}
                     <span className="relative z-10">{tab.label}</span>
@@ -957,6 +1002,8 @@ export default function DashboardView({
                 stats={subjectSummary.subjectStatsMap[subject.id]}
                 isFirstCard={idx === 0}
                 isInspected={inspectedSubjectId === subject.id}
+                isPreSemester={isBeforeSemesterStart}
+                recoveryInfo={recoveryMap[subject.id] || null}
                 hasUndoHistory={Boolean(subjectHasLogsMap[subject.id])}
                 onInspect3D={handleInspectSubject}
                 onQuickLog={onQuickLogSubject}

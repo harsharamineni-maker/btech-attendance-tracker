@@ -10,10 +10,10 @@ import * as webpushMod from 'web-push';
 const webpush = webpushMod.default || webpushMod;
 import {
   DEFAULT_ACADEMIC_CALENDAR,
-  deletePushSubscriptionDoc,
   getAcademicCalendarDoc,
   isFirestoreAdminConfigured,
   listPushSubscriptionDocs,
+  revokePushSubscriptionDoc,
   setPushSubscriptionDoc,
 } from './_firestoreAdmin.js';
 import {
@@ -142,8 +142,12 @@ export default async function handler(req, res) {
     typeof req._listSubsImpl === 'function' ? req._listSubsImpl : listPushSubscriptionDocs;
   const setFn =
     typeof req._setSubImpl === 'function' ? req._setSubImpl : setPushSubscriptionDoc;
-  const deleteFn =
-    typeof req._deleteSubImpl === 'function' ? req._deleteSubImpl : deletePushSubscriptionDoc;
+  const revokeFn =
+    typeof req._revokeSubImpl === 'function'
+      ? req._revokeSubImpl
+      : typeof req._deleteSubImpl === 'function'
+      ? req._deleteSubImpl
+      : revokePushSubscriptionDoc;
   const sendFn =
     typeof req._sendPushImpl === 'function'
       ? req._sendPushImpl
@@ -212,7 +216,7 @@ export default async function handler(req, res) {
     } catch (err) {
       const status = Number(err?.statusCode || 0);
       if (status === 404 || status === 410) {
-        await deleteFn(sub.id);
+        await revokeFn(sub.id, sub);
         pruned += 1;
       } else {
         recordSkip('send_error');

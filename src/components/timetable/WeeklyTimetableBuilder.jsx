@@ -282,8 +282,8 @@ export default function WeeklyTimetableBuilder({
                       key={`${activeMobileDay}_${slot.id}`}
                       className={`rounded-2xl border flex items-center justify-between gap-2.5 ${
                         isLab
-                          ? 'py-4 px-3.5 bg-gradient-to-br from-[#8E9B6E]/20 via-[#FAF7F0]/80 to-[#C98A2E]/14 border-[#4F5D2F]/40 shadow-[inset_0_1px_0_rgba(255,255,255,0.85)]'
-                          : 'p-3 bg-[#FAF7F0] border-[#8E9B6E]/55'
+                          ? 'py-4 px-3.5 bg-gradient-to-br from-[#8E9B6E]/20 via-[#FAF7F0]/80 to-[#C98A2E]/14 border-[#4F5D2F]/40 shadow-[inset_0_1px_0_rgba(255,255,255,0.85)] dark:from-[#3D4D26]/75 dark:via-[#222B1A]/92 dark:to-[#6E4A16]/60 dark:border-[#8FB359]/45 dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.12),0_8px_18px_-10px_rgba(0,0,0,0.5)]'
+                          : 'p-3 bg-[#FAF7F0] border-[#8E9B6E]/55 dark:bg-[#1E2518] dark:border-[#8FB359]/30'
                       }`}
                     >
                       <button
@@ -295,8 +295,8 @@ export default function WeeklyTimetableBuilder({
                           <span
                             className={`font-mono-num text-[11px] font-semibold ${
                               isLab
-                                ? 'px-2 py-0.5 rounded-md bg-[#4F5D2F]/14 border border-[#4F5D2F]/25 text-[#2E3B18]'
-                                : 'text-[#5C6152]'
+                                ? 'px-2 py-0.5 rounded-md bg-[#4F5D2F]/14 border border-[#4F5D2F]/25 text-[#2E3B18] dark:bg-[#8FB359]/22 dark:border-[#8FB359]/40 dark:text-[#E8DFC8]'
+                                : 'text-[#5C6152] dark:text-[#B8C0AE]'
                             }`}
                           >
                             {isLab
@@ -442,8 +442,8 @@ export default function WeeklyTimetableBuilder({
                             }}
                             className={`group relative h-full rounded-xl p-2.5 border transition-all flex flex-col justify-between gap-2 ${
                               isLab
-                                ? 'bg-gradient-to-br from-[#8E9B6E]/20 via-[#FAF7F0]/78 to-[#C98A2E]/14 border-[#4F5D2F]/40 shadow-[inset_0_1px_0_rgba(255,255,255,0.88),0_6px_16px_-10px_rgba(47,58,27,0.2)] text-[#232A19]'
-                                : 'bg-[#FAF7F0] border-[#8E9B6E]/55 text-[#1F2418]'
+                                ? 'bg-gradient-to-br from-[#8E9B6E]/20 via-[#FAF7F0]/78 to-[#C98A2E]/14 border-[#4F5D2F]/40 shadow-[inset_0_1px_0_rgba(255,255,255,0.88),0_6px_16px_-10px_rgba(47,58,27,0.2)] text-[#232A19] dark:from-[#3D4D26]/78 dark:via-[#222B1A]/94 dark:to-[#6E4A16]/62 dark:border-[#8FB359]/45 dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.12),0_8px_20px_-10px_rgba(0,0,0,0.52)] dark:text-[#F2ECE0]'
+                                : 'bg-[#FAF7F0] border-[#8E9B6E]/55 text-[#1F2418] dark:bg-[#1E2518] dark:border-[#8FB359]/30 dark:text-[#F2ECE0]'
                             }`}
                           >
                             <div className="space-y-1 min-w-0">
@@ -476,7 +476,7 @@ export default function WeeklyTimetableBuilder({
                               className="w-full text-left cursor-pointer"
                             >
                               {isLab ? (
-                                <span className="inline-block max-w-full px-1.5 py-0.5 rounded-md bg-[#4F5D2F]/14 border border-[#4F5D2F]/25 font-mono-num text-[10px] font-semibold leading-tight text-[#2E3B18]">
+                                <span className="inline-block max-w-full px-1.5 py-0.5 rounded-md bg-[#4F5D2F]/14 border border-[#4F5D2F]/25 font-mono-num text-[10px] font-semibold leading-tight text-[#2E3B18] dark:bg-[#8FB359]/22 dark:border-[#8FB359]/40 dark:text-[#E8DFC8]">
                                   {merged.label} · {displayHours}h {sub?.type || 'Lab'}
                                 </span>
                               ) : (

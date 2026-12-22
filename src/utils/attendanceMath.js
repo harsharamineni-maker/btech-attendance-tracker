@@ -1,10 +1,11 @@
 import {
   addDays,
   eachDateInRange,
+  formatPrettyDate,
   getDayShort,
   getTodayLocal,
 } from './dateUtils.js';
-import { getEffectiveDayInfo } from './scheduleEngine.js';
+import { getEffectiveDayInfo, mergeHolidayLists } from './scheduleEngine.js';
 
 export const EPSILON = 1e-9;
 
@@ -443,6 +444,167 @@ export function getSubjectSemesterForecast(
     overrides ? { [subject.id]: overrides } : {}
   );
   return forecastMap[subject.id];
+}
+
+/**
+ * Exact "Safe Again" Recovery Date projection strictly in local/IST calendar dates.
+ * Walks forward day-by-day from tomorrow (or semesterStart if pre-semester) through semesterEnd,
+ * applying holidays, holidayRanges, dayOverrides, and real weighted class hours (2h Lab, 1h Lec/Tut).
+ */
+export function projectRecoveryDate({
+  subject,
+  currentAttended = 0,
+  currentHeld = 0,
+  targetPct = 75,
+  fromDate = getTodayLocal(),
+  semesterStart = '',
+  semesterEnd = '',
+  holidays = [],
+  holidayRanges = [],
+  dayOverrides = {},
+  timetable = {},
+  timeSlots = [],
+} = {}) {
+  if (!subject || !semesterEnd) return null;
+  const att0 = Math.max(0, Number(currentAttended) || 0);
+  const held0 = Math.max(0, Number(currentHeld) || 0);
+  const target = Number(targetPct) || 75;
+  if (held0 <= 0) return null;
+  const currentPct = (att0 / held0) * 100;
+  if (currentPct + 1e-9 >= target) return null;
+
+  const mergedHolidays = mergeHolidayLists(holidays, holidayRanges);
+  const tomorrow = addDays(fromDate, 1);
+  const scanStart = semesterStart && tomorrow < semesterStart ? semesterStart : tomorrow;
+  if (scanStart > semesterEnd) {
+    return {
+      recoverable: false,
+      recoveryDate: null,
+      maxAchievablePct: currentPct,
+      remainingClasses: 0,
+      remainingHours: 0,
+      label: `Max achievable: ${currentPct.toFixed(1)}% before ${formatPrettyDate(semesterEnd)}`,
+    };
+  }
+
+  const dates = eachDateInRange(scanStart, semesterEnd, 450);
+  const simState = {
+    profile: { semesterStart: semesterStart || scanStart, semesterEnd },
+    holidays: mergedHolidays,
+    dayOverrides: dayOverrides || {},
+    timetable: timetable || {},
+    timeSlots: timeSlots || [],
+  };
+
+  let simAtt = att0;
+  let simHeld = held0;
+  let classesNeeded = 0;
+  let hoursNeeded = 0;
+
+  for (let i = 0; i < dates.length; i += 1) {
+    const d = dates[i];
+    const info = getEffectiveDayInfo(d, simState);
+    if (!info.slots || info.slots.length === 0) continue;
+
+    for (let j = 0; j < info.slots.length; j += 1) {
+      const ttEntry = info.slots[j];
+      if (ttEntry.subjectId !== subject.id) continue;
+      const w = getEntryWeight(ttEntry, subject);
+      simAtt += w;
+      simHeld += w;
+      classesNeeded += 1;
+      hoursNeeded += w;
+      const pct = (simAtt / simHeld) * 100;
+      if (pct + 1e-9 >= target) {
+        return {
+          recoverable: true,
+          recoveryDate: d,
+          classesNeeded,
+          hoursNeeded,
+          projectedPct: pct,
+          label: `Safe by ${formatPrettyDate(d)} (attend next ${classesNeeded})`,
+        };
+      }
+    }
+  }
+
+  const maxAchievablePct = simHeld > 0 ? (simAtt / simHeld) * 100 : currentPct;
+  return {
+    recoverable: false,
+    recoveryDate: null,
+    maxAchievablePct,
+    remainingClasses: classesNeeded,
+    remainingHours: hoursNeeded,
+    label: `Max achievable: ${maxAchievablePct.toFixed(1)}% before ${formatPrettyDate(semesterEnd)}`,
+  };
+}
+
+/**
+ * Pure What-If row delta formatter supporting both active semester (held > 0 -> %)
+ * and pre-semester (held === 0 -> remaining semester skip budget) modes.
+ */
+export function formatWhatIfRowDelta({
+  stats = {},
+  action = null,
+  weight = 1,
+  targetPct = 75,
+  totalSimSkipsForSubject = null,
+} = {}) {
+  if (!action || (action !== 'skip' && action !== 'attend')) return null;
+  const w = Math.max(1, Number(weight) || 1);
+  const target = Number(targetPct ?? stats?.targetPct) || 75;
+  const held = Math.max(0, Number(stats?.total) || 0);
+  const attended = Math.max(0, Number(stats?.attended) || 0);
+
+  if (held > 0) {
+    const beforePct = Number(stats?.percentage ?? (attended / held) * 100);
+    const afterAtt = attended + (action === 'attend' ? w : 0);
+    const afterHeld = held + w;
+    const afterPct = (afterAtt / afterHeld) * 100;
+    const isDanger = afterPct + 1e-9 < target;
+    return {
+      mode: 'percent',
+      tone: isDanger ? 'danger' : 'safe',
+      beforePct,
+      afterPct,
+      label: `${Math.round(beforePct)}% → ${Math.round(afterPct)}%${isDanger ? ' ⚠' : ''}`,
+    };
+  }
+
+  const baseMaxSkipHours = Number(stats?.maxEndSemAbsencesHours);
+  const baseBudgetSessions = Number.isFinite(Number(stats?.endSemSkipsLeftSessions))
+    ? Number(stats.endSemSkipsLeftSessions)
+    : Number.isFinite(baseMaxSkipHours)
+    ? Math.floor(baseMaxSkipHours / w)
+    : 0;
+
+  if (action === 'skip') {
+    const totalSkipHours =
+      totalSimSkipsForSubject !== null && Number.isFinite(Number(totalSimSkipsForSubject))
+        ? Number(totalSimSkipsForSubject)
+        : w;
+    const prevBudget = baseBudgetSessions;
+    const afterBudgetHours = Number.isFinite(baseMaxSkipHours)
+      ? baseMaxSkipHours - totalSkipHours
+      : (baseBudgetSessions - 1) * w;
+    const afterBudgetSessions = Math.floor(afterBudgetHours / w);
+    const isDanger = afterBudgetHours < 0;
+    return {
+      mode: 'budget',
+      tone: isDanger ? 'danger' : totalSkipHours >= Math.max(1, baseMaxSkipHours - w) ? 'warn' : 'safe',
+      beforeBudget: prevBudget,
+      afterBudget: afterBudgetSessions,
+      label: isDanger
+        ? `Budget ${prevBudget} → ${afterBudgetSessions} ⚠`
+        : `Budget ${prevBudget} → ${afterBudgetSessions}`,
+    };
+  }
+
+  return {
+    mode: 'budget',
+    tone: 'safe',
+    label: `+${w}h banked`,
+  };
 }
 
 /**

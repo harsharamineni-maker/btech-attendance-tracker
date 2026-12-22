@@ -10,17 +10,20 @@ import {
   CheckCircle2,
   ShieldAlert,
   Palmtree,
+  Sparkles,
+  ArrowRight,
 } from 'lucide-react';
 import {
   formatLocalDate,
   formatMonthYear,
   formatPrettyDate,
   getHolidayForDate,
-  getTodayLocal,
+  getTodayIst,
   isWithinSemester,
   parseLocalDate,
 } from '../../utils/dateUtils';
 import {
+  findUpcomingBridgeDays,
   getEffectiveDayInfo,
   getMergedTimeRange,
   getSlotSpanCount,
@@ -28,6 +31,7 @@ import {
 import {
   getDayLogSummary,
   getEntryWeight,
+  projectRecoveryDate,
   STATUS_COLORS,
 } from '../../utils/attendanceMath';
 import StatusPillGroup from '../ui/StatusPill';
@@ -45,8 +49,9 @@ export default function CalendarHistory({
   onOpenExtraModalForDate,
   onToggleHoliday,
   onSetDayOverride = null,
+  onTestDateInWhatIf = null,
 }) {
-  const todayIso = getTodayLocal();
+  const todayIso = getTodayIst();
   const semStart = state.profile?.semesterStart || '';
   const semEnd = state.profile?.semesterEnd || '';
   const focusDateIso =
@@ -139,6 +144,27 @@ export default function CalendarHistory({
   const selectedHoliday = selectedDayInfo.holiday;
   const selectedOverride = selectedDayInfo.override;
 
+  const upcomingBridgeDays = useMemo(
+    () =>
+      findUpcomingBridgeDays({
+        fromDate: todayIso,
+        semesterStart: semStart,
+        semesterEnd: semEnd,
+        holidays: state.holidays || [],
+        dayOverrides: state.dayOverrides || {},
+        timetable: state.timetable || {},
+        timeSlots: state.timeSlots || [],
+        maxLookaheadDays: 60,
+      }),
+    [todayIso, semStart, semEnd, state.holidays, state.dayOverrides, state.timetable, state.timeSlots]
+  );
+
+  const bridgeByDate = useMemo(
+    () => Object.fromEntries(upcomingBridgeDays.map((b) => [b.date, b])),
+    [upcomingBridgeDays]
+  );
+  const selectedBridge = bridgeByDate[selectedDate] || null;
+
   const scheduledForSelected = useMemo(() => {
     if (!selectedDayInfo.slots || selectedDayInfo.slots.length === 0) return [];
     return [...selectedDayInfo.slots].sort(
@@ -161,7 +187,7 @@ export default function CalendarHistory({
     present: '#4F5D2F',
     mixed: '#C98A2E',
     absent: '#B8543B',
-    cancelled: '#8E9B6E',
+    cancelled: '#64748B',
   };
 
   const targetPct = Number(state.profile.targetPercentage) || 75;
@@ -247,6 +273,7 @@ export default function CalendarHistory({
               const isBoundary = cell.iso === semStart || cell.iso === semEnd;
               const holiday = getHolidayForDate(cell.iso, state.holidays || []);
               const dayOverride = state.dayOverrides?.[cell.iso] || null;
+              const bridge = bridgeByDate[cell.iso] || null;
               const hasSavedLogs = Boolean(summary);
 
               return (
@@ -254,9 +281,12 @@ export default function CalendarHistory({
                   key={cell.iso}
                   type="button"
                   data-tour={cell.iso === tourCalendarDayIso ? 'calendar-active-day' : undefined}
+                  data-bridge-date={bridge ? cell.iso : undefined}
                   onClick={() => setSelectedDate(cell.iso)}
                   title={
-                    dayOverride
+                    bridge
+                      ? `Bridge Day: Skip for a ${bridge.label}${bridge.holidayLabel ? ` (incl. ${bridge.holidayLabel})` : ''}`
+                      : dayOverride
                       ? `Working Day · Follows ${dayOverride.followDay} (${dayOverride.label})`
                       : holiday
                       ? holiday.category === 'exam_break'
@@ -275,6 +305,8 @@ export default function CalendarHistory({
                       ? 'bg-[#C98A2E]/12 text-[#7A5114] border-[#C98A2E]/45 hover:border-[#C98A2E]'
                       : dayOverride && inSemester
                       ? 'bg-[#B5741A]/10 text-[#1F2418] border-[#B5741A]/55 ring-1 ring-[#4F5D2F]/30 hover:border-[#4F5D2F]'
+                      : bridge
+                      ? 'bg-[#FF5A26]/[0.06] text-[#1F2418] border-[#FF5A26]/40 hover:border-[#FF5A26]'
                       : isBoundary
                       ? 'bg-[#4F5D2F]/14 text-[#1F2418] border-[#4F5D2F] ring-1 ring-[#4F5D2F]/35'
                       : isToday
@@ -284,6 +316,14 @@ export default function CalendarHistory({
                       : 'bg-[#F4EFE6]/65 text-[#1F2418] border-[#E4DAC7]/80 hover:border-[#8E9B6E]'
                   }`}
                 >
+                  {bridge && (
+                    <span
+                      aria-hidden="true"
+                      className={`absolute top-1 left-1 w-1.5 h-1.5 rotate-45 rounded-[1px] ${
+                        isSelected ? 'bg-[#FFD479]' : 'bg-[#FF5A26]'
+                      }`}
+                    />
+                  )}
                   {dayOverride && inSemester && (
                     <span
                       className={`absolute top-0.5 right-1 text-[8px] font-mono-num font-bold leading-none ${
@@ -303,12 +343,22 @@ export default function CalendarHistory({
                   ) : (
                     summary && (
                       <span
-                        className="w-2 h-2 rounded-full mt-1"
-                        style={{
-                          backgroundColor: isSelected
-                            ? '#FAF7F0'
-                            : dotColors[summary.dotType] || '#8E9B6E',
-                        }}
+                        className={`w-2 h-2 rounded-full mt-1 ${
+                          summary.dotType === 'cancelled'
+                            ? isSelected
+                              ? 'bg-transparent border-2 border-[#FAF7F0]'
+                              : 'bg-transparent border-2 border-[#64748B] dark:border-[#94A3B8]'
+                            : ''
+                        }`}
+                        style={
+                          summary.dotType === 'cancelled'
+                            ? undefined
+                            : {
+                                backgroundColor: isSelected
+                                  ? '#FAF7F0'
+                                  : dotColors[summary.dotType] || '#64748B',
+                              }
+                        }
                         title={`${summary.present}P · ${summary.absent}A · ${summary.cancelled}C`}
                       />
                     )
@@ -333,8 +383,12 @@ export default function CalendarHistory({
               Absent
             </span>
             <span className="inline-flex items-center gap-1.5">
-              <span className="w-2.5 h-2.5 rounded-full bg-[#8E9B6E]" />
+              <span className="w-2.5 h-2.5 rounded-full border-2 border-[#64748B] dark:border-[#94A3B8] bg-transparent" />
               Cancelled
+            </span>
+            <span className="inline-flex items-center gap-1.5">
+              <span className="w-2 h-2 rotate-45 rounded-[1px] bg-[#FF5A26]" />
+              Bridge Day
             </span>
             {semStart && semEnd && (
               <span className="inline-flex items-center gap-1.5 font-mono-num text-[10px] text-[#3A4620]">
@@ -345,12 +399,12 @@ export default function CalendarHistory({
           </div>
         </div>
 
-        {/* Selected Day Editor Panel */}
+        {/* Selected Day Editor Panel (tightened desktop fit so 4-5 classes stay visible without clipping) */}
         <div
           data-tour="calendar-day-inspector"
-          className="lg:col-span-5 editorial-card rounded-3xl p-5 sm:p-6 flex flex-col justify-between gap-4"
+          className="lg:col-span-5 editorial-card rounded-3xl p-4 sm:p-5 flex flex-col justify-between gap-3"
         >
-          <div className="space-y-4">
+          <div className="space-y-3">
             <div className="flex flex-wrap items-start justify-between gap-2">
               <div>
                 <p className="text-[11px] uppercase tracking-wider text-[#5C6152] font-semibold">
@@ -409,6 +463,34 @@ export default function CalendarHistory({
               </div>
             </div>
 
+            {selectedBridge && (
+              <div
+                data-testid="calendar-bridge-callout"
+                className="glass-liquid-inset px-3.5 py-2.5 rounded-2xl border border-[#FF5A26]/35 bg-[#FF5A26]/[0.07] flex flex-wrap items-center justify-between gap-2 text-xs"
+              >
+                <div className="flex items-start gap-2 min-w-0 flex-1">
+                  <Sparkles className="w-4 h-4 text-[#FF5A26] shrink-0 mt-0.5" />
+                  <p className="text-[#161A11] dark:text-[#F2ECE0] leading-snug">
+                    <strong>Bridge Day</strong> · Skip{' '}
+                    <span className="font-semibold">{formatPrettyDate(selectedBridge.date)}</span>{' '}
+                    for a <strong>{selectedBridge.label.toLowerCase()}</strong>
+                    {selectedBridge.holidayLabel ? ` (incl. ${selectedBridge.holidayLabel})` : ''}
+                  </p>
+                </div>
+                {onTestDateInWhatIf && (
+                  <button
+                    type="button"
+                    data-testid="bridge-test-whatif-btn"
+                    onClick={() => onTestDateInWhatIf(selectedBridge.date)}
+                    className="inline-flex items-center gap-1 px-3 py-1.5 rounded-full bg-[#FF5A26] text-white text-[11px] font-semibold hover:brightness-105 cursor-pointer shrink-0 whitespace-nowrap"
+                  >
+                    <span>Test in What-If</span>
+                    <ArrowRight className="w-3 h-3" />
+                  </button>
+                )}
+              </div>
+            )}
+
             {selectedOverride && (
               <div className="px-3.5 py-2.5 rounded-xl bg-[#4F5D2F]/10 border border-[#4F5D2F]/30 text-xs text-[#2E3B18]">
                 <strong>{selectedOverride.label || `Instruction Day (${selectedOverride.followDay})`}</strong> — scheduled slots follow your{' '}
@@ -453,7 +535,7 @@ export default function CalendarHistory({
                   : `No regular classes scheduled on ${selectedDayName}. Click “Add Extra” to log a makeup session on this date.`}
               </div>
             ) : (
-              <div className="space-y-2.5 max-h-[360px] overflow-y-auto pr-1">
+              <div className="space-y-2 max-h-[380px] lg:max-h-none xl:max-h-[560px] overflow-y-auto pr-1">
                 {scheduledForSelected.map((ttEntry) => {
                   const sub = subjectMap[ttEntry.subjectId];
                   if (!sub) return null;
@@ -466,7 +548,7 @@ export default function CalendarHistory({
                   return (
                     <div
                       key={ttEntry.id}
-                      className="p-3 rounded-2xl bg-[#F4EFE6]/80 border border-[#E4DAC7] space-y-2"
+                      className="p-2.5 rounded-2xl bg-[#F4EFE6]/80 border border-[#E4DAC7] space-y-1.5"
                     >
                       <div className="flex items-center justify-between gap-2">
                         <div>
@@ -613,6 +695,35 @@ export default function CalendarHistory({
                     </span>
                   </div>
                 </div>
+
+                {st?.total > 0 && pct !== null && pct + 1e-9 < targetPct && (() => {
+                  const rec = projectRecoveryDate({
+                    subject: sub,
+                    currentAttended: st.attended,
+                    currentHeld: st.total,
+                    targetPct,
+                    fromDate: todayIso,
+                    semesterStart: semStart,
+                    semesterEnd: semEnd,
+                    holidays: state.holidays || [],
+                    dayOverrides: state.dayOverrides || {},
+                    timetable: state.timetable || {},
+                    timeSlots: state.timeSlots || [],
+                  });
+                  if (!rec?.label) return null;
+                  return (
+                    <p
+                      data-testid="calendar-recovery-label"
+                      className={`text-[11px] font-mono-num ${
+                        rec.recoverable
+                          ? 'text-[#8E5B12] dark:text-[#E2A84B]'
+                          : 'text-[#8E3B27] dark:text-[#F09A8C]'
+                      }`}
+                    >
+                      {rec.label}
+                    </p>
+                  );
+                })()}
               </div>
             );
           })}

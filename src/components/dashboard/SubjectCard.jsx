@@ -12,6 +12,8 @@ function SubjectCard({
   stats,
   isFirstCard = false,
   isInspected = false,
+  isPreSemester = false,
+  recoveryInfo = null,
   hasUndoHistory = false,
   onInspect3D = null,
   onQuickLog,
@@ -34,10 +36,16 @@ function SubjectCard({
 
   const handleQuickAction = (e, status) => {
     e?.stopPropagation?.();
-    setFlashStatus(status);
+    if (!isPreSemester) {
+      setFlashStatus(status);
+      setTimeout(() => setFlashStatus(null), 500);
+    }
     onQuickLog(subject, status);
-    setTimeout(() => setFlashStatus(null), 500);
   };
+
+  const isMultiHourLab =
+    ['lab', 'practical'].includes(String(subject.type || '').toLowerCase()) &&
+    Number(subject.weight) > 1;
 
   let adviceText = '';
   let adviceTone = 'text-[#5C6152]';
@@ -76,7 +84,7 @@ function SubjectCard({
               {subject.code}
             </span>
             <ComponentTypeBadge type={subject.type} weight={subject.weight} />
-            <span>· {subject.weight}h</span>
+            {!isMultiHourLab && <span>· {subject.weight}h</span>}
           </div>
           <h3 className="font-display font-medium text-base sm:text-lg text-[#161A11] leading-snug line-clamp-2">
             {subject.name}
@@ -136,12 +144,19 @@ function SubjectCard({
           key={adviceText}
           initial={{ opacity: 0.7 }}
           animate={{ opacity: 1 }}
-          className={`rounded-2xl px-3 py-2 border text-xs font-medium flex items-start gap-2 ${statusMeta.badgeBg}`}
+          className={`rounded-2xl px-3 py-2 border text-xs font-medium flex flex-col gap-1 ${statusMeta.badgeBg}`}
         >
-          {stats.status === 'danger' && (
-            <ShieldAlert className="w-4 h-4 shrink-0 mt-0.5" />
+          <div className="flex items-start gap-2">
+            {stats.status === 'danger' && (
+              <ShieldAlert className="w-4 h-4 shrink-0 mt-0.5" />
+            )}
+            <span className={adviceTone}>{adviceText}</span>
+          </div>
+          {stats.status === 'danger' && recoveryInfo?.label && (
+            <span className="text-[11px] font-mono-num text-[#7A3522] dark:text-[#F09A8C] pl-6">
+              {recoveryInfo.label}
+            </span>
           )}
-          <span className={adviceTone}>{adviceText}</span>
         </motion.div>
       ) : (
         <p className="text-[11px] text-[#5C6152] px-0.5">
@@ -155,14 +170,19 @@ function SubjectCard({
           <div className="grid grid-cols-3 gap-2 text-center sm:text-left">
             <div className="min-w-0">
               <p className="text-[10px] uppercase tracking-wider text-[#5C6152]">Remaining</p>
-              <p className="font-mono-num text-[11px] font-semibold text-[#3A4620] truncate">
+              <p className="font-mono-num text-[11px] font-semibold text-[#3A4620] leading-tight whitespace-nowrap">
                 {stats.totalRemainingSessions}{' '}
                 {subject.type === 'Lab'
                   ? stats.totalRemainingSessions === 1
                     ? 'lab'
                     : 'labs'
                   : 'left'}
-                {subject.weight > 1 ? ` · ${stats.totalRemainingHours}h` : ''}
+                {subject.weight > 1 && (
+                  <span className="block sm:inline sm:ml-1 text-[10px] sm:text-[11px] opacity-85">
+                    <span className="hidden sm:inline">· </span>
+                    {stats.totalRemainingHours}h
+                  </span>
+                )}
               </p>
             </div>
             <div className="min-w-0">
@@ -276,10 +296,13 @@ function SubjectCard({
             onMouseLeave={() => mascotCtx?.setHoverAnticipation(null)}
             onClick={(e) => handleQuickAction(e, 'present')}
             className={`min-h-[40px] sm:min-h-0 inline-flex items-center justify-center gap-1 px-3.5 sm:px-2.5 py-1.5 sm:py-1 rounded-full text-xs font-semibold transition-all cursor-pointer ${
-              flashStatus === 'present'
+              isPreSemester
+                ? 'glass-liquid-pill pre-sem-guarded text-[#3F4F24]'
+                : flashStatus === 'present'
                 ? 'glass-jewel-olive'
                 : 'glass-liquid-pill text-[#3F4F24] hover:border-[#3F4F24]/55'
             }`}
+            title={isPreSemester ? 'Classes have not started yet — tap for What-If Simulator' : undefined}
           >
             <Check className="w-3.5 h-3.5 sm:w-3 sm:h-3" />
             <span>Present</span>
@@ -299,10 +322,13 @@ function SubjectCard({
             onMouseLeave={() => mascotCtx?.setHoverAnticipation(null)}
             onClick={(e) => handleQuickAction(e, 'absent')}
             className={`min-h-[40px] sm:min-h-0 inline-flex items-center justify-center gap-1 px-3.5 sm:px-2.5 py-1.5 sm:py-1 rounded-full text-xs font-semibold transition-all cursor-pointer ${
-              flashStatus === 'absent'
+              isPreSemester
+                ? 'glass-liquid-pill pre-sem-guarded text-[#AE422B]'
+                : flashStatus === 'absent'
                 ? 'glass-jewel-danger'
                 : 'glass-liquid-pill text-[#AE422B] hover:border-[#AE422B]/55'
             }`}
+            title={isPreSemester ? 'Classes have not started yet — tap for What-If Simulator' : undefined}
           >
             <X className="w-3.5 h-3.5 sm:w-3 sm:h-3" />
             <span>Absent</span>

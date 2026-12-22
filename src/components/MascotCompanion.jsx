@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { AnimatePresence, motion } from 'framer-motion';
 import {
@@ -60,6 +60,29 @@ function HeartBurstOverlay({ burstKey }) {
       ))}
     </div>
   );
+}
+
+const ORB_POS_KEY = 'bunkly_companion_orb_pos_v1';
+
+function readStoredOrbPos() {
+  try {
+    const raw = localStorage.getItem(ORB_POS_KEY);
+    if (!raw) return { side: 'right', topPct: 72 };
+    const parsed = JSON.parse(raw);
+    const side = parsed?.side === 'left' ? 'left' : 'right';
+    const topPct = Number.isFinite(parsed?.topPct)
+      ? Math.max(12, Math.min(86, parsed.topPct))
+      : 72;
+    return { side, topPct };
+  } catch {
+    return { side: 'right', topPct: 72 };
+  }
+}
+
+function clampOrbTopPx(topPx, vh, isMobile) {
+  const minTop = isMobile ? 76 : 82;
+  const maxTop = Math.max(minTop + 40, vh - (isMobile ? 148 : 88));
+  return Math.max(minTop, Math.min(maxTop, topPx));
 }
 
 export default function MascotCompanion() {
@@ -203,6 +226,113 @@ export default function MascotCompanion() {
   const hubCopy =
     currentMessage?.text || 'Ready to check today’s classes or sneak in a little chat?';
   const hubXpBadge = currentMessage?.xpBadge || null;
+
+  // Magnetic edge-docked & vertically draggable orb state (iOS AssistiveTouch style)
+  const [orbPos, setOrbPos] = useState(readStoredOrbPos);
+  const [dragState, setDragState] = useState(null); // null | { x, y }
+  const [orbHovered, setOrbHovered] = useState(false);
+  const [viewport, setViewport] = useState(() => ({
+    w: typeof window !== 'undefined' ? window.innerWidth : 1280,
+    h: typeof window !== 'undefined' ? window.innerHeight : 800,
+  }));
+  const orbDragRef = useRef({
+    active: false,
+    pointerId: null,
+    startX: 0,
+    startY: 0,
+    moved: false,
+    curX: 0,
+    curY: 0,
+  });
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return undefined;
+    const onResize = () => {
+      setViewport({ w: window.innerWidth, h: window.innerHeight });
+    };
+    window.addEventListener('resize', onResize, { passive: true });
+    return () => window.removeEventListener('resize', onResize);
+  }, []);
+
+  const isMobileVp = viewport.w < 768;
+  const orbSize = isMobileVp ? 56 : 64;
+  const edgeMargin = isMobileVp ? 4 : 8;
+  const restingTopPx = clampOrbTopPx(
+    (orbPos.topPct / 100) * viewport.h - orbSize / 2,
+    viewport.h,
+    isMobileVp
+  );
+  const isTucked = !dragState && !orbHovered && !activeBubble && !hubOpen;
+
+  const handleOrbPointerDown = useCallback((e) => {
+    if (e.button !== undefined && e.button !== 0) return;
+    const d = orbDragRef.current;
+    d.active = true;
+    d.pointerId = e.pointerId;
+    d.startX = e.clientX;
+    d.startY = e.clientY;
+    d.curX = e.clientX;
+    d.curY = e.clientY;
+    d.moved = false;
+    try {
+      e.currentTarget.setPointerCapture?.(e.pointerId);
+    } catch {
+      // Ignore synthetic events
+    }
+  }, []);
+
+  const handleOrbPointerMove = useCallback(
+    (e) => {
+      const d = orbDragRef.current;
+      if (!d.active || d.pointerId !== e.pointerId) return;
+      const dist = Math.hypot(e.clientX - d.startX, e.clientY - d.startY);
+      if (dist >= 6) d.moved = true;
+      if (!d.moved) return;
+      d.curX = e.clientX;
+      d.curY = e.clientY;
+      const clampedY = clampOrbTopPx(e.clientY - orbSize / 2, viewport.h, isMobileVp);
+      const clampedX = Math.max(8, Math.min(viewport.w - orbSize - 8, e.clientX - orbSize / 2));
+      setDragState({ x: clampedX, y: clampedY });
+    },
+    [orbSize, viewport.h, viewport.w, isMobileVp]
+  );
+
+  const handleOrbPointerUp = useCallback(
+    (e) => {
+      const d = orbDragRef.current;
+      if (!d.active || (e && d.pointerId !== null && d.pointerId !== e.pointerId)) return;
+      try {
+        e?.currentTarget?.releasePointerCapture?.(d.pointerId);
+      } catch {
+        // Ignore
+      }
+      const wasMoved = d.moved;
+      d.active = false;
+      d.pointerId = null;
+      d.moved = false;
+
+      if (wasMoved) {
+        const nextSide = d.curX < viewport.w / 2 ? 'left' : 'right';
+        const clampedTop = clampOrbTopPx(d.curY - orbSize / 2, viewport.h, isMobileVp);
+        const nextTopPct = Math.max(
+          10,
+          Math.min(88, ((clampedTop + orbSize / 2) / Math.max(1, viewport.h)) * 100)
+        );
+        const nextPos = { side: nextSide, topPct: Number(nextTopPct.toFixed(1)) };
+        setOrbPos(nextPos);
+        setDragState(null);
+        try {
+          localStorage.setItem(ORB_POS_KEY, JSON.stringify(nextPos));
+        } catch {
+          // Ignore storage failure
+        }
+      } else {
+        setDragState(null);
+        pokeMascot();
+      }
+    },
+    [viewport.w, viewport.h, orbSize, isMobileVp, pokeMascot]
+  );
   const replyChoices = Array.isArray(currentMessage?.replyChoices)
     ? currentMessage.replyChoices
     : [];
@@ -217,6 +347,23 @@ export default function MascotCompanion() {
       }`}
       aria-hidden={!isVisible}
     >
+      {/* Fullscreen subtle scrim behind open Companion Sheet so underlying cards recede cleanly */}
+      <AnimatePresence>
+        {isVisible && hubOpen && !mascotCtx.tourRevealCompanion && (
+          <motion.div
+            key="mascot_companion_scrim"
+            data-testid="companion-sheet-scrim"
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            transition={{ duration: 0.2 }}
+            onClick={() => setHubOpen(false)}
+            className="pointer-events-auto fixed inset-0 bg-black/[0.14] dark:bg-black/[0.26]"
+            aria-hidden="true"
+          />
+        )}
+      </AnimatePresence>
+
       {/* 1. Expandable Two-Way Companion Hub Card */}
       <AnimatePresence>
         {isVisible && hubOpen && (
@@ -229,7 +376,7 @@ export default function MascotCompanion() {
             animate={{ opacity: 1, y: 0, scale: 1 }}
             exit={{ opacity: 0, y: 10, scale: 0.95 }}
             transition={{ type: 'spring', stiffness: 360, damping: 24 }}
-            className="pointer-events-auto fixed right-3 md:right-6 bottom-[calc(9.6rem+env(safe-area-inset-bottom,0px))] md:bottom-[6.25rem] w-[min(350px,calc(100vw-24px))] max-h-[70dvh] overflow-y-auto glass-liquid-modal rounded-[24px] p-3.5 shadow-2xl space-y-3"
+            className="pointer-events-auto fixed right-3 md:right-6 bottom-[calc(9.6rem+env(safe-area-inset-bottom,0px))] md:bottom-[6.25rem] w-[min(350px,calc(100vw-24px))] max-h-[70dvh] overflow-y-auto overflow-x-hidden glass-slim-scroll lg-sheet liquid-glass-sheet rounded-[24px] p-3.5 shadow-2xl space-y-3"
           >
             {/* Header Strip: Bond Level, Animated XP Bar, Streak Flame, Close */}
             <div data-tour="mascot-bond-header" className="space-y-1.5">
@@ -469,7 +616,7 @@ export default function MascotCompanion() {
                     )}
                   </div>
                 ) : (
-                  <div className="space-y-2 max-h-[42dvh] overflow-y-auto pr-0.5">
+                  <div className="space-y-2 max-h-[42dvh] overflow-y-auto overflow-x-hidden glass-slim-scroll pr-0.5">
                     {episodes.map((ep) => {
                       const isUnlocked = bondInfo.level >= ep.unlockLevel;
                       const isCompleted = completedEpSet.has(ep.id);
@@ -928,23 +1075,58 @@ export default function MascotCompanion() {
         )}
       </AnimatePresence>
 
-      {/* 3. Compact Floating Medallion with Hover Micro-Whisper & Bond Progress Ring */}
+      {/* 3. Compact Magnetic Edge-Docked Orb with Hover Micro-Whisper & Bond Progress Ring */}
       {isVisible && !hubOpen && !activeBubble && hoverWhisper && (
         <div
           aria-live="polite"
-          className="pointer-events-none fixed right-3.5 md:right-6 bottom-[calc(9.5rem+env(safe-area-inset-bottom,0px))] md:bottom-[6.25rem] max-w-[200px] px-2.5 py-1 rounded-full glass-liquid-pill shadow-md text-[11px] font-medium text-[#161A11] whitespace-nowrap animate-mascot-breathe"
+          style={{
+            top: `${Math.max(76, restingTopPx - 36)}px`,
+            ...(orbPos.side === 'left' ? { left: 14 } : { right: 14 }),
+          }}
+          className="pointer-events-none fixed max-w-[200px] px-2.5 py-1 rounded-full glass-liquid-pill shadow-md text-[11px] font-medium text-[#161A11] whitespace-nowrap animate-mascot-breathe"
         >
           {hoverWhisper}
         </div>
       )}
 
+      {!hubOpen && (
       <button
         type="button"
         data-tour="mascot-medallion"
-        onClick={pokeMascot}
+        data-side={orbPos.side}
+        data-tucked={isTucked ? 'true' : 'false'}
+        data-dragging={dragState ? 'true' : 'false'}
+        onPointerDown={handleOrbPointerDown}
+        onPointerMove={handleOrbPointerMove}
+        onPointerUp={handleOrbPointerUp}
+        onPointerCancel={handleOrbPointerUp}
+        onMouseEnter={() => setOrbHovered(true)}
+        onMouseLeave={() => setOrbHovered(false)}
+        onKeyDown={(e) => {
+          if (e.key === 'Enter' || e.key === ' ') {
+            e.preventDefault();
+            pokeMascot();
+          }
+        }}
+        style={
+          dragState
+            ? {
+                left: `${dragState.x}px`,
+                top: `${dragState.y}px`,
+                right: 'auto',
+                bottom: 'auto',
+              }
+            : {
+                top: `${restingTopPx}px`,
+                ...(orbPos.side === 'left'
+                  ? { left: `${edgeMargin}px`, right: 'auto' }
+                  : { right: `${edgeMargin}px`, left: 'auto' }),
+                bottom: 'auto',
+              }
+        }
         aria-label={`Open Mascot Companion Hub (Level ${bondInfo.level} ${bondInfo.title})`}
-        title={`Lvl ${bondInfo.level} · ${bondInfo.title}`}
-        className={`fixed right-3.5 md:right-6 bottom-[calc(5.6rem+env(safe-area-inset-bottom,0px))] md:bottom-6 w-[56px] h-[56px] md:w-16 md:h-16 rounded-full glass-liquid-chrome glass-refract-chrome flex items-center justify-center cursor-pointer active:scale-[0.94] transition-transform ${
+        title={`Lvl ${bondInfo.level} · ${bondInfo.title} (Drag edge to move)`}
+        className={`companion-edge-orb fixed w-[56px] h-[56px] md:w-16 md:h-16 rounded-full glass-liquid-chrome glass-refract-chrome flex items-center justify-center cursor-grab active:cursor-grabbing touch-none ${
           isVisible ? 'pointer-events-auto' : 'pointer-events-none'
         }`}
       >
@@ -1006,6 +1188,7 @@ export default function MascotCompanion() {
           />
         ) : null}
       </button>
+      )}
     </div>,
     document.body
   );

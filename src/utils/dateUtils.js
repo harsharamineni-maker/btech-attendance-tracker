@@ -28,6 +28,29 @@ export function getTodayLocal() {
 }
 
 /**
+ * Return today's calendar date strictly in Asia/Kolkata (IST) as "YYYY-MM-DD".
+ */
+export function getTodayIst(date = new Date()) {
+  try {
+    const fmt = new Intl.DateTimeFormat('en-CA', {
+      timeZone: 'Asia/Kolkata',
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+    });
+    const out = fmt.format(date);
+    if (/^\d{4}-\d{2}-\d{2}$/.test(out)) return out;
+  } catch {
+    // Fallback below if Intl timeZone unavailable
+  }
+  const istMs = date.getTime() + 5.5 * 3600000;
+  const d = new Date(istMs);
+  return `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, '0')}-${String(
+    d.getUTCDate()
+  ).padStart(2, '0')}`;
+}
+
+/**
  * Iterate day-by-day from startIso to endIso (inclusive) using local dates.
  */
 export function eachDateInRange(startIso, endIso, maxDays = 450) {

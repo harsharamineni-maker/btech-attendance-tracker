@@ -327,6 +327,33 @@ export async function deletePushSubscriptionDoc(uid) {
   return { ok: res.ok || res.status === 404, status: res.status };
 }
 
+/**
+ * Soft-prune a dead/revoked push subscription (404 / 410):
+ * clears `subscription` (endpoint + keys) while keeping safe status metadata
+ * so AdminDashboard distinguishes "Revoked" from "Never Enabled".
+ */
+export async function revokePushSubscriptionDoc(uid, existingDoc = null) {
+  const base = existingDoc && typeof existingDoc === 'object' ? { ...existingDoc } : {};
+  delete base.id;
+  delete base.endpoint;
+  delete base.keys;
+  delete base.p256dh;
+  delete base.auth;
+  const revokedAt = new Date().toISOString();
+  const payload = {
+    ...base,
+    uid: String(uid || base.uid || '').trim(),
+    subscription: null,
+    enabled: false,
+    permissionState: 'revoked',
+    disabledReason: 'push_service_gone',
+    revokedAt,
+    updatedAt: Date.now(),
+  };
+  const writeRes = await setPushSubscriptionDoc(uid, payload);
+  return { ...writeRes, revokedAt, payload };
+}
+
 export async function listPushSubscriptionDocs() {
   const sa = parseServiceAccount();
   if (!sa) return { ok: false, reason: 'missing_service_account', docs: [] };

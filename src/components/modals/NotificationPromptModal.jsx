@@ -117,7 +117,7 @@ export default function NotificationPromptModal({
             onClick={() => {
               if (status !== 'subscribing') onDismiss?.();
             }}
-            className="fixed inset-0 bg-[#14190E]/40 dark:bg-black/60 backdrop-blur-[4px]"
+            className="fixed inset-0 glass-modal-scrim"
           />
 
           {/* Modal / Mobile Bottom Sheet */}

@@ -133,7 +133,7 @@ export default function NoticesDrawer({
               animate={{ opacity: 1, scale: 1, y: 0 }}
               exit={{ opacity: 0, scale: 0.96, y: 24 }}
               transition={{ type: 'spring', damping: 28, stiffness: 320 }}
-              className="relative z-10 w-full md:max-w-md max-h-[85dvh] md:max-h-none md:h-full glass-liquid-modal rounded-t-[28px] md:rounded-none md:rounded-l-[24px] flex flex-col overflow-hidden"
+              className="relative z-10 w-full md:max-w-md max-h-[85dvh] md:max-h-none md:h-full lg-sheet glass-liquid-modal rounded-t-[28px] md:rounded-none md:rounded-l-[24px] flex flex-col overflow-hidden"
               aria-label="Notification Center"
             >
             {/* Header */}

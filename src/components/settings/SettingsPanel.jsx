@@ -35,7 +35,10 @@ import {
 } from 'lucide-react';
 import { AnimatePresence, motion } from 'framer-motion';
 import WeeklyTimetableBuilder from '../timetable/WeeklyTimetableBuilder';
+import ModalPortal from '../ui/ModalPortal';
+import ProfileAvatar from '../ui/ProfileAvatar';
 import { useTheme } from '../../context/ThemeContext';
+import EclipseThemeToggle from '../ui/EclipseThemeToggle';
 import { useMascot } from '../../context/MascotContext';
 import { usePwaInstall } from '../../hooks/usePwaInstall';
 import { useOnlineStatus } from '../../hooks/useOnlineStatus';
@@ -108,6 +111,7 @@ export default function SettingsPanel({
   onOpenProfSync = null,
   onSaveEnrollmentNumber = null,
   onClearBaseline = null,
+  onTogglePreferMonogram = null,
 }) {
   const fileInputRef = useRef(null);
   const savedTimerRef = useRef(null);
@@ -569,21 +573,19 @@ export default function SettingsPanel({
           Student Profile
         </p>
 
-        <div className="glass-liquid-card rounded-2xl border border-black/[0.06] dark:border-white/[0.10] p-4 sm:p-5">
+        <div className="glass-liquid-card rounded-2xl border border-black/[0.06] dark:border-white/[0.10] overflow-hidden divide-y divide-black/[0.06] dark:divide-white/[0.08]">
+          <div className="p-4 sm:p-5">
           {!editingProfile ? (
             <div className="flex items-start sm:items-center justify-between gap-3">
               <div className="flex items-center gap-3.5 min-w-0 flex-1">
-                {user?.photoURL ? (
-                  <img
-                    src={user.photoURL}
-                    alt={displayStudentName}
-                    className="w-12 h-12 rounded-full object-cover ring-1 ring-black/10 dark:ring-white/15 shrink-0 select-none"
-                  />
-                ) : (
-                  <div className="w-12 h-12 rounded-full bg-[#3F4F24] dark:bg-[#556D2F] text-[#FAF7F0] text-sm font-semibold flex items-center justify-center shrink-0 select-none">
-                    {initials}
-                  </div>
-                )}
+                <ProfileAvatar
+                  photoURL={user?.photoURL || ''}
+                  name={displayStudentName}
+                  preferMonogram={Boolean(state.profile?.preferMonogram)}
+                  alt={displayStudentName}
+                  sizeClass="w-12 h-12"
+                  textClass="text-sm"
+                />
 
                 <div className="min-w-0 flex-1">
                   <div className="flex items-center gap-2 min-w-0">
@@ -713,6 +715,31 @@ export default function SettingsPanel({
               </div>
             </form>
           )}
+          </div>
+
+          {/* Use Bunkly glass monogram toggle (replaces Google's default blue initial PNG) */}
+          <div className="px-4 sm:px-5 py-3 flex items-center justify-between gap-3 bg-black/[0.015] dark:bg-white/[0.02]">
+            <div className="min-w-0">
+              <p className="text-xs font-medium text-[#161A11] dark:text-[#F2ECE0]">
+                Use Bunkly glass monogram
+              </p>
+              <p className="text-[11px] text-[#4A5042]/75 dark:text-[#A5AE98]/80">
+                Show the frosted moss monogram orb instead of your Google photo
+              </p>
+            </div>
+            <IosSwitch
+              checked={Boolean(state.profile?.preferMonogram)}
+              label="Use Bunkly glass monogram"
+              onChange={() => {
+                const next = !Boolean(state.profile?.preferMonogram);
+                if (onTogglePreferMonogram) {
+                  onTogglePreferMonogram(next);
+                } else {
+                  updateProfile({ preferMonogram: next });
+                }
+              }}
+            />
+          </div>
         </div>
       </section>
 
@@ -813,56 +840,70 @@ export default function SettingsPanel({
           data-tour="settings-mascot-card"
           className="glass-liquid-card rounded-2xl border border-black/[0.06] dark:border-white/[0.10] overflow-hidden divide-y divide-black/[0.06] dark:divide-white/[0.08]"
         >
-          {/* Row 1: Appearance */}
+          {/* Row 1: Appearance (Full-size Solar-Eclipse Toggle + Light/Dark/System) */}
           {themeCtx && (
-            <div className="min-h-[54px] px-4 py-3 flex items-center justify-between gap-2.5">
-              <div className="flex items-center gap-2.5 min-w-0">
-                <span className="w-7 h-7 rounded-lg bg-[#3F4F24]/10 dark:bg-[#8FB359]/16 text-[#3F4F24] dark:text-[#9AC062] flex items-center justify-center shrink-0">
-                  {themeCtx.isDark ? (
-                    <Moon className="w-3.5 h-3.5" />
-                  ) : (
-                    <Sun className="w-3.5 h-3.5" />
-                  )}
-                </span>
-                <span className="text-sm font-medium text-[#161A11] dark:text-[#F2ECE0] truncate">
-                  Appearance
-                </span>
+            <div className="px-4 py-3.5 space-y-3">
+              <div className="flex items-center justify-between gap-3">
+                <div className="flex items-center gap-2.5 min-w-0">
+                  <span className="w-7 h-7 rounded-lg bg-[#3F4F24]/10 dark:bg-[#8FB359]/16 text-[#3F4F24] dark:text-[#9AC062] flex items-center justify-center shrink-0">
+                    {themeCtx.isDark ? (
+                      <Moon className="w-3.5 h-3.5" />
+                    ) : (
+                      <Sun className="w-3.5 h-3.5" />
+                    )}
+                  </span>
+                  <div className="min-w-0">
+                    <span className="block text-sm font-medium text-[#161A11] dark:text-[#F2ECE0] truncate">
+                      Appearance
+                    </span>
+                    <span className="block text-[11px] text-[#4A5042]/80 dark:text-[#A5AE98]/85 truncate">
+                      {themeCtx.isDark ? 'Dark Moss' : 'Warm Beige'} · Tap to eclipse
+                    </span>
+                  </div>
+                </div>
+
+                <EclipseThemeToggle
+                  size="large"
+                  isDark={themeCtx.isDark}
+                  onToggle={(nextResolved) => {
+                    const prevResolved = themeCtx.resolvedTheme;
+                    themeCtx.setThemeMode(nextResolved);
+                    if (nextResolved !== prevResolved) {
+                      mascotCtx?.notifyThemeChange?.(nextResolved);
+                    }
+                  }}
+                />
               </div>
 
-              <div className="inline-flex items-center rounded-full bg-black/[0.045] dark:bg-white/[0.08] p-0.5 shrink-0">
-                {[
-                  { id: 'light', label: 'Light' },
-                  { id: 'dark', label: 'Dark' },
-                  { id: 'system', label: 'System' },
-                ].map((opt) => {
-                  const active = themeCtx.themeMode === opt.id;
-                  return (
-                    <button
-                      key={opt.id}
-                      type="button"
-                      onClick={() => {
-                        const prevResolved = themeCtx.resolvedTheme;
-                        themeCtx.setThemeMode(opt.id);
-                        const nextResolved =
-                          opt.id === 'system'
-                            ? window.matchMedia?.('(prefers-color-scheme: dark)').matches
-                              ? 'dark'
-                              : 'light'
-                            : opt.id;
-                        if (nextResolved !== prevResolved) {
-                          mascotCtx?.notifyThemeChange?.(nextResolved);
-                        }
-                      }}
-                      className={`px-2 sm:px-2.5 py-1 min-h-[30px] rounded-full text-xs font-medium transition-all cursor-pointer ${
-                        active
-                          ? 'bg-white dark:bg-[#3F4F24] text-[#161A11] dark:text-[#F2ECE0] shadow-xs'
-                          : 'text-[#4A5042] dark:text-[#A5AE98] hover:text-[#161A11] dark:hover:text-[#F2ECE0]'
-                      }`}
-                    >
-                      {opt.label}
-                    </button>
-                  );
-                })}
+              <div className="flex items-center justify-between gap-2 pt-1 border-t border-black/[0.05] dark:border-white/[0.06]">
+                <div className="min-w-0">
+                  <span className="block text-xs font-medium text-[#161A11] dark:text-[#F2ECE0]">
+                    Match device theme
+                  </span>
+                  <span className="block text-[11px] text-[#4A5042]/75 dark:text-[#A5AE98]/80">
+                    {themeCtx.themeMode === 'system'
+                      ? 'Following system appearance automatically'
+                      : 'Using your manual Light / Dark choice'}
+                  </span>
+                </div>
+                <IosSwitch
+                  checked={themeCtx.themeMode === 'system'}
+                  label="Match device theme"
+                  onChange={() => {
+                    const prevResolved = themeCtx.resolvedTheme;
+                    if (themeCtx.themeMode === 'system') {
+                      themeCtx.setThemeMode(themeCtx.isDark ? 'dark' : 'light');
+                    } else {
+                      themeCtx.setThemeMode('system');
+                      const nextResolved = window.matchMedia?.('(prefers-color-scheme: dark)').matches
+                        ? 'dark'
+                        : 'light';
+                      if (nextResolved !== prevResolved) {
+                        mascotCtx?.notifyThemeChange?.(nextResolved);
+                      }
+                    }
+                  }}
+                />
               </div>
             </div>
           )}
@@ -881,7 +922,7 @@ export default function SettingsPanel({
                 </span>
               </div>
 
-              <div className="inline-flex items-center rounded-full bg-black/[0.045] dark:bg-white/[0.08] p-0.5 shrink-0">
+              <div className="relative inline-flex items-center rounded-full bg-black/[0.05] dark:bg-white/[0.08] border border-white/60 dark:border-white/12 p-0.5 shrink-0">
                 {[
                   { id: 'girl', label: 'Her' },
                   { id: 'boy', label: 'Him' },
@@ -897,13 +938,20 @@ export default function SettingsPanel({
                           welcomeBubble: true,
                         })
                       }
-                      className={`px-3.5 py-1 min-h-[30px] rounded-full text-xs font-medium transition-all cursor-pointer ${
+                      className={`relative z-10 px-3.5 py-1 min-h-[30px] rounded-full text-xs font-medium transition-colors cursor-pointer ${
                         active
-                          ? 'bg-white dark:bg-[#3F4F24] text-[#161A11] dark:text-[#F2ECE0] shadow-xs'
+                          ? 'text-[#14190E] dark:text-[#F8F4EC] font-semibold'
                           : 'text-[#4A5042] dark:text-[#A5AE98] hover:text-[#161A11] dark:hover:text-[#F2ECE0]'
                       }`}
                     >
-                      {opt.label}
+                      {active && (
+                        <motion.span
+                          layoutId="settings-companion-pill"
+                          transition={{ type: 'spring', stiffness: 420, damping: 28, mass: 0.8 }}
+                          className="dock-lens-indicator absolute inset-0 rounded-full -z-10"
+                        />
+                      )}
+                      <span>{opt.label}</span>
                     </button>
                   );
                 })}
@@ -958,7 +1006,11 @@ export default function SettingsPanel({
                   Enable Daily Notifications
                 </p>
                 <p className="text-[11px] text-[#4A5042]/75 dark:text-[#A5AE98]/80 truncate">
-                  {isIosNonStandalone()
+                  {typeof window !== 'undefined' &&
+                  'Notification' in window &&
+                  Notification.permission === 'denied'
+                    ? 'Blocked in browser / phone settings'
+                    : isIosNonStandalone()
                     ? 'Add to Home Screen on iPhone first'
                     : state.notifications.enabled
                     ? `${state.notifications.frequency === '3x' ? '3x' : '2x'} / day · ${
@@ -969,11 +1021,27 @@ export default function SettingsPanel({
               </div>
             </div>
             <IosSwitch
-              checked={Boolean(state.notifications.enabled)}
+              checked={
+                Boolean(state.notifications.enabled) &&
+                !(
+                  typeof window !== 'undefined' &&
+                  'Notification' in window &&
+                  Notification.permission === 'denied'
+                )
+              }
               label="Enable Daily Notifications"
               onChange={handleToggleNotifications}
             />
           </div>
+
+          {/* Browser / Phone Permission Blocked Banner */}
+          {typeof window !== 'undefined' &&
+            'Notification' in window &&
+            Notification.permission === 'denied' && (
+              <div className="px-4 py-2.5 bg-[#AE422B]/12 dark:bg-[#E26D56]/16 text-[11px] font-medium text-[#872E1B] dark:text-[#F8B4A6]">
+                Notifications are blocked in your browser or phone settings. Open Site Settings → Notifications → Allow for Bunkly, then reload.
+              </div>
+            )}
 
           {/* Zero-Spam Holiday Silence Reassurance */}
           <div className="px-4 py-2 text-[11px] text-[#4A5042]/80 dark:text-[#A5AE98]/85 bg-black/[0.015] dark:bg-white/[0.02]">
@@ -1466,9 +1534,9 @@ export default function SettingsPanel({
         </div>
       </section>
 
-      {/* PORTAL MODALS */}
-      {typeof document !== 'undefined' &&
-        createPortal(
+      {/* PORTAL MODALS (always above sticky navbar with reference-counted body scroll lock) */}
+      {anyModalOpen && (
+        <ModalPortal lockScroll>
           <AnimatePresence>
             {/* 1. VNIT S2027 Branch & Batch Switcher Modal */}
             {vnitModalOpen && (
@@ -1477,7 +1545,7 @@ export default function SettingsPanel({
                 initial={{ opacity: 0 }}
                 animate={{ opacity: 1 }}
                 exit={{ opacity: 0 }}
-                className="fixed inset-0 z-[105] flex items-end sm:items-center justify-center p-3 sm:p-4 glass-modal-scrim"
+                className="fixed inset-0 z-[100] flex items-end sm:items-center justify-center p-3 sm:p-4 glass-modal-scrim"
                 onClick={() => setVnitModalOpen(false)}
               >
                 <motion.div
@@ -1485,7 +1553,7 @@ export default function SettingsPanel({
                   animate={{ opacity: 1, y: 0, scale: 1 }}
                   exit={{ opacity: 0, y: 14, scale: 0.97 }}
                   onClick={(e) => e.stopPropagation()}
-                  className="w-full max-w-md glass-liquid-modal rounded-3xl p-5 sm:p-6 space-y-4"
+                  className="relative z-[110] w-full max-w-md glass-liquid-modal rounded-3xl p-5 sm:p-6 space-y-4"
                 >
                   <div className="flex items-start justify-between gap-3">
                     <div>
@@ -1591,7 +1659,7 @@ export default function SettingsPanel({
                 initial={{ opacity: 0 }}
                 animate={{ opacity: 1 }}
                 exit={{ opacity: 0 }}
-                className="fixed inset-0 z-[105] flex items-end sm:items-center justify-center p-2 sm:p-4 glass-modal-scrim"
+                className="fixed inset-0 z-[100] flex items-end sm:items-center justify-center p-2 sm:p-4 glass-modal-scrim"
                 onClick={() => setShowScheduleEditorModal(false)}
               >
                 <motion.div
@@ -1599,9 +1667,9 @@ export default function SettingsPanel({
                   animate={{ opacity: 1, y: 0, scale: 1 }}
                   exit={{ opacity: 0, y: 14, scale: 0.98 }}
                   onClick={(e) => e.stopPropagation()}
-                  className="w-full max-w-4xl max-h-[88dvh] overflow-y-auto glass-liquid-modal rounded-3xl p-4 sm:p-6 space-y-6"
+                  className="relative z-[110] w-full max-w-4xl max-h-[88dvh] flex flex-col overflow-hidden glass-liquid-modal rounded-3xl"
                 >
-                  <div className="flex items-center justify-between gap-3 sticky top-0 z-10 pb-2 border-b border-black/[0.06] dark:border-white/[0.08]">
+                  <div className="modal-sticky-header shrink-0 px-4 sm:px-6 pt-4 sm:pt-5 pb-3.5 flex items-center justify-between gap-3">
                     <div>
                       <h3 className="font-display text-lg sm:text-xl font-medium text-[#161A11] dark:text-[#F2ECE0]">
                         Timetable, Courses &amp; 75% Rules
@@ -1619,6 +1687,8 @@ export default function SettingsPanel({
                       <X className="w-4 h-4" />
                     </button>
                   </div>
+
+                  <div className="modal-scroll-body flex-1 overflow-y-auto px-4 sm:px-6 pt-4 pb-6 space-y-6">
 
                   {/* Semester Bounds & 75% Rules */}
                   <div className="space-y-3">
@@ -2035,6 +2105,7 @@ export default function SettingsPanel({
                       }}
                     />
                   </div>
+                  </div>
                 </motion.div>
               </motion.div>
             )}
@@ -2046,7 +2117,7 @@ export default function SettingsPanel({
                 initial={{ opacity: 0 }}
                 animate={{ opacity: 1 }}
                 exit={{ opacity: 0 }}
-                className="fixed inset-0 z-[105] flex items-end sm:items-center justify-center p-3 sm:p-4 glass-modal-scrim"
+                className="fixed inset-0 z-[100] flex items-end sm:items-center justify-center p-3 sm:p-4 glass-modal-scrim"
                 onClick={() => setShowIosInstallSheet(false)}
               >
                 <motion.div
@@ -2054,7 +2125,7 @@ export default function SettingsPanel({
                   animate={{ opacity: 1, y: 0, scale: 1 }}
                   exit={{ opacity: 0, y: 14, scale: 0.97 }}
                   onClick={(e) => e.stopPropagation()}
-                  className="w-full max-w-sm glass-liquid-modal rounded-3xl p-5 space-y-3 text-center"
+                  className="relative z-[110] w-full max-w-sm glass-liquid-modal rounded-3xl p-5 space-y-3 text-center"
                 >
                   <div className="w-11 h-11 rounded-2xl bg-[#3F4F24]/12 dark:bg-[#8FB359]/18 text-[#3F4F24] dark:text-[#9AC062] mx-auto flex items-center justify-center">
                     <Smartphone className="w-5 h-5" />
@@ -2150,9 +2221,9 @@ export default function SettingsPanel({
                 />
               </Suspense>
             )}
-          </AnimatePresence>,
-          document.body
-        )}
+          </AnimatePresence>
+        </ModalPortal>
+      )}
     </div>
   );
 }
