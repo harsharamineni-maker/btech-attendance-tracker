@@ -3333,10 +3333,10 @@ export default function App() {
             {activeTab === 'dashboard' && (
               <motion.div
                 key="tab_dashboard"
-                initial={{ opacity: 0, y: 8 }}
+                initial={{ opacity: 0, y: 4 }}
                 animate={{ opacity: 1, y: 0 }}
-                exit={{ opacity: 0, y: -6 }}
-                transition={{ duration: 0.2 }}
+                exit={{ opacity: 0, y: -3 }}
+                transition={{ duration: 0.16, ease: [0.22, 1, 0.36, 1] }}
               >
                 <DashboardView
                   state={state}
@@ -3366,10 +3366,10 @@ export default function App() {
             {activeTab === 'simulator' && (
               <motion.div
                 key="tab_simulator"
-                initial={{ opacity: 0, y: 8 }}
+                initial={{ opacity: 0, y: 4 }}
                 animate={{ opacity: 1, y: 0 }}
-                exit={{ opacity: 0, y: -6 }}
-                transition={{ duration: 0.2 }}
+                exit={{ opacity: 0, y: -3 }}
+                transition={{ duration: 0.16, ease: [0.22, 1, 0.36, 1] }}
               >
                 <WhatIfSimulator
                   state={state}
@@ -3383,10 +3383,10 @@ export default function App() {
             {activeTab === 'calendar' && (
               <motion.div
                 key="tab_calendar"
-                initial={{ opacity: 0, y: 8 }}
+                initial={{ opacity: 0, y: 4 }}
                 animate={{ opacity: 1, y: 0 }}
-                exit={{ opacity: 0, y: -6 }}
-                transition={{ duration: 0.2 }}
+                exit={{ opacity: 0, y: -3 }}
+                transition={{ duration: 0.16, ease: [0.22, 1, 0.36, 1] }}
               >
                 <CalendarHistory
                   state={state}
@@ -3406,10 +3406,10 @@ export default function App() {
             {activeTab === 'settings' && (
               <motion.div
                 key="tab_settings"
-                initial={{ opacity: 0, y: 8 }}
+                initial={{ opacity: 0, y: 4 }}
                 animate={{ opacity: 1, y: 0 }}
-                exit={{ opacity: 0, y: -6 }}
-                transition={{ duration: 0.2 }}
+                exit={{ opacity: 0, y: -3 }}
+                transition={{ duration: 0.16, ease: [0.22, 1, 0.36, 1] }}
               >
                 <SettingsPanel
                   state={state}
@@ -3458,10 +3458,10 @@ export default function App() {
             {activeTab === 'admin' && isAdmin && (
               <motion.div
                 key="tab_admin"
-                initial={{ opacity: 0, y: 8 }}
+                initial={{ opacity: 0, y: 4 }}
                 animate={{ opacity: 1, y: 0 }}
-                exit={{ opacity: 0, y: -6 }}
-                transition={{ duration: 0.2 }}
+                exit={{ opacity: 0, y: -3 }}
+                transition={{ duration: 0.16, ease: [0.22, 1, 0.36, 1] }}
               >
                 <AdminDashboard
                   user={user}

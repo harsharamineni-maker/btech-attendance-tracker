@@ -11,6 +11,11 @@ import {
   RefreshCw,
   Archive,
   X,
+  LayoutGrid,
+  List,
+  Check,
+  Compass,
+  History,
 } from 'lucide-react';
 import AttendanceOrbCanvas from '../three/AttendanceOrbCanvas';
 import SubjectCard from './SubjectCard';
@@ -18,6 +23,11 @@ import LiveClassBeacon from './LiveClassBeacon';
 import AlertsBanner from './AlertsBanner';
 import StatusPillGroup from '../ui/StatusPill';
 import ComponentTypeBadge from '../ui/ComponentTypeBadge';
+import {
+  AttendanceSkyline,
+  HardwareSwitchGroup,
+  VernierGauge,
+} from '../ui/Instruments';
 import { useMascot } from '../../context/MascotContext';
 import { getMascotSrc } from '../../data/mascotBondData';
 import { stripTrailingTypeSuffix } from '../../utils/formatters';
@@ -59,6 +69,7 @@ export default function DashboardView({
 }) {
   const [inspectedSubjectId, setInspectedSubjectId] = useState(null);
   const [courseFilter, setCourseFilter] = useState('All');
+  const [courseViewMode, setCourseViewMode] = useState('cards'); // 'cards' | 'runway'
   const [briefExpandedMobile, setBriefExpandedMobile] = useState(false);
   const [comebackDismissed, setComebackDismissed] = useState(false);
   const orbSectionRef = useRef(null);
@@ -501,15 +512,16 @@ export default function DashboardView({
           </div>
         )}
 
-      {/* Hero Row: 8-col Horological Astrolabe + Editorial Ledger | 4-col Semester Brief / Critical Subject */}
+      {/* Hero Row: 8-col Horological Astrolabe + Editorial Ledger | 4-col Integrated Telemetry Deck */}
       <div ref={orbSectionRef} className="grid grid-cols-1 lg:grid-cols-12 gap-4 sm:gap-5">
         <motion.div
           initial={{ opacity: 0, y: 12 }}
           animate={{ opacity: 1, y: 0 }}
           transition={{ duration: 0.28, ease: [0.22, 1, 0.36, 1] }}
-          className="lg:col-span-8 hero-obsidian-stage rounded-[24px] p-4 sm:p-6 flex flex-col justify-between gap-4"
+          className="lg:col-span-8 hero-obsidian-stage rounded-[24px] p-4 sm:p-6 flex flex-col justify-between gap-4 overflow-hidden"
         >
-          <div className="flex flex-col sm:flex-row items-center gap-5">
+          <span className="instrument-reticle" aria-hidden="true" />
+          <div className="relative z-10 flex flex-col sm:flex-row items-center gap-5">
             <div data-tour="astrolabe-hero" className="w-full sm:w-[56%] shrink-0">
               <AttendanceOrbCanvas
                 percentage={orbPercentage}
@@ -629,19 +641,28 @@ export default function DashboardView({
           </div>
         </motion.div>
 
-        {/* Right Rail (4 cols desktop): Semester Brief (T === 0) OR Most Critical Subject Spotlight */}
+        {/* Right Rail (4 cols desktop): Integrated Telemetry Deck (Skyline + Brief/Critical) */}
         <motion.div
           initial={{ opacity: 0, y: 12 }}
           animate={{ opacity: 1, y: 0 }}
           transition={{ delay: 0.06 }}
-          className={`lg:col-span-4 glass-liquid-card rounded-[22px] p-4 sm:p-5 flex flex-col gap-3.5 ${
-            lowest ? 'justify-between' : 'justify-start'
-          }`}
+          className="lg:col-span-4 glass-liquid-card rounded-[22px] p-4 sm:p-5 flex flex-col justify-between gap-3.5"
         >
+          {state.subjects.length > 0 && (
+            <AttendanceSkyline
+              subjects={state.subjects}
+              subjectStatsMap={subjectSummary.subjectStatsMap}
+              targetPct={targetPct}
+              selectedSubjectId={inspectedSubjectId}
+              onSelectSubject={handleInspectSubject}
+              preSemester={subjectSummary.trackedCount === 0}
+            />
+          )}
+
           {lowest ? (
-            <>
+            <div className="flex flex-col gap-2.5 pt-1">
               <div className="flex items-center justify-between gap-2">
-                <span className="text-xs text-[#4A5042] font-medium">
+                <span className="text-xs text-[#4A5042] dark:text-[#A5AE98] font-medium">
                   Most critical subject
                 </span>
                 <span
@@ -652,74 +673,65 @@ export default function DashboardView({
                 </span>
               </div>
 
-              <div className="space-y-3 my-auto">
-                <div className="flex items-baseline justify-between gap-2">
-                  <div className="min-w-0">
-                    <span className="font-mono-num text-[11px] font-semibold text-[#3F4F24]">
-                      {lowest.subject.code}
-                    </span>
-                    <h3 className="font-display font-medium text-lg text-[#161A11] truncate mt-0.5">
-                      {stripTrailingTypeSuffix(lowest.subject.name)}
-                    </h3>
-                  </div>
-                  <span
-                    className="text-3xl font-semibold tracking-tight shrink-0 tabular-nums"
-                    style={{ color: STATUS_COLORS[lowest.stats.status]?.hex }}
-                  >
-                    {lowest.stats.percentage.toFixed(1)}%
+              <div className="flex items-baseline justify-between gap-2">
+                <div className="min-w-0">
+                  <span className="font-mono-num text-[11px] font-semibold text-[#3F4F24] dark:text-[#A8D16D]">
+                    {lowest.subject.code}
                   </span>
+                  <h3 className="font-display font-medium text-base text-[#161A11] dark:text-[#FAF7F0] truncate mt-0.5">
+                    {stripTrailingTypeSuffix(lowest.subject.name)}
+                  </h3>
                 </div>
-
-                {/* Progress bar with crisp 75% hairline tick */}
-                <div className="relative h-2 w-full rounded-full bg-[#161A11]/8 overflow-hidden">
-                  <div
-                    className="h-full rounded-full transition-[width,background-color] duration-300"
-                    style={{
-                      width: `${Math.min(100, Math.max(0, lowest.stats.percentage))}%`,
-                      backgroundColor: STATUS_COLORS[lowest.stats.status]?.barColor,
-                    }}
-                  />
-                  <div
-                    className="absolute top-0 bottom-0 w-px bg-[#161A11]/55"
-                    style={{ left: `${targetPct}%` }}
-                  />
-                </div>
-
-                <p className="text-xs text-[#4A5042]">
-                  {lowest.stats.percentage + 1e-9 < targetPct
-                    ? `Attend the next ${lowest.stats.mustAttendSessions} ${
-                        lowest.subject.type === 'Lab' ? 'lab' : 'class'
-                      }${lowest.stats.mustAttendSessions > 1 ? 'es' : ''} in a row to reach ${targetPct}%.`
-                    : lowest.stats.safeSkipsSessions === 0
-                    ? 'Right on the margin — don’t skip the next session.'
-                    : `Buffer of ${lowest.stats.safeSkipsSessions} safe skip${
-                        lowest.stats.safeSkipsSessions > 1 ? 's' : ''
-                      } remaining.`}
-                </p>
+                <span
+                  className="font-display text-2xl font-medium tracking-[-0.03em] shrink-0 tabular-nums"
+                  style={{ color: STATUS_COLORS[lowest.stats.status]?.hex }}
+                >
+                  {lowest.stats.percentage.toFixed(1)}%
+                </span>
               </div>
 
-              <div className="pt-2.5 border-t border-[#161A11]/8 dark:border-white/[0.08] flex items-center justify-between text-[11px] text-[#4A5042]">
+              <VernierGauge
+                value={lowest.stats.percentage}
+                targetPct={targetPct}
+                status={lowest.stats.status}
+                size="sm"
+                label={`${lowest.subject.code} critical subject ${lowest.stats.percentage.toFixed(1)}%`}
+              />
+
+              <p className="text-[11.5px] text-[#4A5042] dark:text-[#A5AE98] leading-snug">
+                {lowest.stats.percentage + 1e-9 < targetPct
+                  ? `Attend the next ${lowest.stats.mustAttendSessions} ${
+                      lowest.subject.type === 'Lab' ? 'lab' : 'class'
+                    }${lowest.stats.mustAttendSessions > 1 ? 'es' : ''} in a row to reach ${targetPct}%.`
+                  : lowest.stats.safeSkipsSessions === 0
+                  ? 'Right on the margin — don’t skip the next session.'
+                  : `Buffer of ${lowest.stats.safeSkipsSessions} safe skip${
+                      lowest.stats.safeSkipsSessions > 1 ? 's' : ''
+                    } remaining.`}
+              </p>
+
+              <div className="pt-2 border-t border-[#161A11]/8 dark:border-white/[0.08] flex items-center justify-between text-[11px] text-[#4A5042] dark:text-[#A5AE98]">
                 <span>Tracked courses</span>
-                <span className="tabular-nums font-medium text-[#161A11]">
+                <span className="tabular-nums font-medium text-[#161A11] dark:text-[#FAF7F0]">
                   {subjectSummary.trackedCount} / {state.subjects.length}
                 </span>
               </div>
-            </>
+            </div>
           ) : (
-            <>
+            <div className="space-y-3">
               <div className="flex items-center justify-between gap-2">
-                <span className="text-xs text-[#4A5042] font-medium">
+                <span className="text-xs text-[#4A5042] dark:text-[#A5AE98] font-medium">
                   Semester brief
                 </span>
                 <div className="flex items-center gap-2">
-                  <span className="text-[11px] font-medium text-[#3F4F24]">
+                  <span className="text-[11px] font-medium text-[#3F4F24] dark:text-[#A8D16D]">
                     Pre-Semester
                   </span>
                   {state.subjects.length > 0 && (
                     <button
                       type="button"
                       onClick={() => setBriefExpandedMobile((v) => !v)}
-                      className="md:hidden glass-liquid-pill inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[10px] font-semibold text-[#3F4F24] cursor-pointer"
+                      className="md:hidden glass-liquid-pill inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[10px] font-semibold text-[#3F4F24] dark:text-[#A8D16D] cursor-pointer"
                     >
                       <span>{briefExpandedMobile ? 'Less' : 'Details'}</span>
                       <ChevronDown
@@ -734,7 +746,7 @@ export default function DashboardView({
 
               {state.subjects.length > 0 ? (
                 <div className="divide-y divide-[#161A11]/[0.07] dark:divide-white/[0.07]">
-                  <div className="grid grid-cols-2 gap-3 pb-3">
+                  <div className="grid grid-cols-2 gap-3 pb-2.5">
                     <div>
                       <p className="text-[11px] text-[#4A5042] dark:text-[#A5AE98]">
                         Course breakdown
@@ -762,35 +774,35 @@ export default function DashboardView({
                   <div
                     className={`${
                       briefExpandedMobile ? 'block' : 'hidden'
-                    } md:block pt-3 text-[11px] text-[#161A11] dark:text-[#F2ECE0] leading-relaxed`}
+                    } md:block pt-2.5 text-[11px] text-[#161A11] dark:text-[#F2ECE0] leading-relaxed`}
                   >
                     <span className="font-medium text-[#8E5B12] dark:text-[#E2A84B]">Margin watch: </span>
                     {readiness.firstLabSub ? (
-                      <span className="text-[#4A5042]">
+                      <span className="text-[#4A5042] dark:text-[#A5AE98]">
                         Labs ({readiness.firstLabSub.code}) carry{' '}
-                        <strong className="text-[#161A11]">{readiness.firstLabSub.weight || 2}× weight</strong> — missing 1 lab equals{' '}
+                        <strong className="text-[#161A11] dark:text-[#FAF7F0]">{readiness.firstLabSub.weight || 2}× weight</strong> — missing 1 lab equals{' '}
                         {readiness.firstLabSub.weight || 2} lectures.
                         {readiness.lowestFreqSub &&
                           ` Fewest sessions: ${readiness.lowestFreqSub.sub.code} (${readiness.lowestFreqSub.semSessions}).`}
                       </span>
                     ) : readiness.lowestFreqSub ? (
-                      <span className="text-[#4A5042]">
-                        <strong className="text-[#161A11]">{readiness.lowestFreqSub.sub.code}</strong> has the fewest semester sessions (
+                      <span className="text-[#4A5042] dark:text-[#A5AE98]">
+                        <strong className="text-[#161A11] dark:text-[#FAF7F0]">{readiness.lowestFreqSub.sub.code}</strong> has the fewest semester sessions (
                         {readiness.lowestFreqSub.semSessions}) — each absence impacts its % fastest.
                       </span>
                     ) : (
-                      <span className="text-[#4A5042]">
+                      <span className="text-[#4A5042] dark:text-[#A5AE98]">
                         Assign weekly slots in Settings to preview tightest courses.
                       </span>
                     )}
                   </div>
                 </div>
               ) : (
-                <p className="text-xs text-[#4A5042]">
+                <p className="text-xs text-[#4A5042] dark:text-[#A5AE98]">
                   No courses added yet. Add courses in Settings to preview semester risk.
                 </p>
               )}
-            </>
+            </div>
           )}
         </motion.div>
       </div>
@@ -939,8 +951,8 @@ export default function DashboardView({
             </p>
           </div>
         ) : (
-          <div className="space-y-2.5">
-            {todaySchedule.map((ttEntry) => {
+          <div className="relative space-y-2.5 sm:space-y-2">
+            {todaySchedule.map((ttEntry, rowIdx) => {
               const sub = subjectMap[ttEntry.subjectId];
               if (!sub) return null;
               const slot = slotMap[ttEntry.slotId];
@@ -948,65 +960,115 @@ export default function DashboardView({
               const merged = getMergedTimeRange(slot?.idx ?? -1, span, state.timeSlots, ttEntry);
               const existingLog = findTodayLogForEntry(ttEntry);
               const weight = getEntryWeight(ttEntry, sub);
+              const status = existingLog?.status || null;
+              const isLast = rowIdx === todaySchedule.length - 1 && todayExtraLogs.length === 0;
+              const [startLabel, endLabel] = String(merged.label || '').split(/\s*[–-]\s*/);
+
+              const spineNodeColor =
+                status === 'present'
+                  ? 'bg-[#3F5E24] dark:bg-[#8FB359] border-[#3F5E24] dark:border-[#8FB359] shadow-[0_0_8px_rgba(143,179,89,0.5)]'
+                  : status === 'absent'
+                  ? 'bg-[#AE422B] dark:bg-[#E57A6E] border-[#AE422B] dark:border-[#E57A6E] shadow-[0_0_8px_rgba(229,122,110,0.45)]'
+                  : status === 'od'
+                  ? 'bg-[#C98A2E] dark:bg-[#E2A84B] border-[#C98A2E] dark:border-[#E2A84B]'
+                  : status === 'cancelled'
+                  ? 'bg-transparent border-[#64748B] dark:border-[#94A3B8]'
+                  : 'bg-[#FFFFFF] dark:bg-[#131811] border-[#161A11]/25 dark:border-white/30';
+
+              const rowAccent =
+                status === 'present'
+                  ? 'bg-[#3F5E24]/[0.045] dark:bg-[#8FB359]/[0.06] border-[#3F5E24]/25 dark:border-[#8FB359]/25'
+                  : status === 'absent'
+                  ? 'bg-[#AE422B]/[0.045] dark:bg-[#E57A6E]/[0.06] border-[#AE422B]/25 dark:border-[#E57A6E]/25'
+                  : status === 'od'
+                  ? 'bg-[#C98A2E]/[0.05] dark:bg-[#E2A84B]/[0.07] border-[#C98A2E]/28 dark:border-[#E2A84B]/28'
+                  : 'bg-[#F4F0E8]/75 dark:bg-white/[0.03] border-[#161A11]/[0.07] dark:border-white/[0.08]';
 
               return (
                 <div
                   key={ttEntry.id}
                   data-tour={ttEntry.id === firstUnmarkedTodayId ? 'today-first-card' : undefined}
-                  className="glass-liquid-inset p-3.5 sm:p-4 rounded-2xl flex flex-col md:flex-row md:items-center justify-between gap-3"
+                  className="relative flex items-stretch gap-3 sm:gap-4"
                 >
-                  <div className="flex flex-col sm:flex-row sm:items-center gap-2 sm:gap-3 min-w-0">
-                    {/* Mobile Compact Top Meta Line */}
-                    <div className="flex sm:hidden flex-wrap items-center gap-1.5">
-                      <span className="font-mono-num text-[11px] font-semibold text-[#3F5023]">
-                        {sub.code}
-                      </span>
-                      <ComponentTypeBadge type={sub.type} compact />
-                      <span className="font-mono-num text-[11px] font-semibold text-[#2E3B18] ml-auto">
-                        {merged.label} · {weight}h
-                      </span>
-                    </div>
-
-                    {/* Desktop Left Time Badge */}
-                    <div className="hidden sm:block glass-liquid-pill px-2.5 py-1.5 rounded-xl text-center shrink-0">
-                      <p className="font-mono-num text-[11px] font-semibold text-[#2E3B18] whitespace-nowrap">
-                        {merged.label}
+                  {/* Desktop Chronological Time Rail + Connecting Spine */}
+                  <div className="hidden sm:flex items-center gap-3 shrink-0 w-[124px] py-2">
+                    <div className="flex-1 text-right tabular-nums leading-tight">
+                      <p className="font-mono-num text-xs font-semibold text-[#161A11] dark:text-[#FAF7F0]">
+                        {startLabel || merged.label}
                       </p>
-                      <p className="font-mono-num text-[10px] text-[#434A3B]">
-                        {weight}h {sub.type === 'Lab' ? 'Lab' : 'block'}
+                      <p className="font-mono-num text-[10px] text-[#5C6152] dark:text-[#9CA690]">
+                        {endLabel || `${weight}h`}
                       </p>
                     </div>
-                    <div className="min-w-0">
-                      <div className="hidden sm:flex flex-wrap items-center gap-1.5">
-                        <span className="font-mono-num text-[11px] font-semibold text-[#3F5023]">
-                          {sub.code}
-                        </span>
-                        <ComponentTypeBadge type={sub.type} />
-                      </div>
-                      <p className="text-sm font-medium text-[#171C11] leading-snug sm:mt-0.5 line-clamp-2 break-words">
-                        {stripTrailingTypeSuffix(sub.name)}
-                      </p>
+                    <div className="relative flex flex-col items-center self-stretch justify-center w-4">
+                      {!isLast && (
+                        <span
+                          aria-hidden="true"
+                          className="absolute top-[52%] -bottom-[calc(0.5rem+52%)] w-px bg-[#161A11]/12 dark:bg-white/14"
+                        />
+                      )}
+                      {rowIdx > 0 && (
+                        <span
+                          aria-hidden="true"
+                          className="absolute -top-[calc(0.5rem+52%)] bottom-[52%] w-px bg-[#161A11]/12 dark:bg-white/14"
+                        />
+                      )}
+                      <span
+                        className={`relative z-10 w-3 h-3 rounded-full border-2 transition-[background-color,border-color,box-shadow] duration-200 ${spineNodeColor}`}
+                      />
                     </div>
                   </div>
 
-                  <StatusPillGroup
-                    currentStatus={existingLog?.status || null}
-                    tourPresentTarget={ttEntry.id === firstUnmarkedTodayId}
-                    onHoverOption={(optId) =>
-                      mascotCtx?.setHoverAnticipation(
-                        optId === 'present' || optId === 'absent'
-                          ? {
-                              status: optId,
-                              subjectCode: sub.code,
-                              pct: subjectSummary.subjectStatsMap?.[sub.id]?.percentage ?? null,
-                            }
-                          : null
-                      )
-                    }
-                    onSelect={(newStatus) =>
-                      onLogScheduledClass(todayIso, ttEntry, sub, weight, newStatus)
-                    }
-                  />
+                  {/* Scheduled Session Row */}
+                  <div
+                    className={`flex-1 min-w-0 p-3.5 rounded-2xl border flex flex-col md:flex-row md:items-center justify-between gap-3 transition-[background-color,border-color] duration-200 ${rowAccent}`}
+                  >
+                    <div className="min-w-0 space-y-1">
+                      {/* Mobile Compact Top Meta Line */}
+                      <div className="flex sm:hidden flex-wrap items-center gap-1.5">
+                        <span className={`w-2 h-2 rounded-full border ${spineNodeColor}`} aria-hidden="true" />
+                        <span className="font-mono-num text-[11px] font-semibold text-[#3F5023] dark:text-[#A8D16D]">
+                          {sub.code}
+                        </span>
+                        <ComponentTypeBadge type={sub.type} compact weight={weight} />
+                        <span className="font-mono-num text-[11px] font-semibold text-[#2E3B18] dark:text-[#E7EDE0] ml-auto">
+                          {merged.label}
+                        </span>
+                      </div>
+
+                      <div className="hidden sm:flex flex-wrap items-center gap-1.5">
+                        <span className="font-mono-num text-[11px] font-semibold text-[#3F5023] dark:text-[#A8D16D]">
+                          {sub.code}
+                        </span>
+                        <ComponentTypeBadge type={sub.type} weight={weight} />
+                        <span className="text-[11px] text-[#5C6152] dark:text-[#9CA690] tabular-nums">
+                          · {weight}h {sub.type === 'Lab' ? 'Lab' : 'block'}
+                        </span>
+                      </div>
+                      <p className="text-sm font-medium text-[#171C11] dark:text-[#FAF7F0] leading-snug line-clamp-2 break-words">
+                        {stripTrailingTypeSuffix(sub.name)}
+                      </p>
+                    </div>
+
+                    <StatusPillGroup
+                      currentStatus={status}
+                      tourPresentTarget={ttEntry.id === firstUnmarkedTodayId}
+                      onHoverOption={(optId) =>
+                        mascotCtx?.setHoverAnticipation(
+                          optId === 'present' || optId === 'absent'
+                            ? {
+                                status: optId,
+                                subjectCode: sub.code,
+                                pct: subjectSummary.subjectStatsMap?.[sub.id]?.percentage ?? null,
+                              }
+                            : null
+                        )
+                      }
+                      onSelect={(newStatus) =>
+                        onLogScheduledClass(todayIso, ttEntry, sub, weight, newStatus)
+                      }
+                    />
+                  </div>
                 </div>
               );
             })}
@@ -1049,15 +1111,29 @@ export default function DashboardView({
         )}
       </section>
 
-      {/* Subject-wise Course Cards */}
+      {/* Subject-wise Course Cards / Compact Runway Table */}
       <section className="space-y-3">
-        <div className="flex items-center justify-between gap-2">
-          <h2 className="font-display text-lg sm:text-xl font-medium tracking-[-0.02em] text-[#1F2418] whitespace-nowrap">
-            All Courses
-          </h2>
-          <span className="text-xs text-[#5C6152] tabular-nums shrink-0">
-            {filteredSubjects.length}/{state.subjects.length}
-          </span>
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-baseline gap-2.5">
+            <h2 className="font-display text-lg sm:text-xl font-medium tracking-[-0.02em] text-[#1F2418] dark:text-[#FAF7F0] whitespace-nowrap">
+              All Courses
+            </h2>
+            <span className="text-xs text-[#5C6152] dark:text-[#A5AE98] tabular-nums shrink-0">
+              {filteredSubjects.length}/{state.subjects.length}
+            </span>
+          </div>
+
+          <HardwareSwitchGroup
+            layoutId="course-view-mode"
+            value={courseViewMode}
+            onChange={setCourseViewMode}
+            ariaLabel="Course layout view"
+            size="xs"
+            options={[
+              { value: 'cards', label: 'Cards', icon: LayoutGrid },
+              { value: 'runway', label: 'Runway', icon: List },
+            ]}
+          />
         </div>
 
         {/* Single-Row Segmented Component Filter Strip (Unified Sliding Liquid Glass Pill) */}
@@ -1108,6 +1184,129 @@ export default function DashboardView({
         {filteredSubjects.length === 0 ? (
           <div className="glass-liquid-inset p-6 rounded-xl text-center text-xs text-[#5C6152] dark:text-[#A5AE98]">
             No courses match the “{courseFilter}” filter.
+          </div>
+        ) : courseViewMode === 'runway' ? (
+          /* High-Density Linear-Style Runway View */
+          <div className="glass-liquid-card rounded-[20px] overflow-hidden divide-y divide-[#161A11]/[0.06] dark:divide-white/[0.06]">
+            {filteredSubjects.map((subject) => {
+              const st = subjectSummary.subjectStatsMap[subject.id];
+              const meta = STATUS_COLORS[st?.status || 'unlogged'];
+              const pctText = st?.percentage !== null ? `${st.percentage.toFixed(1)}%` : '—';
+              const isInspected = inspectedSubjectId === subject.id;
+              const statusDot =
+                st?.status === 'safe'
+                  ? 'bg-[#3F5E24] dark:bg-[#8FB359]'
+                  : st?.status === 'borderline'
+                  ? 'bg-[#C98A2E] dark:bg-[#E2A84B]'
+                  : st?.status === 'danger'
+                  ? 'bg-[#AE422B] dark:bg-[#E57A6E]'
+                  : 'bg-[#7E8574]/50';
+              const budgetText =
+                st?.total > 0
+                  ? st.percentage + 1e-9 >= st.targetPct
+                    ? st.safeSkipsSessions > 0
+                      ? `+${st.safeSkipsSessions} skip`
+                      : 'Edge'
+                    : `Need +${st.mustAttendSessions}`
+                  : st?.totalSemesterSessions > 0
+                  ? `${st.totalSemesterSessions} cls`
+                  : '—';
+
+              return (
+                <div
+                  key={subject.id}
+                  className={`px-3.5 sm:px-4 py-3 flex flex-wrap md:flex-nowrap items-center gap-x-3 gap-y-2 transition-colors ${
+                    isInspected
+                      ? 'bg-[#3F4F24]/[0.06] dark:bg-[#8FB359]/[0.09]'
+                      : 'hover:bg-black/[0.018] dark:hover:bg-white/[0.025]'
+                  }`}
+                >
+                  {/* Course Identity */}
+                  <div className="flex items-center gap-2.5 min-w-0 flex-1 md:w-[250px] md:flex-none">
+                    <span className={`w-2 h-2 rounded-full shrink-0 ${statusDot}`} aria-hidden="true" />
+                    <div className="min-w-0">
+                      <div className="flex items-center gap-1.5">
+                        <span className="font-mono-num text-[11px] font-semibold text-[#3F4F24] dark:text-[#A8D16D] shrink-0">
+                          {subject.code}
+                        </span>
+                        <ComponentTypeBadge type={subject.type} compact weight={subject.weight} />
+                      </div>
+                      <p className="text-xs font-medium text-[#161A11] dark:text-[#FAF7F0] truncate">
+                        {stripTrailingTypeSuffix(subject.name)}
+                      </p>
+                    </div>
+                  </div>
+
+                  {/* Mini Inline VernierGauge (Desktop/Tablet) */}
+                  <div className="hidden md:block flex-1 min-w-[120px] max-w-[260px]">
+                    <VernierGauge
+                      value={st?.percentage ?? null}
+                      targetPct={targetPct}
+                      status={st?.status || 'unlogged'}
+                      size="sm"
+                      showTicks={false}
+                      label={`${subject.code} ${pctText}`}
+                    />
+                  </div>
+
+                  {/* Metrics */}
+                  <div className="flex items-center gap-3 shrink-0 tabular-nums ml-auto md:ml-0">
+                    <div className="text-right min-w-[70px]">
+                      <p className="font-display text-sm font-medium leading-none" style={{ color: meta.hex }}>
+                        {pctText}
+                      </p>
+                      <p className="text-[10.5px] text-[#5C6152] dark:text-[#9CA690] mt-0.5">
+                        {st?.attended ?? 0}/{st?.total ?? 0}h
+                      </p>
+                    </div>
+                    <span className="hidden sm:inline-flex items-center justify-center min-w-[66px] px-2 py-0.5 rounded-full text-[10.5px] font-medium bg-black/[0.04] dark:bg-white/[0.06] text-[#434A3C] dark:text-[#C5CCC0]">
+                      {budgetText}
+                    </span>
+                  </div>
+
+                  {/* 1-Tap Controls */}
+                  <div className="flex items-center gap-1 shrink-0 w-full md:w-auto justify-end pt-1 md:pt-0 border-t md:border-t-0 border-[#161A11]/[0.05] dark:border-white/[0.05]">
+                    <button
+                      type="button"
+                      onClick={() => handleInspectSubject(subject.id)}
+                      aria-label={`Inspect ${subject.code} in 3D`}
+                      className="w-8 h-8 rounded-full inline-flex items-center justify-center text-[#5C6152] dark:text-[#A5AE98] hover:bg-black/[0.05] dark:hover:bg-white/[0.08] cursor-pointer"
+                    >
+                      <Compass className="w-3.5 h-3.5" aria-hidden="true" />
+                    </button>
+                    {onOpenSubjectHistory && (
+                      <button
+                        type="button"
+                        data-testid="subject-history-od-btn"
+                        onClick={() => onOpenSubjectHistory(subject)}
+                        aria-label={`History for ${subject.code}`}
+                        className="w-8 h-8 rounded-full inline-flex items-center justify-center text-[#5C6152] dark:text-[#A5AE98] hover:bg-black/[0.05] dark:hover:bg-white/[0.08] cursor-pointer"
+                      >
+                        <History className="w-3.5 h-3.5" aria-hidden="true" />
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => onQuickLogSubject(subject, 'present')}
+                      aria-label={`Mark ${subject.code} Present`}
+                      className="h-8 px-2.5 rounded-full inline-flex items-center justify-center gap-1 text-[11px] font-semibold bg-white dark:bg-[#1E251A] text-[#3F4F24] dark:text-[#A8D16D] border border-black/[0.08] dark:border-white/[0.12] hover:border-[#3F4F24]/50 cursor-pointer active:scale-[0.96] transition-transform"
+                    >
+                      <Check className="w-3 h-3" aria-hidden="true" />
+                      <span className="sm:hidden">P</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => onQuickLogSubject(subject, 'absent')}
+                      aria-label={`Mark ${subject.code} Absent`}
+                      className="h-8 px-2.5 rounded-full inline-flex items-center justify-center gap-1 text-[11px] font-semibold bg-white dark:bg-[#1E251A] text-[#AE422B] dark:text-[#F09A8C] border border-black/[0.08] dark:border-white/[0.12] hover:border-[#AE422B]/50 cursor-pointer active:scale-[0.96] transition-transform"
+                    >
+                      <X className="w-3 h-3" aria-hidden="true" />
+                      <span className="sm:hidden">A</span>
+                    </button>
+                  </div>
+                </div>
+              );
+            })}
           </div>
         ) : (
           <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3.5 sm:gap-4">

@@ -3,10 +3,18 @@ import { motion, AnimatePresence } from 'framer-motion';
 import { Check, X, ShieldAlert, Compass, RotateCcw, History } from 'lucide-react';
 import TiltCard from '../ui/TiltCard';
 import ComponentTypeBadge from '../ui/ComponentTypeBadge';
+import { VernierGauge } from '../ui/Instruments';
 import { STATUS_COLORS } from '../../utils/attendanceMath';
 import { formatPrettyDate } from '../../utils/dateUtils';
 import { stripTrailingTypeSuffix } from '../../utils/formatters';
 import { useMascot } from '../../context/MascotContext';
+
+const LIGHT_PIPE_COLORS = {
+  safe: 'bg-gradient-to-r from-[#3F5E24] via-[#6B8F3B] to-[#3F5E24]/30 dark:from-[#8FB359] dark:via-[#A8D16D] dark:to-[#8FB359]/25',
+  borderline: 'bg-gradient-to-r from-[#C98A2E] via-[#E2A84B] to-[#C98A2E]/30',
+  danger: 'bg-gradient-to-r from-[#AE422B] via-[#D9654B] to-[#AE422B]/35 dark:from-[#E57A6E] dark:via-[#F09A8C] dark:to-[#E57A6E]/30',
+  unlogged: 'bg-gradient-to-r from-[#161A11]/15 via-[#161A11]/10 to-transparent dark:from-white/20 dark:via-white/10 dark:to-transparent',
+};
 
 function SubjectCard({
   subject,
@@ -25,7 +33,7 @@ function SubjectCard({
   const mascotCtx = useMascot();
   const statusMeta = STATUS_COLORS[stats.status] || STATUS_COLORS.unlogged;
   const pctDisplay = stats.percentage !== null ? `${stats.percentage.toFixed(1)}%` : '—';
-  const fillPct = stats.percentage !== null ? Math.min(100, Math.max(0, stats.percentage)) : 0;
+  const isDanger = stats.total > 0 && stats.status === 'danger';
 
   const sessionWord =
     subject.type === 'Lab'
@@ -47,7 +55,7 @@ function SubjectCard({
         }
       }
       setFlashStatus(status);
-      setTimeout(() => setFlashStatus(null), 500);
+      setTimeout(() => setFlashStatus(null), 520);
     }
     onQuickLog(subject, status);
   };
@@ -57,7 +65,7 @@ function SubjectCard({
     Number(subject.weight) > 1;
 
   let adviceText = '';
-  let adviceTone = 'text-[#5C6152]';
+  let adviceTone = 'text-[#5C6152] dark:text-[#A5AE98]';
 
   if (stats.total > 0) {
     if (stats.percentage + 1e-9 >= stats.targetPct) {
@@ -65,43 +73,72 @@ function SubjectCard({
         adviceText = `Safe to skip next ${stats.safeSkipsSessions} ${sessionWord}${
           subject.weight > 1 ? ` (${stats.safeSkipsHours} hrs)` : ''
         }`;
-        adviceTone = 'text-[#3A4620]';
+        adviceTone = 'text-[#3A4620] dark:text-[#C8E89A]';
       } else {
         adviceText = "On the edge — don't skip next class";
-        adviceTone = 'text-[#8A5A12]';
+        adviceTone = 'text-[#8A5A12] dark:text-[#F2C97D]';
       }
     } else {
-      adviceText = `Attend the next ${stats.mustAttendSessions} ${sessionWord} in a row to reach ${stats.targetPct}%${
+      adviceText = `Attend next ${stats.mustAttendSessions} ${sessionWord} in a row to reach ${stats.targetPct}%${
         subject.weight > 1 ? ` (${stats.mustAttendHours} hrs)` : ''
       }`;
-      adviceTone = 'text-[#8E3B27]';
+      adviceTone = 'text-[#8E3B27] dark:text-[#F5ACA3]';
     }
   }
 
   return (
     <TiltCard
       data-tour={isFirstCard ? 'subject-ledger-card' : undefined}
-      className={`rounded-[20px] p-4 sm:p-5 flex flex-col justify-between gap-3 sm:gap-3.5 transition-[border-color,box-shadow,background-color] duration-200 ${
+      className={`relative overflow-hidden rounded-[20px] p-4 sm:p-5 flex flex-col justify-between gap-3 sm:gap-3.5 transition-[border-color,box-shadow,background-color] duration-200 ${
         isInspected
           ? 'ring-2 ring-[#3F4F24]/50 dark:ring-[#8FB359]/55'
           : flashStatus === 'present'
-          ? 'ring-1 ring-[#3F4F24]/45 dark:ring-[#8FB359]/50 shadow-[0_0_24px_-8px_rgba(63,79,36,0.32)]'
+          ? 'ring-1 ring-[#3F4F24]/50 dark:ring-[#8FB359]/55 shadow-[0_0_28px_-8px_rgba(63,79,36,0.38)]'
           : flashStatus === 'absent'
-          ? 'ring-1 ring-[#AE422B]/45 dark:ring-[#E57A6E]/50 shadow-[0_0_24px_-8px_rgba(174,66,43,0.30)]'
+          ? 'ring-1 ring-[#AE422B]/50 dark:ring-[#E57A6E]/55 shadow-[0_0_28px_-8px_rgba(174,66,43,0.36)]'
+          : isDanger
+          ? 'border-[#AE422B]/30 dark:border-[#E57A6E]/30 shadow-[inset_0_0_0_1px_rgba(174,66,43,0.08)]'
           : ''
       }`}
     >
+      {/* Razor-thin 2px top status light-pipe */}
+      <span
+        aria-hidden="true"
+        className={`pointer-events-none absolute inset-x-0 top-0 h-[2px] ${
+          LIGHT_PIPE_COLORS[stats.status] || LIGHT_PIPE_COLORS.unlogged
+        }`}
+      />
+
+      {/* Radial confirmation pulse on quick-log tap */}
+      <AnimatePresence>
+        {flashStatus && (
+          <motion.span
+            key={flashStatus}
+            initial={{ opacity: 0.4, scale: 0.85 }}
+            animate={{ opacity: 0, scale: 1.4 }}
+            exit={{ opacity: 0 }}
+            transition={{ duration: 0.45, ease: [0.22, 1, 0.36, 1] }}
+            aria-hidden="true"
+            className={`pointer-events-none absolute -bottom-10 -right-10 w-36 h-36 rounded-full ${
+              flashStatus === 'present'
+                ? 'bg-[#8FB359]/35'
+                : 'bg-[#E57A6E]/35'
+            }`}
+          />
+        )}
+      </AnimatePresence>
+
       {/* Header Row */}
-      <div className="flex items-start justify-between gap-2.5 sm:gap-3">
+      <div className="flex items-start justify-between gap-2.5 sm:gap-3 pt-0.5">
         <div className="min-w-0">
-          <div className="flex flex-wrap items-center gap-1.5 mb-1 text-[11px] text-[#4A5042]">
-            <span className="font-mono-num font-semibold text-[#3F4F24]">
+          <div className="flex flex-wrap items-center gap-1.5 mb-1 text-[11px] text-[#4A5042] dark:text-[#A5AE98]">
+            <span className="font-mono-num font-semibold text-[#3F4F24] dark:text-[#A8D16D]">
               {subject.code}
             </span>
             <ComponentTypeBadge type={subject.type} weight={subject.weight} />
             {!isMultiHourLab && <span>· {subject.weight}h</span>}
           </div>
-          <h3 className="font-display font-medium text-base sm:text-lg text-[#161A11] leading-snug line-clamp-2 break-words">
+          <h3 className="font-display font-medium text-base sm:text-[1.06rem] text-[#161A11] dark:text-[#FAF7F0] leading-snug line-clamp-2 break-words">
             {stripTrailingTypeSuffix(subject.name)}
           </h3>
         </div>
@@ -114,41 +151,26 @@ function SubjectCard({
               animate={{ y: 0, opacity: 1 }}
               exit={{ y: 4, opacity: 0 }}
               transition={{ duration: 0.16, ease: [0.22, 1, 0.36, 1] }}
-              className="font-display tabular-nums text-[1.75rem] leading-none font-medium tracking-[-0.025em]"
+              className="font-display tabular-nums text-[1.9rem] leading-none font-medium tracking-[-0.03em]"
               style={{ color: statusMeta.hex }}
             >
               {pctDisplay}
             </motion.p>
           </AnimatePresence>
-          <p className="tabular-nums text-[11px] text-[#434A3C]">
+          <p className="tabular-nums text-[11px] text-[#434A3C] dark:text-[#A5AE98] mt-1">
             {stats.attended}/{stats.total} hrs
           </p>
         </div>
       </div>
 
-      {/* Sleek h-1.5 Progress Bar with 75% Threshold Tick (no repeated 0%/75%/100% row) */}
-      <div
-        className="relative h-1.5 w-full rounded-full bg-[#161A11]/[0.08] dark:bg-white/[0.09] overflow-hidden"
-        role="progressbar"
-        aria-valuenow={Math.round(fillPct)}
-        aria-valuemin={0}
-        aria-valuemax={100}
-        aria-label={`${subject.code} attendance ${pctDisplay}, target ${stats.targetPct}%`}
-        title={`Target: ${stats.targetPct}%`}
-      >
-        <motion.div
-          initial={{ width: 0 }}
-          animate={{ width: `${fillPct}%` }}
-          transition={{ duration: 0.24, ease: [0.22, 1, 0.36, 1] }}
-          className="h-full rounded-full"
-          style={{ backgroundColor: statusMeta.barColor }}
-        />
-        <div
-          aria-hidden="true"
-          className="absolute top-0 bottom-0 w-px bg-[#1F2418]/45 dark:bg-white/45"
-          style={{ left: `${stats.targetPct}%` }}
-        />
-      </div>
+      {/* Swiss Horological Vernier Ruler Gauge with 20 Micro-Ticks & Target Pin */}
+      <VernierGauge
+        value={stats.percentage}
+        targetPct={stats.targetPct}
+        status={stats.status}
+        size="md"
+        label={`${subject.code} attendance ${pctDisplay}, target ${stats.targetPct}%`}
+      />
 
       {/* Safe Bunk / Recovery Insight */}
       {stats.total > 0 ? (
@@ -156,11 +178,11 @@ function SubjectCard({
           key={adviceText}
           initial={{ opacity: 0.7 }}
           animate={{ opacity: 1 }}
-          className={`rounded-2xl px-3 py-2 border text-xs font-medium flex flex-col gap-1 ${statusMeta.badgeBg}`}
+          className={`rounded-xl px-3 py-2 border text-xs font-medium flex flex-col gap-1 ${statusMeta.badgeBg}`}
         >
           <div className="flex items-start gap-2">
             {stats.status === 'danger' && (
-              <ShieldAlert className="w-4 h-4 shrink-0 mt-0.5" />
+              <ShieldAlert className="w-4 h-4 shrink-0 mt-0.5" aria-hidden="true" />
             )}
             <span className={adviceTone}>{adviceText}</span>
           </div>
@@ -171,8 +193,8 @@ function SubjectCard({
           )}
         </motion.div>
       ) : (
-        <p className="text-[11px] text-[#5C6152] px-0.5">
-          No classes logged yet
+        <p className="text-[11px] text-[#5C6152] dark:text-[#A5AE98] px-0.5">
+          No classes logged yet · {stats.targetPct}% target
         </p>
       )}
 
@@ -181,8 +203,8 @@ function SubjectCard({
         <div className="pt-2.5 border-t border-[#161A11]/[0.06] dark:border-white/[0.06] space-y-2">
           <div className="grid grid-cols-3 gap-2 text-left">
             <div className="min-w-0">
-              <p className="text-[11px] text-[#5C6152]">Remaining</p>
-              <p className="tabular-nums text-xs font-medium text-[#3A4620] leading-tight whitespace-nowrap">
+              <p className="text-[11px] text-[#5C6152] dark:text-[#9CA690]">Remaining</p>
+              <p className="tabular-nums text-xs font-medium text-[#3A4620] dark:text-[#C8E89A] leading-tight whitespace-nowrap">
                 {stats.totalRemainingSessions}{' '}
                 {subject.type === 'Lab'
                   ? stats.totalRemainingSessions === 1
@@ -198,20 +220,20 @@ function SubjectCard({
               </p>
             </div>
             <div className="min-w-0">
-              <p className="text-[11px] text-[#5C6152]">Total Sem</p>
-              <p className="tabular-nums text-xs font-medium text-[#1F2418] truncate">
+              <p className="text-[11px] text-[#5C6152] dark:text-[#9CA690]">Total Sem</p>
+              <p className="tabular-nums text-xs font-medium text-[#1F2418] dark:text-[#F2ECE0] truncate">
                 {stats.totalSemesterSessions} classes
               </p>
             </div>
             <div className="min-w-0 sm:text-right">
-              <p className="text-[11px] text-[#5C6152]">End Budget</p>
+              <p className="text-[11px] text-[#5C6152] dark:text-[#9CA690]">End Budget</p>
               <p
                 className={`tabular-nums text-xs font-medium truncate ${
                   stats.endSemSkipsLeftSessions < 0
-                    ? 'text-[#B8543B]'
+                    ? 'text-[#B8543B] dark:text-[#F09A8C]'
                     : stats.endSemSkipsLeftSessions === 0
-                    ? 'text-[#C98A2E]'
-                    : 'text-[#4F5D2F]'
+                    ? 'text-[#C98A2E] dark:text-[#F2C97D]'
+                    : 'text-[#4F5D2F] dark:text-[#A8D16D]'
                 }`}
               >
                 {stats.endSemSkipsLeftSessions >= 0
@@ -224,8 +246,8 @@ function SubjectCard({
           </div>
 
           {stats.isRecoveryImpossible && (
-            <div className="flex items-start gap-1.5 px-2.5 py-1.5 rounded-lg bg-[#B8543B]/12 border border-[#B8543B]/30 text-[11px] font-medium text-[#8E3B27]">
-              <ShieldAlert className="w-3.5 h-3.5 shrink-0 mt-0.5 text-[#B8543B]" />
+            <div className="flex items-start gap-1.5 px-2.5 py-1.5 rounded-lg bg-[#B8543B]/12 border border-[#B8543B]/30 text-[11px] font-medium text-[#8E3B27] dark:text-[#F5ACA3]">
+              <ShieldAlert className="w-3.5 h-3.5 shrink-0 mt-0.5 text-[#B8543B] dark:text-[#F09A8C]" aria-hidden="true" />
               <span>
                 Max possible: {stats.maxPossibleFinalPercent.toFixed(1)}% — even attending all
                 remaining classes falls below {stats.targetPct ?? 75}% (need extra classes/OD).
@@ -235,7 +257,7 @@ function SubjectCard({
         </div>
       )}
 
-      {/* Minimal Official Baseline Tag (update/remove in Settings) */}
+      {/* Minimal Official Baseline Tag */}
       {stats.officialBaseline?.asOfDate && (
         <p
           className="text-[11px] font-medium text-[#3F4F24]/85 dark:text-[#9AC062]/90 px-0.5 truncate"
@@ -245,7 +267,7 @@ function SubjectCard({
         </p>
       )}
 
-      {/* Quick Micro Log + Quiet Ghost Secondary Actions */}
+      {/* Machined Split Footer: Ghost Triggers + Tactile Dual-Key Rocker */}
       <div className="pt-2 border-t border-[#161A11]/[0.06] dark:border-white/[0.06] flex items-center justify-between gap-1 sm:gap-2">
         <div className="flex items-center gap-0.5 sm:gap-1 shrink-0">
           {onInspect3D ? (
@@ -313,12 +335,13 @@ function SubjectCard({
           )}
         </div>
 
-        <div className="flex items-center gap-1 sm:gap-2 shrink-0">
+        {/* Machined Dual-Key Rocker */}
+        <div className="inline-flex items-center p-[2px] rounded-full bg-black/[0.045] dark:bg-white/[0.06] border border-black/[0.06] dark:border-white/[0.10] gap-0.5 shrink-0">
           <motion.button
             type="button"
             data-tour={isFirstCard ? 'subject-card-present-btn' : undefined}
-            whileTap={{ scale: 0.97 }}
-            transition={{ duration: 0.14 }}
+            whileTap={{ scale: 0.95 }}
+            transition={{ duration: 0.12 }}
             onMouseEnter={() =>
               mascotCtx?.setHoverAnticipation({
                 status: 'present',
@@ -328,12 +351,12 @@ function SubjectCard({
             }
             onMouseLeave={() => mascotCtx?.setHoverAnticipation(null)}
             onClick={(e) => handleQuickAction(e, 'present')}
-            className={`min-h-[36px] sm:min-h-0 inline-flex items-center justify-center gap-0.5 sm:gap-1 px-2 sm:px-2.5 py-1 rounded-full text-[11px] sm:text-xs font-medium transition-[transform,opacity,background-color,border-color,color] cursor-pointer whitespace-nowrap ${
+            className={`min-h-[32px] inline-flex items-center justify-center gap-0.5 sm:gap-1 px-2 sm:px-2.5 py-1 rounded-full text-[11px] font-semibold transition-[transform,opacity,background-color,border-color,color] cursor-pointer whitespace-nowrap ${
               isPreSemester
-                ? 'glass-liquid-pill pre-sem-guarded text-[#3F4F24]'
+                ? 'pre-sem-guarded text-[#3F4F24] dark:text-[#A8D16D] hover:bg-white/70 dark:hover:bg-white/[0.08]'
                 : flashStatus === 'present'
-                ? 'glass-jewel-olive'
-                : 'glass-liquid-pill text-[#3F4F24] hover:border-[#3F4F24]/55'
+                ? 'glass-jewel-olive border'
+                : 'bg-white dark:bg-[#1E251A] text-[#3F4F24] dark:text-[#A8D16D] border border-black/[0.06] dark:border-white/[0.10] shadow-[0_1px_2px_rgba(20,25,14,0.08)] hover:border-[#3F4F24]/50'
             }`}
             title={isPreSemester ? 'Classes have not started yet — tap for What-If Simulator' : undefined}
           >
@@ -342,8 +365,8 @@ function SubjectCard({
           </motion.button>
           <motion.button
             type="button"
-            whileTap={{ scale: 0.97 }}
-            transition={{ duration: 0.14 }}
+            whileTap={{ scale: 0.95 }}
+            transition={{ duration: 0.12 }}
             onMouseEnter={() =>
               mascotCtx?.setHoverAnticipation({
                 status: 'absent',
@@ -353,12 +376,12 @@ function SubjectCard({
             }
             onMouseLeave={() => mascotCtx?.setHoverAnticipation(null)}
             onClick={(e) => handleQuickAction(e, 'absent')}
-            className={`min-h-[36px] sm:min-h-0 inline-flex items-center justify-center gap-0.5 sm:gap-1 px-2 sm:px-2.5 py-1 rounded-full text-[11px] sm:text-xs font-medium transition-[transform,opacity,background-color,border-color,color] cursor-pointer whitespace-nowrap ${
+            className={`min-h-[32px] inline-flex items-center justify-center gap-0.5 sm:gap-1 px-2 sm:px-2.5 py-1 rounded-full text-[11px] font-semibold transition-[transform,opacity,background-color,border-color,color] cursor-pointer whitespace-nowrap ${
               isPreSemester
-                ? 'glass-liquid-pill pre-sem-guarded text-[#AE422B]'
+                ? 'pre-sem-guarded text-[#AE422B] dark:text-[#F09A8C] hover:bg-white/70 dark:hover:bg-white/[0.08]'
                 : flashStatus === 'absent'
-                ? 'glass-jewel-danger'
-                : 'glass-liquid-pill text-[#AE422B] hover:border-[#AE422B]/55'
+                ? 'glass-jewel-danger border'
+                : 'bg-white dark:bg-[#1E251A] text-[#AE422B] dark:text-[#F09A8C] border border-black/[0.06] dark:border-white/[0.10] shadow-[0_1px_2px_rgba(20,25,14,0.08)] hover:border-[#AE422B]/50'
             }`}
             title={isPreSemester ? 'Classes have not started yet — tap for What-If Simulator' : undefined}
           >

@@ -7,13 +7,21 @@ A living design spec for **Bunkly** — keeping the interface calm, honest, tact
 - **Clarity first:** Strict subject-wise 75% tracking (no misleading Overall % anywhere). Dates and schedules strictly in `Asia/Kolkata` (IST).
 - **Voice:** Active, plain-English, concise, and helpful. Never robotic, hype-driven, or stuffed with engineering jargon.
 
-## Surface Hierarchy (Two-Material Ladder)
+## Surface Hierarchy (Obsidian Instrument + Porcelain Ladder)
 | Layer | Light Theme | Dark Moss Theme | Material |
 | --- | --- | --- | --- |
-| **Canvas (`body`)** | Quiet warm paper (`#F2EDE4`) | Quiet charcoal-moss (`#12150F`) | Matte, zero neon blobs or busy washes |
-| **Content Cards** | Elevated warm paper (`#FCF9F2`) | Deep olive-charcoal (`#181C14`) | Matte surface, hairline `1px` border (`6–10%` ink), subtle contact shadow (`backdrop-filter: none`) |
-| **Inset Regions** | Soft sand tint (`#F4EFE6`) | Quiet recess (`#1E2319`) | Subtle hairline separation (`border-black/[0.06]` / `border-white/[0.07]`), no double blur |
+| **Canvas (`body`)** | Warm mineral stone (`#EAE4D8`) | Obsidian moss (`#0B0E0A`) | Matte with subtle ambient top spotlight |
+| **Content Cards** | Pure porcelain (`#FFFFFF`) | Deep obsidian (`#131811`) | Matte surface, hairline `1px` border, subtle two-layer shadow, optional desktop-only `.bunkly-card-glow` |
+| **Inset Regions** | Soft mineral tint (`#F4F0E8`) | Quiet recess (`rgba(255,255,255,0.03–0.05)`) | Subtle hairline separation, zero double blur |
+| **Instrument Stage** | Obsidian-Moss monolith (`.hero-obsidian-stage`) | Obsidian-Moss monolith (`.hero-obsidian-stage`) | Studio-lit radial spotlight (`data-mood="safe|borderline|danger"`), `.instrument-reticle` corner hairlines |
 | **Floating Chrome** | Frosted warm crystal | Frosted smoked moss | **True Liquid Glass** (`-webkit-backdrop-filter` strictly before `backdrop-filter`) — reserved strictly for `DesktopNavBar`, mobile dock, `ModalPortal` sheets/modals, `LiveClassBeacon`, floating toasts, and companion/profile orbs |
+
+## Bespoke Instrument Primitives (`src/components/ui/Instruments.jsx`)
+- **`VernierGauge`:** 20 micro-graduated ticks (`0–100%` every 5%, taller ticks at 25/50/75/100), spring fill bar, luminous `75%` threshold pin, and optional `projectedValue` **Ghost-Delta** diagonal hatch for What-If simulations.
+- **`AttendanceSkyline`:** Obsidian 12-subject vertical horizon equalizer sliced by a glowing `75%` laser datum line; switches to Pre-Semester Blueprint Mode (scaled by semester hours, highlighting 2×-weight labs in gold) before Day 1.
+- **`HardwareSwitchGroup` & `StatusPillGroup`:** Machined tactile segmented rails with shared Framer Motion `layoutId` pill slide, `active:scale-[0.97]`, and light haptic tick (`navigator.vibrate(6)`).
+- **Dashboard Time Rail & Runway View:** Vertical chronological timeline spine inside Today’s Schedule + compact Linear-style `Runway` table toggle alongside `Cards` mode.
+- **Calendar Chronometer & Day Dossier:** Obsidian Semester Runway ribbon with holiday/exam break ticks + proportional attendance signature bars per day tile + obsidian-headed Editorial Day Dossier.
 
 > **CSS Minification Rule (Critical):** Every `backdrop-filter` rule MUST declare `-webkit-backdrop-filter` strictly BEFORE unprefixed `backdrop-filter` so Tailwind v4 / LightningCSS never strips standard `backdrop-filter` in production.
 

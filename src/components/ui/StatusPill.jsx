@@ -1,3 +1,4 @@
+import { useId } from 'react';
 import { motion } from 'framer-motion';
 import { Check, X, Ban, ShieldCheck } from 'lucide-react';
 
@@ -9,8 +10,7 @@ export const STATUS_OPTIONS = [
     short: 'P',
     icon: Check,
     activeClass: 'glass-jewel-olive',
-    idleClass:
-      'glass-liquid-pill text-[#3F4F24] hover:border-[#3F4F24]/55',
+    idleText: 'text-[#3F4F24] dark:text-[#A8D16D]',
   },
   {
     id: 'absent',
@@ -19,8 +19,7 @@ export const STATUS_OPTIONS = [
     short: 'A',
     icon: X,
     activeClass: 'glass-jewel-danger',
-    idleClass:
-      'glass-liquid-pill text-[#AE422B] hover:border-[#AE422B]/55',
+    idleText: 'text-[#AE422B] dark:text-[#F09A8C]',
   },
   {
     id: 'cancelled',
@@ -29,9 +28,8 @@ export const STATUS_OPTIONS = [
     short: 'C',
     icon: Ban,
     activeClass:
-      'bg-gradient-to-b from-[#6F7665] to-[#434A3C] text-[#FCF9F2] border border-white/30 shadow-[inset_0_2px_1px_rgba(255,255,255,0.4),inset_0_-2px_4px_rgba(20,25,14,0.28),0_8px_18px_-6px_rgba(67,74,60,0.4)]',
-    idleClass:
-      'glass-liquid-pill text-[#434A3C] hover:border-[#6F7566]/60',
+      'bg-gradient-to-b from-[#6F7665] to-[#434A3C] text-[#FCF9F2] border border-white/25 shadow-[inset_0_1px_0_rgba(255,255,255,0.3),0_4px_12px_-4px_rgba(67,74,60,0.4)]',
+    idleText: 'text-[#4A5042] dark:text-[#A5AE98]',
   },
   {
     id: 'od',
@@ -40,8 +38,7 @@ export const STATUS_OPTIONS = [
     short: 'OD',
     icon: ShieldCheck,
     activeClass: 'glass-jewel-ochre',
-    idleClass:
-      'glass-liquid-pill text-[#8E5B12] hover:border-[#B5741A]/55',
+    idleText: 'text-[#8E5B12] dark:text-[#F2C97D]',
   },
 ];
 
@@ -52,8 +49,21 @@ export default function StatusPillGroup({
   tourPresentTarget = false,
   onHoverOption = null,
 }) {
+  const railId = useId();
+
+  const handleClick = (optId, isActive) => {
+    if (typeof navigator !== 'undefined' && navigator.vibrate) {
+      try {
+        navigator.vibrate(6);
+      } catch {
+        // ignore unsupported vibration API
+      }
+    }
+    onSelect(isActive ? null : optId);
+  };
+
   return (
-    <div className="grid grid-cols-4 sm:inline-flex sm:flex-wrap items-center gap-1.5 w-full sm:w-auto sm:p-1 sm:rounded-full sm:glass-liquid-inset">
+    <div className="grid grid-cols-4 sm:inline-flex items-center gap-0.5 w-full sm:w-auto p-[3px] rounded-xl sm:rounded-full bg-black/[0.045] dark:bg-white/[0.06] border border-black/[0.06] dark:border-white/[0.10] shadow-[inset_0_1px_2px_rgba(20,25,14,0.06)]">
       {STATUS_OPTIONS.map((opt) => {
         const Icon = opt.icon;
         const isActive = currentStatus === opt.id;
@@ -62,28 +72,39 @@ export default function StatusPillGroup({
             key={opt.id}
             type="button"
             data-tour={tourPresentTarget && opt.id === 'present' ? 'today-present-btn' : undefined}
-            whileTap={{ scale: 0.95 }}
-            whileHover={{ y: -1, scale: 1.02 }}
-            transition={{ type: 'spring', stiffness: 450, damping: 20 }}
-            onClick={() => onSelect(isActive ? null : opt.id)}
+            whileTap={{ scale: 0.96 }}
+            transition={{ duration: 0.12 }}
+            onClick={() => handleClick(opt.id, isActive)}
             onMouseEnter={onHoverOption ? () => onHoverOption(opt.id) : undefined}
             onMouseLeave={onHoverOption ? () => onHoverOption(null) : undefined}
             title={isActive ? `Clear ${opt.label}` : `Mark ${opt.label}`}
-            className={`inline-flex items-center justify-center gap-1 rounded-xl sm:rounded-full border text-xs font-semibold transition-all cursor-pointer active:scale-95 ${
+            className={`relative inline-flex items-center justify-center gap-1 rounded-[9px] sm:rounded-full text-xs font-semibold tabular-nums transition-[color,opacity,transform] duration-150 cursor-pointer active:scale-[0.97] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#3F4F24] dark:focus-visible:ring-[#A8D16D] ${
               compact
-                ? 'min-h-[40px] sm:min-h-0 px-2 sm:px-2.5 py-1'
-                : 'min-h-[42px] sm:min-h-0 px-1.5 sm:px-3 py-1.5'
-            } ${isActive ? opt.activeClass : opt.idleClass}`}
+                ? 'min-h-[38px] sm:min-h-[30px] px-2 sm:px-2.5 py-1'
+                : 'min-h-[40px] sm:min-h-[32px] px-1.5 sm:px-3 py-1'
+            } ${
+              isActive
+                ? 'text-[#FCF9F2]'
+                : `${opt.idleText} hover:bg-white/60 dark:hover:bg-white/[0.08]`
+            }`}
           >
-            <Icon className="w-3.5 h-3.5 shrink-0" />
+            {isActive && (
+              <motion.span
+                layoutId={`status-rail-${railId}`}
+                transition={{ type: 'spring', stiffness: 460, damping: 32, mass: 0.72 }}
+                className={`absolute inset-0 rounded-[9px] sm:rounded-full border ${opt.activeClass}`}
+                aria-hidden="true"
+              />
+            )}
+            <Icon className="relative z-10 w-3.5 h-3.5 shrink-0" aria-hidden="true" />
             {compact ? (
-              <span>{opt.short}</span>
+              <span className="relative z-10">{opt.short}</span>
             ) : (
               <>
-                <span className="sm:hidden text-[11px] font-semibold truncate">
+                <span className="relative z-10 sm:hidden text-[11px] font-semibold truncate">
                   {opt.mobileLabel}
                 </span>
-                <span className="hidden sm:inline">{opt.label}</span>
+                <span className="relative z-10 hidden sm:inline">{opt.label}</span>
               </>
             )}
           </motion.button>

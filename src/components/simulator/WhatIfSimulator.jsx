@@ -13,6 +13,7 @@ import {
 } from 'lucide-react';
 import AttendanceOrbCanvas from '../three/AttendanceOrbCanvas';
 import ComponentTypeBadge from '../ui/ComponentTypeBadge';
+import { VernierGauge } from '../ui/Instruments';
 import { useMascot } from '../../context/MascotContext';
 import {
   formatWhatIfRowDelta,
@@ -77,6 +78,7 @@ export default function WhatIfSimulator({
 
   const [actions, setActions] = useState({});
   const [pinnedDates, setPinnedDates] = useState([]);
+  const [activePreset, setActivePreset] = useState(null);
 
   const subjectMap = useMemo(
     () => Object.fromEntries(state.subjects.map((s) => [s.id, s])),
@@ -207,8 +209,10 @@ export default function WhatIfSimulator({
     if (presetType === 'clear') {
       setActions({});
       setPinnedDates([]);
+      setActivePreset(null);
       return;
     }
+    setActivePreset(presetType);
     if (presetType === 'bridge' && nearestBridge) {
       skipEntireDate(nearestBridge.date, true);
       return;
@@ -424,10 +428,10 @@ export default function WhatIfSimulator({
       <div
         key={dayObj.dateIso}
         data-sim-date={dayObj.dateIso}
-        className={`p-3.5 rounded-2xl border space-y-2.5 ${
+        className={`p-3.5 sm:p-4 rounded-2xl border space-y-2.5 ${
           dayObj.isPinnedExtra
-            ? 'md:col-span-2 bg-[#FFF7EE]/85 dark:bg-[#2B2216]/75 border-[#FF5A26]/40 ring-1 ring-[#FF5A26]/20'
-            : 'bg-[#F4EFE6]/75 border-[#E4DAC7]'
+            ? 'md:col-span-2 bg-[#FFF7EE]/90 dark:bg-[#2B2216]/80 border-[#FF5A26]/40 ring-1 ring-[#FF5A26]/20'
+            : 'bg-[#F4F0E8]/75 dark:bg-white/[0.03] border-[#161A11]/[0.07] dark:border-white/[0.08]'
         }`}
       >
         <div className="flex items-center justify-between gap-2">
@@ -501,11 +505,17 @@ export default function WhatIfSimulator({
             return (
               <div
                 key={ttEntry.id}
-                className="flex items-center justify-between gap-2 px-2.5 py-2 rounded-xl bg-[#FAF7F0] border border-[#E4DAC7]/80"
+                className={`flex items-center justify-between gap-2 px-3 py-2.5 rounded-xl border transition-[background-color,border-color] duration-150 ${
+                  act === 'skip'
+                    ? 'bg-[#AE422B]/[0.05] dark:bg-[#E57A6E]/[0.08] border-[#AE422B]/30 dark:border-[#E57A6E]/35'
+                    : act === 'attend'
+                    ? 'bg-[#3F5E24]/[0.05] dark:bg-[#8FB359]/[0.08] border-[#3F5E24]/30 dark:border-[#8FB359]/35'
+                    : 'bg-white dark:bg-[#131811] border-[#161A11]/[0.06] dark:border-white/[0.08]'
+                }`}
               >
                 <div className="min-w-0">
                   <div className="flex flex-wrap items-center gap-1.5">
-                    <span className="font-mono-num text-[10px] font-semibold text-[#4F5D2F]">
+                    <span className="font-mono-num text-[10px] font-semibold text-[#3F4F24] dark:text-[#A8D16D]">
                       {sub.code}
                     </span>
                     <ComponentTypeBadge type={sub.type} compact weight={weight} />
@@ -524,23 +534,24 @@ export default function WhatIfSimulator({
                       </span>
                     )}
                   </div>
-                  <p className="text-xs font-semibold text-[#1F2418] truncate mt-0.5">
-                    {sub.name}
+                  <p className="text-xs font-semibold text-[#1F2418] dark:text-[#FAF7F0] truncate mt-0.5">
+                    {stripTrailingTypeSuffix(sub.name)}
                   </p>
-                  <p className="text-[10px] text-[#5C6152] font-mono-num">
+                  <p className="text-[10.5px] text-[#5C6152] dark:text-[#9CA690] font-mono-num">
                     {merged.label}
                     {!(sub.type === 'Lab' && weight > 1) ? ` · ${weight}h` : ''}
                   </p>
                 </div>
 
-                <div className="flex items-center gap-1 shrink-0">
+                {/* Machined Attend / Skip Dual Switch */}
+                <div className="inline-flex items-center p-[2px] rounded-xl bg-black/[0.045] dark:bg-white/[0.07] border border-black/[0.06] dark:border-white/[0.10] gap-0.5 shrink-0">
                   <button
                     type="button"
                     onClick={() => toggleClassAction(dayObj.dateIso, ttEntry.id, 'attend')}
-                    className={`px-3 py-1.5 min-h-[40px] rounded-lg text-[11px] font-semibold border cursor-pointer transition-colors ${
+                    className={`px-2.5 py-1.5 min-h-[36px] rounded-[9px] text-[11px] font-semibold cursor-pointer transition-[background-color,color,transform] active:scale-[0.97] ${
                       act === 'attend'
-                        ? 'bg-[#4F5D2F] text-[#FAF7F0] border-[#3A4620]'
-                        : 'bg-[#F4EFE6] text-[#4F5D2F] border-[#E4DAC7]'
+                        ? 'glass-jewel-olive border'
+                        : 'text-[#3F4F24] dark:text-[#A8D16D] hover:bg-white/70 dark:hover:bg-white/[0.08]'
                     }`}
                   >
                     Attend
@@ -553,10 +564,10 @@ export default function WhatIfSimulator({
                         : undefined
                     }
                     onClick={() => toggleClassAction(dayObj.dateIso, ttEntry.id, 'skip')}
-                    className={`px-3 py-1.5 min-h-[40px] rounded-lg text-[11px] font-semibold border cursor-pointer transition-colors ${
+                    className={`px-2.5 py-1.5 min-h-[36px] rounded-[9px] text-[11px] font-semibold cursor-pointer transition-[background-color,color,transform] active:scale-[0.97] ${
                       act === 'skip'
-                        ? 'bg-[#B8543B] text-[#FAF7F0] border-[#8E3B27]'
-                        : 'bg-[#F4EFE6] text-[#B8543B] border-[#E4DAC7]'
+                        ? 'glass-jewel-danger border'
+                        : 'text-[#AE422B] dark:text-[#F09A8C] hover:bg-white/70 dark:hover:bg-white/[0.08]'
                     }`}
                   >
                     Skip
@@ -626,12 +637,13 @@ export default function WhatIfSimulator({
       {/* Top Subject-Wise Drop Warning / Safe Banner */}
       {simulatedCount > 0 && (
         <div
-          className={`rounded-2xl p-4 border flex items-start gap-3 ${
-            !isPreSemBaseline && simulatedSummary.dangerSubjects.length > 0
-              ? 'bg-[#F8ECE7]/92 border-[#B8543B]/35 text-[#8E3B27]'
-              : isPreSemBaseline && overBudgetCount > 0
-              ? 'bg-[#F8ECE7]/92 border-[#B8543B]/35 text-[#8E3B27]'
-              : 'bg-[#4F5D2F]/10 border-[#4F5D2F]/30 text-[#3A4620]'
+          className={`rounded-2xl p-4 border flex items-start gap-3 shadow-xs ${
+            (!isPreSemBaseline && simulatedSummary.dangerSubjects.length > 0) ||
+            (isPreSemBaseline && overBudgetCount > 0)
+              ? 'bg-[#FFF3F0] dark:bg-[#231412] border-[#B8543B]/35 text-[#8E3B27] dark:text-[#F5ACA3]'
+              : isPreSemBaseline
+              ? 'bg-[#FFF9F0] dark:bg-[#221D12] border-[#C98A2E]/35 text-[#7A5114] dark:text-[#F2C97D]'
+              : 'bg-[#F3F7EC] dark:bg-[#171F13] border-[#4F5D2F]/30 text-[#3A4620] dark:text-[#C8E89A]'
           }`}
         >
           {(!isPreSemBaseline && simulatedSummary.dangerSubjects.length > 0) ||
@@ -683,13 +695,14 @@ export default function WhatIfSimulator({
         </div>
       )}
 
-      {/* Top Simulator Summary & 3D Projected Subject Astrolabe */}
+      {/* Top Obsidian Blast-Radius Flight Console & Ghost-Delta Impact Matrix */}
       {(() => {
         const totalSubs = state.subjects.length;
         const baseTracked = Number(baselineSummary.trackedCount) || 0;
         const baseSafe = Number(baselineSummary.safeCount) || 0;
         const projTracked = Number(simulatedSummary.trackedCount) || 0;
         const projSafe = Number(simulatedSummary.safeCount) || 0;
+        const safeDelta = projSafe - baseSafe;
         const projHudValue =
           projTracked > 0
             ? `${projSafe} / ${projTracked} SAFE`
@@ -708,194 +721,380 @@ export default function WhatIfSimulator({
             : totalSubs > 0
             ? `0 / ${totalSubs} loaded`
             : '0 courses';
+
+        const consoleMood = isPreSemBaseline
+          ? overBudgetCount > 0
+            ? 'danger'
+            : skippedCount > 0
+            ? 'borderline'
+            : 'safe'
+          : dangerCount > 0
+          ? 'danger'
+          : simulatedSummary.borderlineCount > 0
+          ? 'borderline'
+          : 'safe';
+
         return (
-      <div
-        ref={summaryRef}
-        data-tour="whatif-projected-summary"
-        className="order-2 lg:order-1 grid grid-cols-1 lg:grid-cols-12 gap-4 sm:gap-5"
-      >
-        <div className="lg:col-span-5 editorial-card-elevated rounded-3xl p-4 sm:p-5 flex flex-col items-center justify-center">
-          <AttendanceOrbCanvas
-            percentage={simulatedSummary.eligibilityRatioPct}
-            status={simulatedSummary.status}
-            targetPercentage={targetPct}
-            hudTopLabel="PROJECTED"
-            hudMainValue={projHudValue}
-            hudSubline={
-              simulatedCount === 0
-                ? simLowest
-                  ? `Lowest: ${simLowest.subject.code} · ${simLowest.stats.percentage.toFixed(1)}%`
-                  : totalSubs > 0
-                  ? 'Tap classes below'
-                  : 'No courses yet'
-                : `${skippedCount} skipped · ${attendedCount} attended`
-            }
-            satellites={simSatellites}
-            hasDangerSubject={simulatedSummary.dangerCount > 0}
-            heightClass="h-[260px]"
-          />
-
-          <div className="w-full mt-2 p-3.5 rounded-2xl glass-liquid-inset flex items-center justify-between text-xs">
-            <div>
-              <span className="text-[#5C6152] dark:text-[#A5AE98] block">Current Safe Subjects</span>
-              <span className="tabular-nums text-base font-semibold text-[#1F2418] dark:text-[#F2ECE0]">
-                {baseLabel}
-              </span>
-            </div>
-            <ArrowRight className="w-4 h-4 text-[#5C6152]" aria-hidden="true" />
-            <div className="text-right">
-              <span className="text-[#5C6152] dark:text-[#A5AE98] block">Projected Safe</span>
-              <span
-                className="tabular-nums text-base font-semibold"
-                style={{ color: STATUS_COLORS[simulatedSummary.status]?.hex }}
-              >
-                {projLabel}
-              </span>
-            </div>
-          </div>
-        </div>
-
-        {/* Before vs After Subject Impact */}
-        <div className="lg:col-span-7 editorial-card rounded-3xl p-5 sm:p-6 space-y-4">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <div className="flex items-center gap-2">
-              <Sliders className="w-4 h-4 text-[#4F5D2F] dark:text-[#9AC062]" aria-hidden="true" />
-              <h2 className="font-display text-xl font-medium tracking-[-0.02em] text-[#1F2418] dark:text-[#F2ECE0]">
-                What-If Subject Impact
-              </h2>
-            </div>
-            <button
-              type="button"
-              onClick={() => applyPreset('clear')}
-              className="glass-liquid-pill inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-medium text-[#3A4620] dark:text-[#D5DFCA] cursor-pointer"
+          <div
+            ref={summaryRef}
+            data-tour="whatif-projected-summary"
+            className="order-2 lg:order-1 space-y-5"
+          >
+            {/* Obsidian Flight Console Monolith */}
+            <div
+              data-mood={consoleMood}
+              className="hero-obsidian-stage rounded-[24px] p-4 sm:p-6 overflow-hidden"
             >
-              <RotateCcw className="w-3.5 h-3.5" aria-hidden="true" />
-              <span>Reset Simulation</span>
-            </button>
-          </div>
+              <span className="instrument-reticle" aria-hidden="true" />
+              <div className="relative z-10 grid grid-cols-1 lg:grid-cols-12 gap-5 items-center">
+                {/* 3D Projected Astrolabe */}
+                <div className="lg:col-span-5">
+                  <AttendanceOrbCanvas
+                    percentage={simulatedSummary.eligibilityRatioPct}
+                    status={simulatedSummary.status}
+                    targetPercentage={targetPct}
+                    hudTopLabel="PROJECTED"
+                    hudMainValue={projHudValue}
+                    hudSubline={
+                      simulatedCount === 0
+                        ? simLowest
+                          ? `Lowest: ${simLowest.subject.code} · ${simLowest.stats.percentage.toFixed(1)}%`
+                          : totalSubs > 0
+                          ? 'Tap classes below'
+                          : 'No courses yet'
+                        : `${skippedCount} skipped · ${attendedCount} attended`
+                    }
+                    satellites={simSatellites}
+                    hasDangerSubject={simulatedSummary.dangerCount > 0}
+                    heightClass="h-[250px] sm:h-[268px]"
+                  />
+                </div>
 
-          <p className="text-xs text-[#5C6152] dark:text-[#A5AE98]">
-            Test skipping tomorrow, Friday, or a multi-day trip to see exact per-subject {targetPct}% eligibility impact without altering real records.
-          </p>
-
-          {/* Quick Scenario Presets (with nearest Bridge Day chip) */}
-          <div className="preset-scroll-fade flex overflow-x-auto sm:flex-wrap gap-2 no-scrollbar pb-1 -mx-1 px-2 sm:px-1">
-            {nearestBridge && (
-              <button
-                type="button"
-                data-testid="whatif-bridge-preset"
-                onClick={() => applyPreset('bridge')}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 min-h-[38px] rounded-full bg-[#FF5A26]/12 border border-[#FF5A26]/35 hover:border-[#FF5A26] text-xs font-semibold text-[#C94218] dark:text-[#FF8F6B] transition-colors cursor-pointer whitespace-nowrap shrink-0"
-              >
-                <Sparkles className="w-3.5 h-3.5" aria-hidden="true" />
-                <span>{nearestBridge.shortLabel}</span>
-              </button>
-            )}
-            {[
-              { id: 'tomorrow', label: 'Tomorrow' },
-              { id: 'friday', label: 'This Friday' },
-              { id: 'trip3', label: '3-Day Trip' },
-              { id: 'attend7', label: 'Next 7 Days' },
-            ].map((preset) => (
-              <button
-                key={preset.id}
-                type="button"
-                onClick={() => applyPreset(preset.id)}
-                className="glass-liquid-pill inline-flex items-center gap-1.5 px-3 py-1.5 min-h-[38px] rounded-full text-xs font-medium text-[#3A4620] dark:text-[#D5DFCA] cursor-pointer whitespace-nowrap shrink-0"
-              >
-                <span>{preset.label}</span>
-              </button>
-            ))}
-          </div>
-
-          {/* Per-subject Before vs After Cards */}
-          <div className="scroll-fade-bottom grid grid-cols-2 xl:grid-cols-3 gap-2 sm:gap-2.5 max-h-none sm:max-h-[420px] sm:overflow-y-auto sm:pr-1 sm:pb-6">
-            {state.subjects.map((sub) => {
-              const before = baselineSummary.subjectStatsMap[sub.id];
-              const after = simulatedSummary.subjectStatsMap[sub.id];
-              const simSkipHrs = simSkipHoursBySub[sub.id] || 0;
-              const changed =
-                before.total !== after.total || before.attended !== after.attended;
-              const afterMeta = STATUS_COLORS[after.status] || STATUS_COLORS.unlogged;
-              const statusShifted = before.status !== after.status;
-              const isPreSem = before.total === 0;
-              const beforeBudget = Number(before.endSemSkipsLeftSessions) || 0;
-              const afterBudget = isPreSem && simSkipHrs > 0
-                ? Math.floor((Number(before.maxEndSemAbsencesHours || 0) - simSkipHrs) / Math.max(1, Number(sub.weight) || 1))
-                : beforeBudget;
-
-              return (
-                <motion.div
-                  key={sub.id}
-                  layout
-                  className={`p-3 rounded-2xl border transition-colors ${
-                    changed
-                      ? 'bg-[#FAF7F0] border-[#4F5D2F]/45 shadow-xs'
-                      : 'bg-[#F4EFE6]/65 border-[#E4DAC7]'
-                  }`}
-                >
-                  <div className="flex items-start justify-between gap-2">
-                    <div className="min-w-0">
-                      <div className="flex flex-wrap items-center gap-1.5">
-                        <span className="font-mono-num text-[10px] font-semibold text-[#4F5D2F]">
-                          {sub.code}
+                {/* Control Deck, Kinetic Delta Telemetry & Hardware Keys */}
+                <div className="lg:col-span-7 space-y-4">
+                  <div className="flex flex-wrap items-start justify-between gap-2">
+                    <div>
+                      <p
+                        className={`text-xs font-medium inline-flex items-center gap-1.5 ${
+                          consoleMood === 'danger'
+                            ? 'text-[#F09A8C]'
+                            : consoleMood === 'borderline'
+                            ? 'text-[#F2C97D]'
+                            : 'text-[#A8D16D]'
+                        }`}
+                      >
+                        <Sliders className="w-3.5 h-3.5" aria-hidden="true" />
+                        <span>
+                          {simulatedCount === 0
+                            ? 'Standby · Ready to simulate'
+                            : isPreSemBaseline
+                            ? overBudgetCount > 0
+                              ? `Budget alert · ${overBudgetCount} course${overBudgetCount > 1 ? 's' : ''} over sem budget`
+                              : `Pre-semester preview · ${skippedCount} skip${skippedCount === 1 ? '' : 's'} within sem budget`
+                            : dangerCount > 0
+                            ? `Blast radius · ${dangerCount} course${dangerCount > 1 ? 's' : ''} below ${targetPct}%`
+                            : 'Blast radius contained · All eligible'}
                         </span>
-                        <ComponentTypeBadge type={sub.type} weight={sub.weight} />
-                      </div>
-                      <p className="text-xs font-semibold text-[#1F2418] truncate mt-0.5">
-                        {stripTrailingTypeSuffix(sub.name)}
+                      </p>
+                      <h2 className="font-display text-2xl sm:text-[1.85rem] font-medium tracking-[-0.025em] text-[#FAF7F0] mt-1">
+                        What-If Flight Console
+                      </h2>
+                      <p className="text-xs text-[#A9B49D] mt-1">
+                        Test skipping tomorrow, Friday, or a multi-day trip without touching your real attendance logs.
                       </p>
                     </div>
-                    {statusShifted && (
-                      <span
-                        className={`text-[10px] font-semibold px-2 py-0.5 rounded-full border shrink-0 ${afterMeta.badgeBg}`}
-                      >
-                        → {afterMeta.label}
-                      </span>
-                    )}
+
+                    <button
+                      type="button"
+                      onClick={() => applyPreset('clear')}
+                      className="hardware-key inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-medium cursor-pointer shrink-0"
+                    >
+                      <RotateCcw className="w-3.5 h-3.5" aria-hidden="true" />
+                      <span>Reset</span>
+                    </button>
                   </div>
 
-                  <div className="mt-2.5 flex items-center justify-between gap-2">
-                    {isPreSem && simSkipHrs > 0 ? (
-                      <div className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-[#FAF7F0] border border-[#E4DAC7] text-[11px] font-mono-num">
-                        <span className="text-[#5C6152]">{beforeBudget}</span>
-                        <ArrowRight className="w-3 h-3 text-[#5C6152] shrink-0" />
-                        <span
-                          className={`font-semibold ${
-                            afterBudget < 0 ? 'text-[#B8543B]' : 'text-[#3A4620]'
+                  {/* Kinetic Delta Telemetry Bar */}
+                  <div className="rounded-2xl bg-white/[0.06] border border-white/[0.11] p-3.5 sm:p-4 grid grid-cols-1 sm:grid-cols-3 gap-3 items-center">
+                    <div>
+                      <span className="text-[11px] text-[#A9B49D] block">Current Safe</span>
+                      <span className="font-display tabular-nums text-lg sm:text-xl font-medium text-[#FAF7F0]">
+                        {baseLabel}
+                      </span>
+                    </div>
+
+                    <div className="flex sm:flex-col items-center sm:items-center justify-start gap-2 sm:gap-1">
+                      <ArrowRight className="w-4 h-4 text-[#A9B49D]" aria-hidden="true" />
+                      <span
+                        className={`inline-flex items-center px-2 py-0.5 rounded-full font-mono-num text-[10.5px] font-semibold border ${
+                          simulatedCount === 0
+                            ? 'bg-white/[0.06] border-white/[0.12] text-[#A9B49D]'
+                            : safeDelta < 0 || overBudgetCount > 0
+                            ? 'bg-[#E57A6E]/18 border-[#E57A6E]/40 text-[#F6B2AA]'
+                            : safeDelta > 0
+                            ? 'bg-[#A8D16D]/18 border-[#A8D16D]/40 text-[#C8E89A]'
+                            : 'bg-[#A8D16D]/12 border-[#A8D16D]/30 text-[#C8E89A]'
+                        }`}
+                      >
+                        {simulatedCount === 0
+                          ? 'No delta'
+                          : isPreSemBaseline
+                          ? overBudgetCount > 0
+                            ? `${overBudgetCount} over budget`
+                            : 'Within budget'
+                          : safeDelta === 0
+                          ? '0 broken'
+                          : safeDelta < 0
+                          ? `${safeDelta} at risk`
+                          : `+${safeDelta} recovered`}
+                      </span>
+                    </div>
+
+                    <div className="sm:text-right">
+                      <span className="text-[11px] text-[#A9B49D] block">Projected Safe</span>
+                      <span
+                        className="font-display tabular-nums text-lg sm:text-xl font-medium"
+                        style={{
+                          color:
+                            simulatedSummary.status === 'danger'
+                              ? '#F09A8C'
+                              : simulatedSummary.status === 'borderline'
+                              ? '#F2C97D'
+                              : '#A8D16D',
+                        }}
+                      >
+                        {projLabel}
+                      </span>
+                    </div>
+                  </div>
+
+                  {/* Machined Hardware Scenario Keys */}
+                  <div className="space-y-2">
+                    <p className="text-[10.5px] font-medium text-[#A9B49D]">
+                      Quick scenarios
+                    </p>
+                    <div className="flex overflow-x-auto sm:flex-wrap gap-2 no-scrollbar pb-1">
+                      {nearestBridge && (
+                        <button
+                          type="button"
+                          data-testid="whatif-bridge-preset"
+                          onClick={() => applyPreset('bridge')}
+                          className={`hardware-key inline-flex items-center gap-1.5 px-3 py-2 min-h-[38px] rounded-xl text-xs font-semibold cursor-pointer whitespace-nowrap shrink-0 ${
+                            activePreset === 'bridge' ? 'hardware-key-active' : 'border-[#FF8F6B]/40 text-[#FFB39A]'
                           }`}
                         >
-                          {afterBudget} left
-                        </span>
-                      </div>
-                    ) : (
-                      <div className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-[#FAF7F0] border border-[#E4DAC7] text-xs font-mono-num">
-                        <span className="text-[#5C6152]">
-                          {before.percentage !== null ? `${before.percentage.toFixed(1)}%` : '—'}
-                        </span>
-                        <ArrowRight className="w-3 h-3 text-[#5C6152] shrink-0" />
-                        <span className="font-semibold" style={{ color: afterMeta.hex }}>
-                          {after.percentage !== null ? `${after.percentage.toFixed(1)}%` : '—'}
-                        </span>
-                      </div>
-                    )}
-
-                    {after.total > 0 && (
-                      <p className="text-[11px] text-[#5C6152] truncate">
-                        {after.percentage + 1e-9 >= after.targetPct
-                          ? after.safeSkipsSessions > 0
-                            ? `${after.safeSkipsSessions} skips left`
-                            : '0 skips left'
-                          : `Need +${after.mustAttendSessions}`}
-                      </p>
-                    )}
+                          <span
+                            className={`w-1.5 h-1.5 rounded-full ${
+                              activePreset === 'bridge' ? 'bg-[#C8E89A] shadow-[0_0_6px_#C8E89A]' : 'bg-[#FF7D52]'
+                            }`}
+                            aria-hidden="true"
+                          />
+                          <Sparkles className="w-3 h-3" aria-hidden="true" />
+                          <span>{nearestBridge.shortLabel}</span>
+                        </button>
+                      )}
+                      {[
+                        { id: 'tomorrow', label: 'Skip Tomorrow' },
+                        { id: 'friday', label: 'This Friday' },
+                        { id: 'trip3', label: '3-Day Trip' },
+                        { id: 'attend7', label: 'Attend Next 7d' },
+                      ].map((preset) => {
+                        const isPresetActive = activePreset === preset.id && simulatedCount > 0;
+                        return (
+                          <button
+                            key={preset.id}
+                            type="button"
+                            onClick={() => applyPreset(preset.id)}
+                            className={`hardware-key inline-flex items-center gap-1.5 px-3 py-2 min-h-[38px] rounded-xl text-xs font-medium cursor-pointer whitespace-nowrap shrink-0 ${
+                              isPresetActive ? 'hardware-key-active' : ''
+                            }`}
+                          >
+                            <span
+                              className={`w-1.5 h-1.5 rounded-full transition-colors ${
+                                isPresetActive
+                                  ? 'bg-[#C8E89A] shadow-[0_0_6px_#C8E89A]'
+                                  : preset.id === 'attend7'
+                                  ? 'bg-[#A8D16D]/55'
+                                  : 'bg-white/25'
+                              }`}
+                              aria-hidden="true"
+                            />
+                            <span>{preset.label}</span>
+                          </button>
+                        );
+                      })}
+                    </div>
                   </div>
-                </motion.div>
-              );
-            })}
+                </div>
+              </div>
+            </div>
+
+            {/* Ghost-Delta Impact Matrix (Pure Porcelain / Obsidian Subject Grid) */}
+            <div className="glass-liquid-card rounded-[22px] p-4 sm:p-5 space-y-3.5">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <h3 className="font-display text-lg font-medium tracking-[-0.02em] text-[#161A11] dark:text-[#FAF7F0]">
+                  Ghost-Delta Subject Impact
+                </h3>
+                <span className="text-[11px] text-[#5C6152] dark:text-[#9CA690] tabular-nums">
+                  {state.subjects.length} courses · hatched slice shows delta across {targetPct}% pin
+                </span>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5 sm:gap-3">
+                {state.subjects.map((sub) => {
+                  const before = baselineSummary.subjectStatsMap[sub.id];
+                  const after = simulatedSummary.subjectStatsMap[sub.id];
+                  const simSkipHrs = simSkipHoursBySub[sub.id] || 0;
+                  const changed =
+                    before.total !== after.total || before.attended !== after.attended;
+                  const afterMeta = STATUS_COLORS[after.status] || STATUS_COLORS.unlogged;
+                  const isPreSem = before.total === 0;
+                  const beforeBudget = Number(before.endSemSkipsLeftSessions) || 0;
+                  const afterBudget =
+                    isPreSem && simSkipHrs > 0
+                      ? Math.floor(
+                          (Number(before.maxEndSemAbsencesHours || 0) - simSkipHrs) /
+                            Math.max(1, Number(sub.weight) || 1)
+                        )
+                      : beforeBudget;
+                  const pctDelta =
+                    before.percentage !== null && after.percentage !== null
+                      ? after.percentage - before.percentage
+                      : null;
+                  const brokeThreshold =
+                    before.percentage !== null &&
+                    after.percentage !== null &&
+                    before.percentage + 1e-9 >= targetPct &&
+                    after.percentage + 1e-9 < targetPct;
+
+                  return (
+                    <motion.div
+                      key={sub.id}
+                      layout
+                      className={`p-3.5 rounded-2xl border transition-[background-color,border-color,box-shadow] duration-150 space-y-2.5 ${
+                        brokeThreshold
+                          ? 'bg-[#FFF5F2] dark:bg-[#231412] border-[#AE422B]/45 dark:border-[#E57A6E]/45 ring-1 ring-[#AE422B]/15'
+                          : changed
+                          ? 'bg-white dark:bg-[#171E14] border-[#3F4F24]/40 dark:border-[#8FB359]/40 shadow-sm'
+                          : 'bg-[#F4F0E8]/65 dark:bg-white/[0.03] border-[#161A11]/[0.06] dark:border-white/[0.08]'
+                      }`}
+                    >
+                      <div className="flex items-start justify-between gap-2">
+                        <div className="min-w-0">
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <span className="font-mono-num text-[10.5px] font-semibold text-[#3F4F24] dark:text-[#A8D16D]">
+                              {sub.code}
+                            </span>
+                            <ComponentTypeBadge type={sub.type} weight={sub.weight} compact />
+                          </div>
+                          <p className="text-xs font-medium text-[#161A11] dark:text-[#FAF7F0] truncate mt-0.5">
+                            {stripTrailingTypeSuffix(sub.name)}
+                          </p>
+                        </div>
+
+                        {pctDelta !== null && Math.abs(pctDelta) > 0.05 ? (
+                          <span
+                            className={`px-2 py-0.5 rounded-full font-mono-num text-[10px] font-semibold shrink-0 ${
+                              pctDelta < 0
+                                ? 'bg-[#AE422B]/12 text-[#8E3B27] dark:bg-[#E57A6E]/18 dark:text-[#F5ACA3]'
+                                : 'bg-[#3F5E24]/12 text-[#2E3B18] dark:bg-[#8FB359]/18 dark:text-[#C8E89A]'
+                            }`}
+                          >
+                            {pctDelta > 0 ? `+${pctDelta.toFixed(1)}%` : `${pctDelta.toFixed(1)}%`}
+                          </span>
+                        ) : isPreSem && simSkipHrs > 0 ? (
+                          <span
+                            className={`px-2 py-0.5 rounded-full font-mono-num text-[10px] font-semibold shrink-0 ${
+                              afterBudget < 0
+                                ? 'bg-[#AE422B]/12 text-[#8E3B27] dark:text-[#F5ACA3]'
+                                : 'bg-[#C98A2E]/14 text-[#8E5B12] dark:text-[#F2C97D]'
+                            }`}
+                          >
+                            -{simSkipHrs}h
+                          </span>
+                        ) : null}
+                      </div>
+
+                      {/* Side-by-side Editorial Delta Readout */}
+                      <div className="flex items-baseline justify-between gap-2 tabular-nums">
+                        {isPreSem && simSkipHrs > 0 ? (
+                          <div className="inline-flex items-baseline gap-1.5 text-xs">
+                            <span className="text-[#5C6152] dark:text-[#9CA690]">
+                              {beforeBudget} skips
+                            </span>
+                            <ArrowRight className="w-3 h-3 text-[#5C6152] self-center" aria-hidden="true" />
+                            <span
+                              className={`font-display text-base font-medium ${
+                                afterBudget < 0
+                                  ? 'text-[#AE422B] dark:text-[#F09A8C]'
+                                  : 'text-[#3F5E24] dark:text-[#A8D16D]'
+                              }`}
+                            >
+                              {afterBudget} left
+                            </span>
+                          </div>
+                        ) : (
+                          <div className="inline-flex items-baseline gap-1.5">
+                            <span className="text-xs text-[#5C6152] dark:text-[#9CA690]">
+                              {before.percentage !== null ? `${before.percentage.toFixed(1)}%` : '—'}
+                            </span>
+                            {changed && (
+                              <>
+                                <ArrowRight className="w-3 h-3 text-[#5C6152] self-center" aria-hidden="true" />
+                                <span
+                                  className="font-display text-lg font-medium leading-none"
+                                  style={{ color: afterMeta.hex }}
+                                >
+                                  {after.percentage !== null ? `${after.percentage.toFixed(1)}%` : '—'}
+                                </span>
+                              </>
+                            )}
+                          </div>
+                        )}
+
+                        <span
+                          className={`text-[10.5px] font-medium truncate ${
+                            isPreSem && simSkipHrs > 0
+                              ? afterBudget < 0
+                                ? 'text-[#8E3B27] dark:text-[#F5ACA3]'
+                                : 'text-[#8E5B12] dark:text-[#F2C97D]'
+                              : brokeThreshold
+                              ? 'text-[#8E3B27] dark:text-[#F5ACA3]'
+                              : after.status === 'danger'
+                              ? 'text-[#8E3B27] dark:text-[#F09A8C]'
+                              : 'text-[#5C6152] dark:text-[#A5AE98]'
+                          }`}
+                        >
+                          {isPreSem && simSkipHrs > 0
+                            ? afterBudget < 0
+                              ? 'Exceeds sem budget'
+                              : `Budget ok · ${afterBudget} left`
+                            : after.total > 0
+                            ? after.percentage + 1e-9 >= after.targetPct
+                              ? after.safeSkipsSessions > 0
+                                ? `Still Safe · +${after.safeSkipsSessions}`
+                                : 'On edge · 0 skips'
+                              : `Breaks ${targetPct}% · Need +${after.mustAttendSessions}`
+                            : `${beforeBudget} sem skips`}
+                        </span>
+                      </div>
+
+                      {/* VernierGauge in Ghost-Delta Mode */}
+                      <VernierGauge
+                        value={before.percentage}
+                        projectedValue={changed ? after.percentage : null}
+                        targetPct={targetPct}
+                        status={after.status}
+                        size="sm"
+                        showTicks={true}
+                        label={`${sub.code} simulation gauge`}
+                      />
+                    </motion.div>
+                  );
+                })}
+              </div>
+            </div>
           </div>
-        </div>
-      </div>
         );
       })()}
 
