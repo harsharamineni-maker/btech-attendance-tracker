@@ -139,13 +139,12 @@ export default function EditLivePackModal({
         >
           <div className="modal-sticky-header shrink-0 px-4 sm:px-5 pt-4 pb-3.5 flex items-start justify-between gap-3">
             <div className="min-w-0">
-              <div className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wider text-[#3F4F24] dark:text-[#9AC062]">
-                <Layers className="w-3.5 h-3.5" />
-                <span>Edit Live Pack · v{pack.version || 1} → v{nextVersion}</span>
-              </div>
               <h3 className="font-display text-lg font-medium text-[#161A11] dark:text-[#F2ECE0] truncate">
-                {pack.packId}
+                <span className="font-mono-num">{pack.packId}</span>
               </h3>
+              <p className="text-xs text-[#4A5042] dark:text-[#A5AE98] tabular-nums">
+                Version v{pack.version || 1} → v{nextVersion}
+              </p>
             </div>
             <button
               type="button"
@@ -153,7 +152,7 @@ export default function EditLivePackModal({
               aria-label="Close Edit Live Pack modal"
               className="glass-liquid-pill w-9 h-9 rounded-full flex items-center justify-center text-[#4A5042] dark:text-[#A5AE98] hover:text-[#161A11] shrink-0 cursor-pointer"
             >
-              <X className="w-4 h-4" />
+              <X className="w-4 h-4" aria-hidden="true" />
             </button>
           </div>
 
@@ -161,87 +160,101 @@ export default function EditLivePackModal({
             {/* Metadata */}
             <div className="glass-liquid-inset rounded-2xl p-3.5 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5">
               <div>
-                <label className="block text-[10px] font-semibold uppercase tracking-wider text-[#5C6152] mb-1">
+                <label htmlFor="edit-pack-branch" className="block text-[11px] font-medium text-[#5C6152] dark:text-[#A5AE98] mb-1">
                   Branch
                 </label>
                 <input
+                  id="edit-pack-branch"
                   type="text"
+                  spellCheck={false}
+                  autoComplete="off"
                   value={branch}
                   onChange={(e) => setBranch(e.target.value)}
-                  className="w-full px-3 py-1.5 rounded-xl bg-white/60 dark:bg-black/25 border border-black/[0.08] text-xs"
+                  className="w-full px-3 py-1.5 rounded-xl bg-white/60 dark:bg-black/25 border border-black/[0.08] dark:border-white/[0.12] text-xs"
                 />
               </div>
               <div>
-                <label className="block text-[10px] font-semibold uppercase tracking-wider text-[#5C6152] mb-1">
+                <label htmlFor="edit-pack-section" className="block text-[11px] font-medium text-[#5C6152] dark:text-[#A5AE98] mb-1">
                   Section / Batch
                 </label>
                 <input
+                  id="edit-pack-section"
                   type="text"
+                  spellCheck={false}
+                  autoComplete="off"
                   value={sectionOrBatch}
                   onChange={(e) => setSectionOrBatch(e.target.value)}
-                  className="w-full px-3 py-1.5 rounded-xl bg-white/60 dark:bg-black/25 border border-black/[0.08] text-xs"
+                  className="w-full px-3 py-1.5 rounded-xl bg-white/60 dark:bg-black/25 border border-black/[0.08] dark:border-white/[0.12] text-xs"
                 />
               </div>
               <div>
-                <label className="block text-[10px] font-semibold uppercase tracking-wider text-[#5C6152] mb-1">
+                <label htmlFor="edit-pack-year" className="block text-[11px] font-medium text-[#5C6152] dark:text-[#A5AE98] mb-1">
                   Year
                 </label>
                 <input
+                  id="edit-pack-year"
                   type="text"
                   value={yearLabel}
                   onChange={(e) => setYearLabel(e.target.value)}
-                  className="w-full px-3 py-1.5 rounded-xl bg-white/60 dark:bg-black/25 border border-black/[0.08] text-xs"
+                  className="w-full px-3 py-1.5 rounded-xl bg-white/60 dark:bg-black/25 border border-black/[0.08] dark:border-white/[0.12] text-xs"
                 />
               </div>
               <div>
-                <label className="block text-[10px] font-semibold uppercase tracking-wider text-[#5C6152] mb-1">
-                  Semester Label
+                <label htmlFor="edit-pack-semester" className="block text-[11px] font-medium text-[#5C6152] dark:text-[#A5AE98] mb-1">
+                  Semester label
                 </label>
                 <input
+                  id="edit-pack-semester"
                   type="text"
                   value={semesterLabel}
                   onChange={(e) => setSemesterLabel(e.target.value)}
-                  className="w-full px-3 py-1.5 rounded-xl bg-white/60 dark:bg-black/25 border border-black/[0.08] text-xs"
+                  className="w-full px-3 py-1.5 rounded-xl bg-white/60 dark:bg-black/25 border border-black/[0.08] dark:border-white/[0.12] text-xs"
                 />
               </div>
               <div className="sm:col-span-2 lg:col-span-4">
-                <label className="block text-[10px] font-semibold uppercase tracking-wider text-[#5C6152] mb-1">
+                <label htmlFor="edit-pack-changelog" className="block text-[11px] font-medium text-[#5C6152] dark:text-[#A5AE98] mb-1">
                   Changelog (shown to students)
                 </label>
                 <input
+                  id="edit-pack-changelog"
                   type="text"
                   placeholder="e.g., Moved CSLA102 Lab to Wed 10:00"
                   value={changelog}
                   onChange={(e) => setChangelog(e.target.value)}
-                  className="w-full px-3 py-1.5 rounded-xl bg-white/60 dark:bg-black/25 border border-black/[0.08] text-xs"
+                  className="w-full px-3 py-1.5 rounded-xl bg-white/60 dark:bg-black/25 border border-black/[0.08] dark:border-white/[0.12] text-xs"
                 />
               </div>
             </div>
 
             {/* Quick Subjects Add/Remove */}
             <div className="glass-liquid-inset rounded-2xl p-3.5 space-y-2.5">
-              <p className="text-[11px] font-semibold uppercase tracking-wider text-[#3F4F24] dark:text-[#9AC062]">
+              <p className="text-xs font-medium text-[#3F4F24] dark:text-[#9AC062] tabular-nums">
                 Subjects ({subjects.length})
               </p>
               <form onSubmit={handleAddSubject} className="grid grid-cols-1 sm:grid-cols-12 gap-2">
                 <input
                   type="text"
+                  aria-label="Course code"
+                  spellCheck={false}
+                  autoComplete="off"
                   placeholder="Code (CSLA102)"
                   value={newCode}
                   onChange={(e) => setNewCode(e.target.value)}
-                  className="sm:col-span-3 px-2.5 py-1.5 rounded-xl bg-white/60 dark:bg-black/25 border border-black/[0.08] text-xs"
+                  className="sm:col-span-3 px-2.5 py-1.5 rounded-xl bg-white/60 dark:bg-black/25 border border-black/[0.08] dark:border-white/[0.12] font-mono-num text-xs"
                 />
                 <input
                   type="text"
+                  aria-label="Course name"
                   placeholder="Course name"
                   value={newName}
                   onChange={(e) => setNewName(e.target.value)}
-                  className="sm:col-span-5 px-2.5 py-1.5 rounded-xl bg-white/60 dark:bg-black/25 border border-black/[0.08] text-xs"
+                  className="sm:col-span-5 px-2.5 py-1.5 rounded-xl bg-white/60 dark:bg-black/25 border border-black/[0.08] dark:border-white/[0.12] text-xs"
                 />
                 <select
+                  aria-label="Component type"
                   value={newType}
                   onChange={(e) => setNewType(e.target.value)}
-                  className="sm:col-span-2 px-2 py-1.5 rounded-xl bg-white/60 dark:bg-black/25 border border-black/[0.08] text-xs"
+                  className="sm:col-span-2 px-2 py-1.5 rounded-xl bg-white/60 dark:bg-[#1C2217] border border-black/[0.08] dark:border-white/[0.12] text-xs"
                 >
                   <option value="Lecture">Lecture</option>
                   <option value="Lab">Lab</option>
@@ -249,9 +262,9 @@ export default function EditLivePackModal({
                 </select>
                 <button
                   type="submit"
-                  className="sm:col-span-2 glass-liquid-pill inline-flex items-center justify-center gap-1 px-2.5 py-1.5 rounded-xl text-xs font-semibold text-[#3F4F24] cursor-pointer"
+                  className="sm:col-span-2 glass-liquid-pill inline-flex items-center justify-center gap-1 px-2.5 py-1.5 rounded-xl text-xs font-semibold text-[#3F4F24] dark:text-[#9AC062] cursor-pointer"
                 >
-                  <Plus className="w-3.5 h-3.5" />
+                  <Plus className="w-3.5 h-3.5" aria-hidden="true" />
                   <span>Add</span>
                 </button>
               </form>
@@ -269,7 +282,7 @@ export default function EditLivePackModal({
                       className="opacity-60 hover:text-[#AE422B] cursor-pointer"
                       aria-label={`Remove ${s.code}`}
                     >
-                      <Trash2 className="w-2.5 h-2.5" />
+                      <Trash2 className="w-2.5 h-2.5" aria-hidden="true" />
                     </button>
                   </span>
                 ))}
@@ -300,7 +313,7 @@ export default function EditLivePackModal({
               onClick={handlePublish}
               className="glass-jewel-olive min-h-[40px] inline-flex items-center gap-1.5 px-4 py-2 rounded-full text-xs font-semibold disabled:opacity-50 cursor-pointer"
             >
-              <Send className="w-3.5 h-3.5" />
+              <Send className="w-3.5 h-3.5" aria-hidden="true" />
               <span>{saving ? 'Publishing…' : `Publish v${nextVersion}`}</span>
             </button>
           </div>

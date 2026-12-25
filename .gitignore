@@ -6,3 +6,6 @@ dist/
 *firebase-adminsdk*.json
 .vercel
 .env*
+
+.agent/
+api/*.txt

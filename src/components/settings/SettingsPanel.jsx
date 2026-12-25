@@ -84,7 +84,7 @@ function IosSwitch({ checked, onChange, label }) {
       aria-checked={checked}
       aria-label={label}
       onClick={onChange}
-      className={`relative inline-flex h-7 w-12 shrink-0 items-center rounded-full p-0.5 transition-colors duration-200 cursor-pointer focus:outline-none ${
+      className={`relative inline-flex h-7 w-12 shrink-0 items-center rounded-full p-0.5 transition-colors duration-200 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#3F4F24]/55 dark:focus-visible:ring-[#8FB359]/65 focus-visible:ring-offset-2 focus-visible:ring-offset-[#FAF7F0] dark:focus-visible:ring-offset-[#12150F] ${
         checked
           ? 'bg-[#3F4F24] dark:bg-[#66823A]'
           : 'bg-black/[0.14] dark:bg-white/[0.16]'
@@ -586,8 +586,8 @@ export default function SettingsPanel({
 
       {/* SECTION 1: STUDENT PROFILE (Compact ID Card) */}
       <section aria-label="Student Profile">
-        <p className="text-[11px] font-semibold uppercase tracking-[0.12em] text-[#4A5042]/70 dark:text-[#A5AE98]/70 px-1 mb-2">
-          Student Profile
+        <p className="text-xs font-medium text-[#4A5042] dark:text-[#A5AE98] px-1 mb-2">
+          Student profile
         </p>
 
         <div className="glass-liquid-card rounded-2xl border border-black/[0.06] dark:border-white/[0.10] overflow-hidden divide-y divide-black/[0.06] dark:divide-white/[0.08]">
@@ -646,37 +646,40 @@ export default function SettingsPanel({
             <form onSubmit={handleSaveStudentProfile} className="space-y-4">
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
-                  <label className="block text-[11px] font-semibold uppercase tracking-wider text-[#4A5042] dark:text-[#A5AE98] mb-1">
+                  <label htmlFor="sp-name" className="block text-[11px] font-semibold uppercase tracking-wider text-[#4A5042] dark:text-[#A5AE98] mb-1">
                     Name
                   </label>
                   <input
+                    id="sp-name"
                     type="text"
                     value={spName}
                     onChange={(e) => setSpName(e.target.value)}
                     placeholder="Your name or nickname"
-                    className="w-full min-h-[42px] px-3 py-2 rounded-xl glass-liquid-inset border border-black/[0.08] dark:border-white/[0.12] text-sm text-[#161A11] dark:text-[#F2ECE0] focus:outline-none focus:border-[#3F4F24] dark:focus:border-[#8FB359]"
+                    className="w-full min-h-[42px] px-3 py-2 rounded-xl glass-liquid-inset border border-black/[0.08] dark:border-white/[0.12] text-sm text-[#161A11] dark:text-[#F2ECE0] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#3F4F24]/55 dark:focus-visible:ring-[#8FB359]/60 focus-visible:border-[#3F4F24] dark:focus-visible:border-[#8FB359]"
                   />
                 </div>
                 <div>
-                  <label className="block text-[11px] font-semibold uppercase tracking-wider text-[#4A5042] dark:text-[#A5AE98] mb-1">
+                  <label htmlFor="sp-college" className="block text-[11px] font-semibold uppercase tracking-wider text-[#4A5042] dark:text-[#A5AE98] mb-1">
                     College
                   </label>
                   <input
+                    id="sp-college"
                     type="text"
                     value={spCollege}
                     onChange={(e) => setSpCollege(e.target.value)}
                     placeholder="College name"
-                    className="w-full min-h-[42px] px-3 py-2 rounded-xl glass-liquid-inset border border-black/[0.08] dark:border-white/[0.12] text-sm text-[#161A11] dark:text-[#F2ECE0] focus:outline-none focus:border-[#3F4F24] dark:focus:border-[#8FB359]"
+                    className="w-full min-h-[42px] px-3 py-2 rounded-xl glass-liquid-inset border border-black/[0.08] dark:border-white/[0.12] text-sm text-[#161A11] dark:text-[#F2ECE0] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#3F4F24]/55 dark:focus-visible:ring-[#8FB359]/60 focus-visible:border-[#3F4F24] dark:focus-visible:border-[#8FB359]"
                   />
                 </div>
                 <div>
-                  <label className="block text-[11px] font-semibold uppercase tracking-wider text-[#4A5042] dark:text-[#A5AE98] mb-1">
+                  <label htmlFor="sp-year" className="block text-[11px] font-semibold uppercase tracking-wider text-[#4A5042] dark:text-[#A5AE98] mb-1">
                     Year
                   </label>
                   <select
+                    id="sp-year"
                     value={spYear}
                     onChange={(e) => setSpYear(e.target.value)}
-                    className="w-full min-h-[42px] px-3 py-2 rounded-xl glass-liquid-inset border border-black/[0.08] dark:border-white/[0.12] text-sm text-[#161A11] dark:text-[#F2ECE0] focus:outline-none focus:border-[#3F4F24] dark:focus:border-[#8FB359]"
+                    className="w-full min-h-[42px] px-3 py-2 rounded-xl glass-liquid-inset border border-black/[0.08] dark:border-white/[0.12] text-sm text-[#161A11] dark:text-[#F2ECE0] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#3F4F24]/55 dark:focus-visible:ring-[#8FB359]/60 focus-visible:border-[#3F4F24] dark:focus-visible:border-[#8FB359]"
                   >
                     <option value="">Select Year</option>
                     <option value="1st Year">1st Year</option>
@@ -686,28 +689,34 @@ export default function SettingsPanel({
                   </select>
                 </div>
                 <div>
-                  <label className="block text-[11px] font-semibold uppercase tracking-wider text-[#4A5042] dark:text-[#A5AE98] mb-1">
+                  <label htmlFor="sp-branch" className="block text-[11px] font-semibold uppercase tracking-wider text-[#4A5042] dark:text-[#A5AE98] mb-1">
                     Branch
                   </label>
                   <input
+                    id="sp-branch"
                     type="text"
+                    spellCheck={false}
+                    autoComplete="off"
                     value={spBranch}
                     onChange={(e) => setSpBranch(e.target.value)}
                     placeholder="e.g., CSE, ECE, AI & ML"
-                    className="w-full min-h-[42px] px-3 py-2 rounded-xl glass-liquid-inset border border-black/[0.08] dark:border-white/[0.12] text-sm text-[#161A11] dark:text-[#F2ECE0] focus:outline-none focus:border-[#3F4F24] dark:focus:border-[#8FB359]"
+                    className="w-full min-h-[42px] px-3 py-2 rounded-xl glass-liquid-inset border border-black/[0.08] dark:border-white/[0.12] text-sm text-[#161A11] dark:text-[#F2ECE0] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#3F4F24]/55 dark:focus-visible:ring-[#8FB359]/60 focus-visible:border-[#3F4F24] dark:focus-visible:border-[#8FB359]"
                   />
                 </div>
                 <div className="sm:col-span-2">
-                  <label className="block text-[11px] font-semibold uppercase tracking-wider text-[#4A5042] dark:text-[#A5AE98] mb-1">
+                  <label htmlFor="sp-enrollment" className="block text-[11px] font-semibold uppercase tracking-wider text-[#4A5042] dark:text-[#A5AE98] mb-1">
                     Enrollment Number
                   </label>
                   <input
+                    id="sp-enrollment"
                     type="text"
+                    spellCheck={false}
+                    autoComplete="off"
                     value={spEnrollment}
                     onChange={(e) => setSpEnrollment(e.target.value.toUpperCase())}
                     placeholder="BT26CSE061"
                     autoCapitalize="characters"
-                    className="w-full min-h-[42px] px-3 py-2 rounded-xl glass-liquid-inset border border-black/[0.08] dark:border-white/[0.12] font-mono-num text-sm text-[#161A11] dark:text-[#F2ECE0] focus:outline-none focus:border-[#3F4F24] dark:focus:border-[#8FB359]"
+                    className="w-full min-h-[42px] px-3 py-2 rounded-xl glass-liquid-inset border border-black/[0.08] dark:border-white/[0.12] font-mono-num text-sm text-[#161A11] dark:text-[#F2ECE0] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#3F4F24]/55 dark:focus-visible:ring-[#8FB359]/60 focus-visible:border-[#3F4F24] dark:focus-visible:border-[#8FB359]"
                   />
                   <p className="text-[11px] text-[#4A5042]/75 dark:text-[#A5AE98]/75 mt-1">
                     Used to match your row in WhatsApp professor attendance sheets (full ID or branch-wise 3-digit roll).
@@ -801,8 +810,8 @@ export default function SettingsPanel({
               if (activeEntries.length === 0) return null;
               return (
                 <div className="px-4 py-3 space-y-2 bg-black/[0.015] dark:bg-white/[0.02]">
-                  <p className="text-[10px] font-semibold uppercase tracking-[0.12em] text-[#4A5042]/70 dark:text-[#A5AE98]/70">
-                    Active Official Baselines ({activeEntries.length})
+                  <p className="text-xs font-medium text-[#4A5042] dark:text-[#A5AE98] tabular-nums">
+                    Active official baselines ({activeEntries.length})
                   </p>
                   <div className="space-y-1.5">
                     {activeEntries.map(({ sub, baseline }) => (
@@ -849,7 +858,7 @@ export default function SettingsPanel({
 
       {/* SECTION 2: PREFERENCES (Slim Grouped iOS Card) */}
       <section aria-label="Preferences">
-        <p className="text-[11px] font-semibold uppercase tracking-[0.12em] text-[#4A5042]/70 dark:text-[#A5AE98]/70 px-1 mb-2">
+        <p className="text-xs font-medium text-[#4A5042] dark:text-[#A5AE98] px-1 mb-2">
           Preferences
         </p>
 
@@ -1007,8 +1016,8 @@ export default function SettingsPanel({
 
       {/* SECTION 2B: DAILY REMINDERS (Standard Web Push VAPID) */}
       <section id="daily-reminders" aria-label="Daily Reminders">
-        <p className="text-[11px] font-semibold uppercase tracking-[0.12em] text-[#4A5042]/70 dark:text-[#A5AE98]/70 px-1 mb-2">
-          Daily Reminders
+        <p className="text-xs font-medium text-[#4A5042] dark:text-[#A5AE98] px-1 mb-2">
+          Daily reminders
         </p>
 
         <div className="glass-liquid-card rounded-2xl border border-black/[0.06] dark:border-white/[0.10] overflow-hidden divide-y divide-black/[0.06] dark:divide-white/[0.08]">
@@ -1093,7 +1102,7 @@ export default function SettingsPanel({
                         notifications: { ...prev.notifications, frequency: opt.id },
                       }))
                     }
-                    className={`px-3 py-1 rounded-full text-[11px] font-semibold transition-all cursor-pointer ${
+                    className={`px-3 py-1 rounded-full text-[11px] font-semibold transition-[transform,opacity,background-color,border-color,color] cursor-pointer ${
                       active
                         ? 'glass-jewel-olive'
                         : 'text-[#4A5042] dark:text-[#A5AE98] hover:text-[#161A11] dark:hover:text-[#F2ECE0]'
@@ -1136,7 +1145,7 @@ export default function SettingsPanel({
                         notifications: { ...prev.notifications, lockScreenStyle: opt.id },
                       }))
                     }
-                    className={`px-3 py-1 rounded-full text-[11px] font-semibold transition-all cursor-pointer ${
+                    className={`px-3 py-1 rounded-full text-[11px] font-semibold transition-[transform,opacity,background-color,border-color,color] cursor-pointer ${
                       active
                         ? 'glass-jewel-olive'
                         : 'text-[#4A5042] dark:text-[#A5AE98] hover:text-[#161A11] dark:hover:text-[#F2ECE0]'
@@ -1182,8 +1191,8 @@ export default function SettingsPanel({
 
       {/* SECTION 3: SCHEDULE & TOOLS (2x2 Tile Grid + Clean Compact Rows) */}
       <section aria-label="Schedule & Tools" className="space-y-3">
-        <p className="text-[11px] font-semibold uppercase tracking-[0.12em] text-[#4A5042]/70 dark:text-[#A5AE98]/70 px-1">
-          Schedule &amp; Tools
+        <p className="text-xs font-medium text-[#4A5042] dark:text-[#A5AE98] px-1">
+          Schedule &amp; tools
         </p>
 
         {/* 2x2 Quick-Action Tile Grid */}
@@ -1196,7 +1205,7 @@ export default function SettingsPanel({
                 ? setVnitModalOpen(true)
                 : setShowScheduleEditorModal(true)
             }
-            className="glass-liquid-card rounded-2xl p-4 text-left flex flex-col justify-between min-h-[104px] border border-black/[0.06] dark:border-white/[0.10] transition-all active:scale-[0.98] hover:border-[#3F4F24]/35 dark:hover:border-[#8FB359]/40 cursor-pointer"
+            className="glass-liquid-card rounded-2xl p-4 text-left flex flex-col justify-between min-h-[104px] border border-black/[0.06] dark:border-white/[0.10] transition-[transform,border-color,background-color] active:scale-[0.98] hover:border-[#3F4F24]/35 dark:hover:border-[#8FB359]/40 cursor-pointer"
           >
             <div className="flex items-start justify-between gap-2 w-full">
               <span className="w-9 h-9 rounded-xl bg-[#3F4F24]/12 dark:bg-[#8FB359]/18 text-[#3F4F24] dark:text-[#9AC062] flex items-center justify-center shrink-0">
@@ -1222,7 +1231,7 @@ export default function SettingsPanel({
             type="button"
             disabled={!isOnline}
             onClick={() => isOnline && setShowPdfDetector(true)}
-            className={`glass-liquid-card rounded-2xl p-4 text-left flex flex-col justify-between min-h-[104px] border border-black/[0.06] dark:border-white/[0.10] transition-all ${
+            className={`glass-liquid-card rounded-2xl p-4 text-left flex flex-col justify-between min-h-[104px] border border-black/[0.06] dark:border-white/[0.10] transition-[transform,border-color,background-color,opacity] ${
               !isOnline
                 ? 'opacity-55 cursor-not-allowed'
                 : 'active:scale-[0.98] hover:border-[#3F4F24]/35 dark:hover:border-[#8FB359]/40 cursor-pointer'
@@ -1255,15 +1264,15 @@ export default function SettingsPanel({
           <button
             type="button"
             onClick={handleInstallAction}
-            className="glass-liquid-card rounded-2xl p-4 text-left flex flex-col justify-between min-h-[104px] border border-black/[0.06] dark:border-white/[0.10] transition-all active:scale-[0.98] hover:border-[#3F4F24]/35 dark:hover:border-[#8FB359]/40 cursor-pointer"
+            className="glass-liquid-card rounded-2xl p-4 text-left flex flex-col justify-between min-h-[104px] border border-black/[0.06] dark:border-white/[0.10] transition-[transform,border-color,background-color] active:scale-[0.98] hover:border-[#3F4F24]/35 dark:hover:border-[#8FB359]/40 cursor-pointer"
           >
             <div className="flex items-start justify-between gap-2 w-full">
               <span className="w-9 h-9 rounded-xl bg-[#3F4F24]/12 dark:bg-[#8FB359]/18 text-[#3F4F24] dark:text-[#9AC062] flex items-center justify-center shrink-0">
                 <Smartphone className="w-4 h-4" />
               </span>
               {isStandalone ? (
-                <span className="inline-flex items-center gap-0.5 px-2 py-0.5 rounded-full text-[10px] font-semibold bg-[#3F4F24]/12 dark:bg-[#8FB359]/18 text-[#3F4F24] dark:text-[#9AC062] whitespace-nowrap">
-                  Installed ✓
+                <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-medium bg-[#3F4F24]/12 dark:bg-[#8FB359]/18 text-[#3F4F24] dark:text-[#9AC062] whitespace-nowrap">
+                  Installed
                 </span>
               ) : (
                 <ChevronRight className="w-4 h-4 text-[#4A5042]/50 dark:text-[#A5AE98]/60 shrink-0 mt-1" />
@@ -1285,11 +1294,11 @@ export default function SettingsPanel({
             type="button"
             data-tour="settings-tour-replay"
             onClick={() => onReplayTour?.()}
-            className="glass-liquid-card rounded-2xl p-4 text-left flex flex-col justify-between min-h-[104px] border border-black/[0.06] dark:border-white/[0.10] transition-all active:scale-[0.98] hover:border-[#3F4F24]/35 dark:hover:border-[#8FB359]/40 cursor-pointer"
+            className="glass-liquid-card rounded-2xl p-4 text-left flex flex-col justify-between min-h-[104px] border border-black/[0.06] dark:border-white/[0.10] transition-[transform,border-color,background-color] active:scale-[0.98] hover:border-[#3F4F24]/35 dark:hover:border-[#8FB359]/40 cursor-pointer"
           >
             <div className="flex items-start justify-between gap-2 w-full">
               <span className="w-9 h-9 rounded-xl bg-[#B5741A]/12 dark:bg-[#E2A84B]/18 text-[#8E5B12] dark:text-[#E2A84B] flex items-center justify-center shrink-0">
-                <Sparkles className="w-4 h-4" />
+                <RotateCcw className="w-4 h-4" aria-hidden="true" />
               </span>
               <ChevronRight className="w-4 h-4 text-[#4A5042]/50 dark:text-[#A5AE98]/60 shrink-0 mt-1" />
             </div>
@@ -1627,7 +1636,7 @@ export default function SettingsPanel({
 
       {/* SECTION 4: ACCOUNT & SIGN OUT */}
       <section aria-label="Account">
-        <p className="text-[11px] font-semibold uppercase tracking-[0.12em] text-[#4A5042]/70 dark:text-[#A5AE98]/70 px-1 mb-2">
+        <p className="text-xs font-medium text-[#4A5042] dark:text-[#A5AE98] px-1 mb-2">
           Account
         </p>
 
@@ -1645,9 +1654,9 @@ export default function SettingsPanel({
             <span
               className={`w-2 h-2 rounded-full shrink-0 ${
                 !isOnline
-                  ? 'bg-[#E2A84B] animate-pulse'
+                  ? 'bg-[#E2A84B]'
                   : syncStatus === 'syncing'
-                  ? 'bg-[#B5741A] animate-pulse'
+                  ? 'bg-[#B5741A] animate-pulse motion-reduce:animate-none'
                   : 'bg-emerald-600'
               }`}
               aria-hidden="true"
@@ -1856,7 +1865,7 @@ export default function SettingsPanel({
 
                   {/* Semester Bounds & 75% Rules */}
                   <div className="space-y-3">
-                    <h4 className="text-xs font-semibold uppercase tracking-wider text-[#3F4F24] dark:text-[#9AC062]">
+                    <h4 className="text-xs font-medium text-[#3F4F24] dark:text-[#9AC062]">
                       Semester &amp; Per-Subject Rules
                     </h4>
                     <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">

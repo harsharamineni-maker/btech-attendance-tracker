@@ -111,24 +111,26 @@ export default function LiveClassBeacon({
     <div
       data-testid="live-class-beacon"
       data-beacon-mode={beacon.mode}
-      className="glass-liquid-inset rounded-2xl px-3.5 py-2.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5"
+      className="lg-beacon rounded-2xl px-3.5 py-2.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5"
     >
       <div className="flex items-start gap-2.5 min-w-0">
-        {/* Pulsing status beacon dot (respects prefers-reduced-motion) */}
+        {/* Pulsing indicator strictly for genuinely live classes */}
         <span className="relative flex h-2.5 w-2.5 mt-1.5 shrink-0" aria-hidden="true">
-          <span
-            className={`motion-reduce:hidden animate-ping absolute inline-flex h-full w-full rounded-full opacity-65 ${tone.ring}`}
-          />
+          {isLive && (
+            <span
+              className={`motion-reduce:hidden animate-ping absolute inline-flex h-full w-full rounded-full opacity-65 ${tone.ring}`}
+            />
+          )}
           <span className={`relative inline-flex rounded-full h-2.5 w-2.5 ${tone.dot}`} />
         </span>
 
         <div className="min-w-0 space-y-0.5">
-          <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
-            <span className="font-semibold uppercase tracking-[0.06em] text-[#3F4F24] dark:text-[#A9CE74] inline-flex items-center gap-1">
+          <div className="flex flex-wrap items-center gap-1.5 text-xs">
+            <span className="font-medium text-[#3F4F24] dark:text-[#A9CE74] inline-flex items-center gap-1">
               {isPreSem ? (
-                <CalendarDays className="w-3 h-3" />
+                <CalendarDays className="w-3 h-3" aria-hidden="true" />
               ) : (
-                <Clock className="w-3 h-3" />
+                <Clock className="w-3 h-3" aria-hidden="true" />
               )}
               <span>{statusHeadline}</span>
             </span>
@@ -179,7 +181,7 @@ export default function LiveClassBeacon({
           </span>
         )}
         {verdict && activeItem && (
-          <span className="md:hidden text-[10px] font-mono-num text-[#4A5042] dark:text-[#A5AE98]">
+          <span className="md:hidden text-[11px] tabular-nums text-[#4A5042] dark:text-[#A5AE98]">
             {verdict.detail}
           </span>
         )}
@@ -199,7 +201,7 @@ export default function LiveClassBeacon({
               }
               className="glass-liquid-pill min-h-[30px] px-2.5 py-1 rounded-full text-[11px] font-semibold text-[#3F4F24] dark:text-[#9AC062] inline-flex items-center gap-1 cursor-pointer"
             >
-              <Check className="w-3 h-3" />
+              <Check className="w-3 h-3" aria-hidden="true" />
               <span>Present</span>
             </button>
             <button
@@ -215,7 +217,7 @@ export default function LiveClassBeacon({
               }
               className="glass-liquid-pill min-h-[30px] px-2.5 py-1 rounded-full text-[11px] font-semibold text-[#AE422B] dark:text-[#E57A6E] inline-flex items-center gap-1 cursor-pointer"
             >
-              <X className="w-3 h-3" />
+              <X className="w-3 h-3" aria-hidden="true" />
               <span>Absent</span>
             </button>
           </div>

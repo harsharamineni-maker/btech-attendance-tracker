@@ -243,7 +243,7 @@ export default function WeeklyTimetableBuilder({
                     key={day}
                     type="button"
                     onClick={() => setActiveMobileDay(day)}
-                    className={`py-2 px-1 rounded-xl text-center transition-all cursor-pointer ${
+                    className={`py-2 px-1 rounded-xl text-center transition-[background-color,color] cursor-pointer ${
                       isSelected
                         ? 'bg-[#4F5D2F] text-[#FAF7F0] shadow-xs'
                         : 'text-[#3A4620] hover:bg-[#FAF7F0]'
@@ -330,42 +330,42 @@ export default function WeeklyTimetableBuilder({
                 }
 
                 return (
-                  <button
+                  <div
                     key={`${activeMobileDay}_${slot.id}`}
-                    type="button"
-                    onClick={() => openCellEditor(activeMobileDay, slot.id)}
-                    className="w-full p-3 rounded-2xl border border-dashed border-[#E4DAC7] bg-[#FAF7F0]/70 hover:border-[#4F5D2F] flex items-center justify-between gap-2 cursor-pointer"
+                    className="w-full p-3 rounded-2xl border border-dashed border-[#E4DAC7] bg-[#FAF7F0]/70 hover:border-[#4F5D2F] flex items-center justify-between gap-2"
                   >
-                    <div className="flex items-center gap-2.5 min-w-0">
+                    <button
+                      type="button"
+                      onClick={() => openCellEditor(activeMobileDay, slot.id)}
+                      className="flex-1 flex items-center gap-2.5 min-w-0 text-left cursor-pointer"
+                    >
                       <span className="font-mono-num text-xs font-medium text-[#3A4620]">
                         {slot.label}
                       </span>
-                      <span className="text-xs text-[#8A8D80]">Tap to assign class</span>
-                    </div>
-                    <div className="flex items-center gap-1.5 shrink-0">
+                      <span className="text-xs text-[#8A8D80] truncate">Tap to assign class</span>
+                    </button>
+                    <div className="flex items-center gap-1 shrink-0">
                       {timeSlots.length > 1 && (
-                        <span
-                          role="button"
-                          tabIndex={0}
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            handleDeleteSlot(slot.id);
-                          }}
-                          onKeyDown={(e) => {
-                            if (e.key === 'Enter') {
-                              e.stopPropagation();
-                              handleDeleteSlot(slot.id);
-                            }
-                          }}
-                          className="p-1.5 text-[#8A8D80] hover:text-[#B8543B]"
+                        <button
+                          type="button"
+                          onClick={() => handleDeleteSlot(slot.id)}
+                          aria-label={`Remove time slot ${slot.label}`}
+                          className="p-1.5 rounded-lg text-[#8A8D80] hover:text-[#B8543B] cursor-pointer"
                           title="Remove time slot"
                         >
-                          <Trash2 className="w-3.5 h-3.5" />
-                        </span>
+                          <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
+                        </button>
                       )}
-                      <Plus className="w-4 h-4 text-[#4F5D2F]" />
+                      <button
+                        type="button"
+                        onClick={() => openCellEditor(activeMobileDay, slot.id)}
+                        aria-label={`Assign class for ${slot.label}`}
+                        className="p-1 text-[#4F5D2F] cursor-pointer"
+                      >
+                        <Plus className="w-4 h-4" aria-hidden="true" />
+                      </button>
                     </div>
-                  </button>
+                  </div>
                 );
               })}
             </div>
@@ -407,10 +407,11 @@ export default function WeeklyTimetableBuilder({
                         <button
                           type="button"
                           onClick={() => handleDeleteSlot(slot.id)}
+                          aria-label={`Remove time slot ${slot.label}`}
                           title="Remove time slot"
                           className="text-[#8A8D80] hover:text-[#B8543B] p-0.5 cursor-pointer"
                         >
-                          <Trash2 className="w-3 h-3" />
+                          <Trash2 className="w-3 h-3" aria-hidden="true" />
                         </button>
                       )}
                     </div>
@@ -440,7 +441,7 @@ export default function WeeklyTimetableBuilder({
                             style={{
                               minHeight: `${occ.span * 56 + (occ.span - 1) * 6}px`,
                             }}
-                            className={`group relative h-full rounded-xl p-2.5 border transition-all flex flex-col justify-between gap-2 ${
+                            className={`group relative h-full rounded-lg p-2.5 border transition-[background-color,border-color,color] flex flex-col justify-between gap-2 ${
                               isLab
                                 ? 'bg-gradient-to-br from-[#8E9B6E]/20 via-[#FAF7F0]/78 to-[#C98A2E]/14 border-[#4F5D2F]/40 shadow-[inset_0_1px_0_rgba(255,255,255,0.88),0_6px_16px_-10px_rgba(47,58,27,0.2)] text-[#232A19] dark:from-[#3D4D26]/78 dark:via-[#222B1A]/94 dark:to-[#6E4A16]/62 dark:border-[#8FB359]/45 dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.12),0_8px_20px_-10px_rgba(0,0,0,0.52)] dark:text-[#F2ECE0]'
                                 : 'bg-[#FAF7F0] border-[#8E9B6E]/55 text-[#1F2418] dark:bg-[#1E2518] dark:border-[#8FB359]/30 dark:text-[#F2ECE0]'
@@ -454,10 +455,11 @@ export default function WeeklyTimetableBuilder({
                                 <button
                                   type="button"
                                   onClick={() => handleRemoveEntry(day, occ.entry.id)}
+                                  aria-label={`Clear ${sub?.code || 'class'} block`}
                                   title="Clear block"
                                   className="opacity-70 hover:opacity-100 text-[#5C6152] hover:text-[#B8543B] cursor-pointer shrink-0"
                                 >
-                                  <X className="w-3.5 h-3.5" />
+                                  <X className="w-3.5 h-3.5" aria-hidden="true" />
                                 </button>
                               </div>
                               <button
@@ -495,10 +497,11 @@ export default function WeeklyTimetableBuilder({
                         <button
                           type="button"
                           onClick={() => openCellEditor(day, slot.id)}
-                          className="w-full min-h-[54px] rounded-xl border border-dashed border-[#E4DAC7] bg-[#FAF7F0]/55 hover:bg-[#4F5D2F]/8 hover:border-[#4F5D2F]/45 flex items-center justify-center text-[#8A8D80] hover:text-[#4F5D2F] transition-colors cursor-pointer"
+                          aria-label={`Assign class on ${day} ${slot.label}`}
+                          className="w-full min-h-[54px] rounded-lg border border-dashed border-[#E4DAC7] bg-[#FAF7F0]/55 hover:bg-[#4F5D2F]/8 hover:border-[#4F5D2F]/45 flex items-center justify-center text-[#8A8D80] hover:text-[#4F5D2F] transition-colors cursor-pointer"
                           title={`Assign class on ${day} (${slot.label})`}
                         >
-                          <Plus className="w-3.5 h-3.5" />
+                          <Plus className="w-3.5 h-3.5" aria-hidden="true" />
                         </button>
                       </td>
                     );
@@ -551,13 +554,14 @@ export default function WeeklyTimetableBuilder({
               <button
                 type="button"
                 onClick={() => setEditingCell(null)}
+                aria-label="Close slot editor"
                 className="glass-liquid-pill w-10 h-10 inline-flex items-center justify-center rounded-full text-[#434A3B] cursor-pointer shrink-0"
               >
-                <X className="w-4 h-4" />
+                <X className="w-4 h-4" aria-hidden="true" />
               </button>
             </div>
 
-            <div className="p-5 overflow-y-auto space-y-4 flex-1">
+            <div className="p-5 overflow-y-auto overscroll-contain space-y-4 flex-1">
               <div className="space-y-2">
                 <label className="block text-xs font-medium text-[#3A4620]">Select Course</label>
                 <div className="grid grid-cols-1 gap-1.5 max-h-52 overflow-y-auto pr-1">
@@ -568,7 +572,7 @@ export default function WeeklyTimetableBuilder({
                         key={sub.id}
                         type="button"
                         onClick={() => handleSelectSubjectInModal(sub.id)}
-                        className={`flex items-center justify-between px-3 py-2.5 rounded-xl border text-left transition-all cursor-pointer ${
+                        className={`flex items-center justify-between px-3 py-2.5 rounded-xl border text-left transition-[background-color,border-color,color] cursor-pointer ${
                           active
                             ? 'bg-[#4F5D2F]/12 border-[#4F5D2F] text-[#1F2418]'
                             : 'bg-[#F4EFE6]/65 border-[#E4DAC7] hover:border-[#8E9B6E]'

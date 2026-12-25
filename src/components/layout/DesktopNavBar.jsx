@@ -180,7 +180,7 @@ export default function DesktopNavBar({ tabs = [], activeTab, onSelectTab }) {
             data-tour={tab.tourId || undefined}
             onClick={() => onSelectTab?.(tab.id)}
             aria-current={isActive ? 'page' : undefined}
-            className={`relative z-10 inline-flex items-center gap-1.5 px-2.5 lg:px-3 py-1.5 rounded-full text-xs whitespace-nowrap transition-colors cursor-pointer active:scale-[0.96] focus:outline-none focus-visible:ring-2 focus-visible:ring-[#FF5A26]/60 ${
+            className={`relative z-10 inline-flex items-center gap-1.5 px-2.5 lg:px-3 py-1.5 rounded-full text-xs whitespace-nowrap transition-colors cursor-pointer active:scale-[0.98] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#3F4F24]/55 dark:focus-visible:ring-[#8FB359]/60 ${
               isActive
                 ? 'text-[#14190E] dark:text-[#F8F4EC] font-semibold'
                 : 'text-[#3B4234] dark:text-[#C5CCC0] hover:text-[#14190E] dark:hover:text-[#F8F4EC] font-medium'

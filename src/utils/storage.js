@@ -26,6 +26,7 @@ export function createInitialState() {
   const todayIso = formatLocalDate(today);
 
   return {
+    onboarded: false,
     profile: {
       studentName: '',
       branch: 'B.Tech Computer Science',
@@ -175,6 +176,9 @@ export function normalizeTrackerState(parsed) {
 
   return {
     ...base,
+    onboarded: Boolean(
+      parsed.onboarded === true || parsed.profile?.onboardingCompleted === true
+    ),
     profile: resolvedProfile,
     studentProfile: resolvedStudentProfile,
     timetable: normalizedTimetable,

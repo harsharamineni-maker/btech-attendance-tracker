@@ -370,10 +370,12 @@ export default function TimetablePacksManager({
       {/* Graceful Permission Notice when firestore.rules haven't been deployed */}
       {permissionNotice && (
         <div
+          role="status"
+          aria-live="polite"
           data-testid="packs-permission-notice"
-          className="glass-liquid-card rounded-2xl p-4 border-l-4 border-[#B5741A] flex items-start gap-3"
+          className="glass-liquid-card rounded-2xl p-4 border-[#B5741A]/35 flex items-start gap-3"
         >
-          <ShieldAlert className="w-4 h-4 text-[#B5741A] dark:text-[#E2A84B] shrink-0 mt-0.5" />
+          <ShieldAlert className="w-4 h-4 text-[#B5741A] dark:text-[#E2A84B] shrink-0 mt-0.5" aria-hidden="true" />
           <div className="text-xs space-y-1">
             <p className="font-semibold text-[#161A11] dark:text-[#F2ECE0]">
               Firestore rules update needed for Timetable Packs
@@ -404,7 +406,7 @@ export default function TimetablePacksManager({
               onClick={handleSeedDefault}
               className="glass-jewel-olive inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full text-xs font-semibold disabled:opacity-50 cursor-pointer"
             >
-              <Sparkles className="w-3.5 h-3.5" />
+              <Database className="w-3.5 h-3.5" aria-hidden="true" />
               <span>{seeding ? 'Seeding…' : 'Seed VNIT CSE Sem 2 (v1)'}</span>
             </button>
           )}
@@ -526,32 +528,39 @@ export default function TimetablePacksManager({
 
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
           <div>
-            <label className="block text-[10px] font-semibold uppercase tracking-wider text-[#5C6152] dark:text-[#A5AE98] mb-1">
+            <label htmlFor="pack-form-id" className="block text-[11px] font-medium text-[#5C6152] dark:text-[#A5AE98] mb-1">
               Pack ID
             </label>
             <input
+              id="pack-form-id"
               type="text"
+              spellCheck={false}
+              autoComplete="off"
               value={packId}
               onChange={(e) => setPackId(e.target.value)}
               className="w-full px-3 py-2 rounded-xl glass-liquid-inset border border-black/[0.08] dark:border-white/[0.12] text-xs font-mono-num"
             />
           </div>
           <div>
-            <label className="block text-[10px] font-semibold uppercase tracking-wider text-[#5C6152] dark:text-[#A5AE98] mb-1">
+            <label htmlFor="pack-form-branch" className="block text-[11px] font-medium text-[#5C6152] dark:text-[#A5AE98] mb-1">
               Branch
             </label>
             <input
+              id="pack-form-branch"
               type="text"
+              spellCheck={false}
+              autoComplete="off"
               value={branch}
               onChange={(e) => setBranch(e.target.value)}
               className="w-full px-3 py-2 rounded-xl glass-liquid-inset border border-black/[0.08] dark:border-white/[0.12] text-xs"
             />
           </div>
           <div>
-            <label className="block text-[10px] font-semibold uppercase tracking-wider text-[#5C6152] dark:text-[#A5AE98] mb-1">
-              Semester Label
+            <label htmlFor="pack-form-semester" className="block text-[11px] font-medium text-[#5C6152] dark:text-[#A5AE98] mb-1">
+              Semester label
             </label>
             <input
+              id="pack-form-semester"
               type="text"
               value={semesterLabel}
               onChange={(e) => setSemesterLabel(e.target.value)}
@@ -559,10 +568,11 @@ export default function TimetablePacksManager({
             />
           </div>
           <div>
-            <label className="block text-[10px] font-semibold uppercase tracking-wider text-[#5C6152] dark:text-[#A5AE98] mb-1">
-              Semester Start
+            <label htmlFor="pack-form-start" className="block text-[11px] font-medium text-[#5C6152] dark:text-[#A5AE98] mb-1">
+              Semester start
             </label>
             <input
+              id="pack-form-start"
               type="date"
               value={semesterStart}
               onChange={(e) => setSemesterStart(e.target.value)}
@@ -570,10 +580,11 @@ export default function TimetablePacksManager({
             />
           </div>
           <div>
-            <label className="block text-[10px] font-semibold uppercase tracking-wider text-[#5C6152] dark:text-[#A5AE98] mb-1">
-              Semester End
+            <label htmlFor="pack-form-end" className="block text-[11px] font-medium text-[#5C6152] dark:text-[#A5AE98] mb-1">
+              Semester end
             </label>
             <input
+              id="pack-form-end"
               type="date"
               value={semesterEnd}
               onChange={(e) => setSemesterEnd(e.target.value)}
@@ -581,11 +592,14 @@ export default function TimetablePacksManager({
             />
           </div>
           <div>
-            <label className="block text-[10px] font-semibold uppercase tracking-wider text-[#5C6152] dark:text-[#A5AE98] mb-1">
-              Section / Batch (optional)
+            <label htmlFor="pack-form-batch" className="block text-[11px] font-medium text-[#5C6152] dark:text-[#A5AE98] mb-1">
+              Section / batch (optional)
             </label>
             <input
+              id="pack-form-batch"
               type="text"
+              spellCheck={false}
+              autoComplete="off"
               placeholder="e.g., Batch 2 or W1"
               value={sectionOrBatch}
               onChange={(e) => setSectionOrBatch(e.target.value)}
@@ -593,10 +607,11 @@ export default function TimetablePacksManager({
             />
           </div>
           <div>
-            <label className="block text-[10px] font-semibold uppercase tracking-wider text-[#5C6152] dark:text-[#A5AE98] mb-1">
+            <label htmlFor="pack-form-year" className="block text-[11px] font-medium text-[#5C6152] dark:text-[#A5AE98] mb-1">
               Year
             </label>
             <input
+              id="pack-form-year"
               type="text"
               value={yearLabel}
               onChange={(e) => setYearLabel(e.target.value)}
@@ -606,10 +621,11 @@ export default function TimetablePacksManager({
         </div>
 
         <div>
-          <label className="block text-[10px] font-semibold uppercase tracking-wider text-[#5C6152] dark:text-[#A5AE98] mb-1">
+          <label htmlFor="pack-form-changelog" className="block text-[11px] font-medium text-[#5C6152] dark:text-[#A5AE98] mb-1">
             Changelog
           </label>
           <input
+            id="pack-form-changelog"
             type="text"
             value={changelog}
             onChange={(e) => setChangelog(e.target.value)}
@@ -689,7 +705,7 @@ export default function TimetablePacksManager({
                     type="button"
                     disabled={resolvingId === sub.id || !isOnline}
                     onClick={() => handleDismissSubmission(sub)}
-                    className="glass-liquid-pill inline-flex items-center gap-1 px-2.5 py-1.5 rounded-full text-[11px] font-semibold text-[#AE422B] disabled:opacity-50 cursor-pointer"
+                    className="glass-liquid-pill inline-flex items-center gap-1 px-2.5 py-1.5 rounded-full text-[11px] font-semibold text-[#AE422B] dark:text-[#F0806E] disabled:opacity-50 cursor-pointer"
                   >
                     <X className="w-3 h-3" />
                     <span>Dismiss</span>

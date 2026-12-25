@@ -161,14 +161,13 @@ export default function ImportJsonPacksModal({
           className="relative z-[110] w-full max-w-3xl max-h-[88dvh] flex flex-col overflow-hidden glass-liquid-modal lg-sheet rounded-3xl"
         >
           <div className="modal-sticky-header shrink-0 px-4 sm:px-5 pt-4 pb-3.5 flex items-start justify-between gap-3">
-            <div>
-              <div className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wider text-[#3F4F24] dark:text-[#9AC062]">
-                <FileJson className="w-3.5 h-3.5" />
-                <span>Deterministic Single or Bulk Import</span>
-              </div>
-              <h3 className="font-display text-lg font-medium text-[#161A11] dark:text-[#F2ECE0] leading-snug mt-0.5">
-                Import JSON Pack(s)
+            <div className="min-w-0">
+              <h3 className="font-display text-lg font-medium text-[#161A11] dark:text-[#F2ECE0] leading-snug">
+                Import Timetable Packs
               </h3>
+              <p className="text-xs text-[#4A5042] dark:text-[#A5AE98] mt-0.5">
+                Paste one JSON pack, an array, or upload a <code className="font-mono-num">.json</code> file.
+              </p>
             </div>
             <button
               type="button"
@@ -176,7 +175,7 @@ export default function ImportJsonPacksModal({
               aria-label="Close Import JSON modal"
               className="glass-liquid-pill w-9 h-9 rounded-full flex items-center justify-center text-[#4A5042] dark:text-[#A5AE98] hover:text-[#161A11] shrink-0 cursor-pointer"
             >
-              <X className="w-4 h-4" />
+              <X className="w-4 h-4" aria-hidden="true" />
             </button>
           </div>
 
@@ -191,8 +190,8 @@ export default function ImportJsonPacksModal({
                       onClick={handleCopySample}
                       className="glass-liquid-pill inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-semibold text-[#3F4F24] dark:text-[#9AC062] cursor-pointer"
                     >
-                      <Copy className="w-3.5 h-3.5" />
-                      <span>Copy Sample JSON Template</span>
+                      <Copy className="w-3.5 h-3.5" aria-hidden="true" />
+                      <span>Copy sample JSON</span>
                     </button>
                     <input
                       ref={fileRef}
@@ -206,7 +205,7 @@ export default function ImportJsonPacksModal({
                       onClick={() => fileRef.current?.click()}
                       className="glass-liquid-pill inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-semibold text-[#4A5042] dark:text-[#D5DFCA] cursor-pointer"
                     >
-                      <Upload className="w-3.5 h-3.5" />
+                      <Upload className="w-3.5 h-3.5" aria-hidden="true" />
                       <span>Upload .json</span>
                     </button>
                   </div>
@@ -214,10 +213,15 @@ export default function ImportJsonPacksModal({
 
                 <textarea
                   rows={8}
+                  aria-label="Timetable packs JSON"
+                  spellCheck={false}
+                  autoComplete="off"
+                  autoCorrect="off"
+                  autoCapitalize="off"
                   value={rawJson}
                   onChange={(e) => setRawJson(e.target.value)}
                   placeholder='Paste a single pack object { "branch": "CSE", "subjects": [...], "timetable": {...} }, an array [...], or { "packs": [...] }'
-                  className="w-full p-3.5 rounded-2xl glass-liquid-inset border border-black/[0.08] dark:border-white/[0.12] font-mono-num text-[11px] leading-relaxed text-[#161A11] dark:text-[#F2ECE0] focus:outline-none focus:border-[#3F4F24] resize-y"
+                  className="w-full p-3.5 rounded-2xl glass-liquid-inset border border-black/[0.08] dark:border-white/[0.12] font-mono-num text-[11px] leading-relaxed text-[#161A11] dark:text-[#F2ECE0] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#3F4F24]/55 dark:focus-visible:ring-[#8FB359]/60 focus-visible:border-[#3F4F24] resize-y"
                 />
 
                 <div className="flex flex-wrap items-center justify-between gap-3">
@@ -236,15 +240,19 @@ export default function ImportJsonPacksModal({
                     onClick={handleValidate}
                     className="glass-jewel-olive px-4 py-2 rounded-full text-xs font-semibold cursor-pointer"
                   >
-                    Validate &amp; Preview
+                    Validate &amp; preview
                   </button>
                 </div>
 
                 {errors.length > 0 && (
-                  <div className="rounded-2xl p-3.5 bg-[#AE422B]/12 border border-[#AE422B]/30 space-y-1">
+                  <div
+                    role="alert"
+                    aria-live="assertive"
+                    className="rounded-2xl p-3.5 bg-[#AE422B]/12 border border-[#AE422B]/30 space-y-1"
+                  >
                     {errors.map((err, idx) => (
                       <p key={idx} className="text-xs text-[#872E1B] dark:text-[#F8B4A6] flex items-start gap-1.5">
-                        <AlertCircle className="w-3.5 h-3.5 shrink-0 mt-0.5" />
+                        <AlertCircle className="w-3.5 h-3.5 shrink-0 mt-0.5" aria-hidden="true" />
                         <span>{err}</span>
                       </p>
                     ))}
@@ -253,8 +261,12 @@ export default function ImportJsonPacksModal({
 
                 {validPacks.length > 0 && (
                   <div className="space-y-2.5">
-                    <p className="text-xs font-semibold text-[#161A11] dark:text-[#F2ECE0] flex items-center gap-1.5">
-                      <CheckCircle2 className="w-4 h-4 text-[#3F4F24] dark:text-[#9AC062]" />
+                    <p
+                      role="status"
+                      aria-live="polite"
+                      className="text-xs font-semibold text-[#161A11] dark:text-[#F2ECE0] flex items-center gap-1.5"
+                    >
+                      <CheckCircle2 className="w-4 h-4 text-[#3F4F24] dark:text-[#9AC062]" aria-hidden="true" />
                       <span>Validated {validPacks.length} pack{validPacks.length === 1 ? '' : 's'}</span>
                     </p>
                     {validPacks.map((pack) => {
@@ -271,12 +283,12 @@ export default function ImportJsonPacksModal({
                                 {pack.branch}
                                 {pack.sectionOrBatch ? ` · ${pack.sectionOrBatch}` : ''}
                               </span>
-                              <span className="font-mono-num text-[10px] px-2 py-0.5 rounded-full bg-[#3F4F24]/14 dark:bg-[#8FB359]/20 text-[#2E3B18] dark:text-[#C5E395]">
+                              <span className="tabular-nums text-[10px] font-medium px-2 py-0.5 rounded-full bg-[#3F4F24]/14 dark:bg-[#8FB359]/20 text-[#2E3B18] dark:text-[#C5E395]">
                                 {cls.badge}
                               </span>
                             </div>
-                            <p className="text-[11px] font-mono-num text-[#4A5042] dark:text-[#A5AE98] truncate">
-                              {pack.packId} · {pack.subjects.length} subjects · {pack.weeklyHours} hrs/wk
+                            <p className="text-[11px] text-[#4A5042] dark:text-[#A5AE98] truncate tabular-nums">
+                              <span className="font-mono-num">{pack.packId}</span> · {pack.subjects.length} subjects · {pack.weeklyHours} hrs/wk
                             </p>
                             {res && (
                               <p
@@ -295,7 +307,7 @@ export default function ImportJsonPacksModal({
                             onClick={() => setEditingDraftId(pack.draftId)}
                             className="glass-liquid-pill inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-[11px] font-semibold text-[#3F4F24] dark:text-[#9AC062] shrink-0 cursor-pointer"
                           >
-                            <Edit3 className="w-3 h-3" />
+                            <Edit3 className="w-3 h-3" aria-hidden="true" />
                             <span>Inspect / Edit Grid</span>
                           </button>
                         </div>
@@ -318,7 +330,7 @@ export default function ImportJsonPacksModal({
                           key={p.draftId}
                           type="button"
                           onClick={() => setEditingDraftId(p.draftId)}
-                          className={`shrink-0 px-3 py-1 rounded-full text-[11px] font-semibold cursor-pointer whitespace-nowrap transition-all ${
+                          className={`shrink-0 px-3 py-1 rounded-full text-[11px] font-semibold cursor-pointer whitespace-nowrap transition-[transform,opacity,background-color,border-color,color] ${
                             active
                               ? 'glass-jewel-olive'
                               : 'glass-liquid-pill text-[#4A5042] dark:text-[#D5DFCA]'
@@ -388,7 +400,7 @@ export default function ImportJsonPacksModal({
                 onClick={handleBulkPublish}
                 className="glass-jewel-olive min-h-[40px] inline-flex items-center gap-1.5 px-4 py-2 rounded-full text-xs font-semibold disabled:opacity-50 cursor-pointer"
               >
-                <Send className="w-3.5 h-3.5" />
+                <Send className="w-3.5 h-3.5" aria-hidden="true" />
                 <span>
                   {publishing
                     ? 'Publishing…'

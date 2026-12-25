@@ -339,10 +339,10 @@ export default function DashboardView({
       {packUpdateBanner && (
         <div
           data-testid="pack-update-banner"
-          className="glass-liquid-card rounded-2xl px-4 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-l-4 border-[#3F4F24]"
+          className="glass-liquid-card rounded-2xl px-4 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
         >
           <div className="flex items-start gap-2.5 min-w-0">
-            <RefreshCw className="w-4 h-4 text-[#3F4F24] dark:text-[#9AC062] shrink-0 mt-0.5" />
+            <RefreshCw className="w-4 h-4 text-[#3F4F24] dark:text-[#9AC062] shrink-0 mt-0.5" aria-hidden="true" />
             <div className="min-w-0">
               <p className="text-xs sm:text-sm font-semibold text-[#161A11] dark:text-[#F2ECE0] leading-snug">
                 Official VNIT Timetable Updated (v{packUpdateBanner.version})
@@ -376,10 +376,10 @@ export default function DashboardView({
       {isAfterSemesterEnd && onOpenRollover && (
         <div
           data-testid="post-sem-rollover-banner"
-          className="glass-liquid-card rounded-2xl px-4 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-l-4 border-[#B5741A]"
+          className="glass-liquid-card rounded-2xl px-4 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-[#B5741A]/30"
         >
           <div className="flex items-start gap-2.5 min-w-0">
-            <Archive className="w-4 h-4 text-[#B5741A] dark:text-[#E2A84B] shrink-0 mt-0.5" />
+            <Archive className="w-4 h-4 text-[#B5741A] dark:text-[#E2A84B] shrink-0 mt-0.5" aria-hidden="true" />
             <div className="min-w-0">
               <p className="text-xs sm:text-sm font-semibold text-[#161A11] dark:text-[#F2ECE0]">
                 Semester completed on {formatPrettyDate(semEnd, true)}
@@ -461,7 +461,7 @@ export default function DashboardView({
       {!comebackDismissed &&
         mascotCtx?.companionMode === 'flirty' &&
         (mascotCtx?.missedSummary?.missedYesterdayCount || 0) > 0 && (
-          <div className="glass-liquid-card rounded-2xl px-3.5 py-2.5 border-l-4 border-[#B5741A] flex items-center justify-between gap-3">
+          <div className="glass-liquid-card rounded-2xl px-3.5 py-2.5 border-[#B5741A]/30 flex items-center justify-between gap-3">
             <div className="flex items-center gap-3 min-w-0">
               <img
                 src={getMascotSrc(mascotCtx.companionId, 'pout.png')}
@@ -471,8 +471,8 @@ export default function DashboardView({
               <p className="text-xs text-[#161A11] leading-snug">
                 <span className="font-semibold">
                   {mascotCtx.companionId === 'boy'
-                    ? 'Saved you a seat yesterday...'
-                    : 'I missed you soo much yesterday...'}
+                    ? 'Saved you a seat yesterday…'
+                    : 'I missed you soo much yesterday…'}
                 </span>{' '}
                 <span className="text-[#434A3C]">
                   {mascotCtx.missedSummary.missedYesterdayCount} class
@@ -494,7 +494,7 @@ export default function DashboardView({
                 aria-label="Dismiss missed yesterday nudge"
                 className="p-1.5 rounded-full text-[#5C6152] hover:text-[#161A11] cursor-pointer"
               >
-                <X className="w-3.5 h-3.5" />
+                <X className="w-3.5 h-3.5" aria-hidden="true" />
               </button>
             </div>
           </div>
@@ -529,16 +529,16 @@ export default function DashboardView({
               <div>
                 <div className="flex flex-wrap items-center gap-2">
                   <p
-                    className="text-[11px] uppercase tracking-[0.16em] font-semibold"
+                    className="text-xs font-medium"
                     style={{ color: summaryMeta.hex }}
                   >
                     {subjectSummary.dangerCount > 0
-                      ? 'Eligibility At Risk'
+                      ? 'Eligibility at risk'
                       : subjectSummary.borderlineCount > 0
-                      ? 'Borderline Margin'
+                      ? 'Borderline margin'
                       : subjectSummary.trackedCount > 0
-                      ? 'All Subjects Eligible'
-                      : 'Ready to Track'}
+                      ? 'All subjects eligible'
+                      : 'Ready to track'}
                   </p>
                   {isBeforeSemesterStart && (
                     <span
@@ -566,26 +566,26 @@ export default function DashboardView({
               </div>
 
               {/* Hairline-Divided Horizontal Metric Ledger */}
-              <div className="glass-liquid-inset rounded-2xl grid grid-cols-3 divide-x divide-[#161A11]/8 py-3 px-1">
+              <div className="glass-liquid-inset rounded-xl grid grid-cols-3 divide-x divide-[#161A11]/8 dark:divide-white/[0.08] py-3 px-1">
                 <div className="px-3">
-                  <span className="block text-[10px] uppercase tracking-wider text-[#4A5042]">
+                  <span className="block text-[11px] text-[#4A5042]">
                     Eligible
                   </span>
                   {subjectSummary.trackedCount === 0 && state.subjects.length > 0 ? (
                     <>
-                      <p className="text-lg sm:text-xl font-semibold text-[#161A11] mt-0.5 tabular-nums">
+                      <p className="text-lg sm:text-xl font-medium text-[#161A11] mt-0.5 tabular-nums">
                         0 / {state.subjects.length}
                       </p>
-                      <span className="block text-[10px] text-[#4A5042] truncate">
+                      <span className="block text-[11px] text-[#4A5042] truncate">
                         {state.subjects.length} loaded
                       </span>
                     </>
                   ) : (
                     <>
-                      <p className="text-lg sm:text-xl font-semibold text-[#3F4F24] mt-0.5 tabular-nums">
+                      <p className="text-lg sm:text-xl font-medium text-[#3F4F24] mt-0.5 tabular-nums">
                         {subjectSummary.safeCount} / {subjectSummary.trackedCount}
                       </p>
-                      <span className="block text-[10px] text-[#4A5042]">
+                      <span className="block text-[11px] text-[#4A5042] tabular-nums">
                         ≥ {targetPct}%
                       </span>
                     </>
@@ -593,29 +593,29 @@ export default function DashboardView({
                 </div>
 
                 <div className="px-3">
-                  <span className="block text-[10px] uppercase tracking-wider text-[#4A5042]">
-                    At Risk
+                  <span className="block text-[11px] text-[#4A5042]">
+                    At risk
                   </span>
                   <p
-                    className={`text-lg sm:text-xl font-semibold mt-0.5 tabular-nums ${
+                    className={`text-lg sm:text-xl font-medium mt-0.5 tabular-nums ${
                       subjectSummary.dangerCount > 0 ? 'text-[#AE422B]' : 'text-[#161A11]'
                     }`}
                   >
                     {subjectSummary.dangerCount}
                   </p>
-                  <span className="block text-[10px] text-[#4A5042]">
+                  <span className="block text-[11px] text-[#4A5042]">
                     {subjectSummary.dangerCount === 1 ? 'course' : 'courses'}
                   </span>
                 </div>
 
                 <div className="px-3">
-                  <span className="block text-[10px] uppercase tracking-wider text-[#4A5042]">
+                  <span className="block text-[11px] text-[#4A5042]">
                     Streak
                   </span>
-                  <p className="text-lg sm:text-xl font-semibold text-[#161A11] mt-0.5 tabular-nums">
+                  <p className="text-lg sm:text-xl font-medium text-[#161A11] mt-0.5 tabular-nums">
                     {streak}d
                   </p>
-                  <span className="block text-[10px] text-[#4A5042]">zero miss</span>
+                  <span className="block text-[11px] text-[#4A5042]">zero miss</span>
                 </div>
               </div>
             </div>
@@ -634,8 +634,8 @@ export default function DashboardView({
           {lowest ? (
             <>
               <div className="flex items-center justify-between gap-2">
-                <span className="text-[11px] uppercase tracking-[0.15em] text-[#4A5042] font-semibold">
-                  Most Critical Subject
+                <span className="text-xs text-[#4A5042] font-medium">
+                  Most critical subject
                 </span>
                 <span
                   className="text-[11px] font-semibold"
@@ -666,7 +666,7 @@ export default function DashboardView({
                 {/* Progress bar with crisp 75% hairline tick */}
                 <div className="relative h-2 w-full rounded-full bg-[#161A11]/8 overflow-hidden">
                   <div
-                    className="h-full rounded-full transition-all duration-300"
+                    className="h-full rounded-full transition-[width,background-color] duration-300"
                     style={{
                       width: `${Math.min(100, Math.max(0, lowest.stats.percentage))}%`,
                       backgroundColor: STATUS_COLORS[lowest.stats.status]?.barColor,
@@ -691,9 +691,9 @@ export default function DashboardView({
                 </p>
               </div>
 
-              <div className="pt-2.5 border-t border-[#161A11]/8 flex items-center justify-between text-[11px] text-[#4A5042]">
+              <div className="pt-2.5 border-t border-[#161A11]/8 dark:border-white/[0.08] flex items-center justify-between text-[11px] text-[#4A5042]">
                 <span>Tracked courses</span>
-                <span className="font-mono-num font-semibold text-[#161A11]">
+                <span className="tabular-nums font-medium text-[#161A11]">
                   {subjectSummary.trackedCount} / {state.subjects.length}
                 </span>
               </div>
@@ -701,8 +701,8 @@ export default function DashboardView({
           ) : (
             <>
               <div className="flex items-center justify-between gap-2">
-                <span className="text-[11px] uppercase tracking-[0.15em] text-[#4A5042] font-semibold">
-                  Semester Brief
+                <span className="text-xs text-[#4A5042] font-medium">
+                  Semester brief
                 </span>
                 <div className="flex items-center gap-2">
                   <span className="text-[11px] font-medium text-[#3F4F24]">
@@ -729,24 +729,24 @@ export default function DashboardView({
                 <div className="space-y-2.5">
                   <div className="grid grid-cols-2 gap-2">
                     <div className="glass-liquid-inset p-3 rounded-xl">
-                      <p className="text-[10px] uppercase tracking-wider text-[#4A5042]">
-                        Course Breakdown
+                      <p className="text-[11px] text-[#4A5042]">
+                        Course breakdown
                       </p>
-                      <p className="text-sm font-semibold text-[#161A11] mt-0.5 tabular-nums">
+                      <p className="text-sm font-medium text-[#161A11] mt-0.5 tabular-nums">
                         {state.subjects.length} subjects
                       </p>
-                      <p className="text-[10px] text-[#4A5042] mt-0.5 truncate">
+                      <p className="text-[11px] text-[#4A5042] mt-0.5 truncate tabular-nums">
                         {readiness.lecCount} Lec · {readiness.tutCount} Tut · {readiness.labCount} Lab
                       </p>
                     </div>
                     <div className="glass-liquid-inset p-3 rounded-xl">
-                      <p className="text-[10px] uppercase tracking-wider text-[#4A5042]">
-                        Till End-Sem
+                      <p className="text-[11px] text-[#4A5042]">
+                        Till end-sem
                       </p>
-                      <p className="text-sm font-semibold text-[#3F4F24] mt-0.5 tabular-nums">
+                      <p className="text-sm font-medium text-[#3F4F24] mt-0.5 tabular-nums">
                         {readiness.totalSemSessions} classes
                       </p>
-                      <p className="text-[10px] text-[#4A5042] mt-0.5 tabular-nums">
+                      <p className="text-[11px] text-[#4A5042] mt-0.5 tabular-nums">
                         {readiness.totalSemHours} weighted hrs
                       </p>
                     </div>
@@ -755,9 +755,9 @@ export default function DashboardView({
                   <div
                     className={`${
                       briefExpandedMobile ? 'block' : 'hidden'
-                    } md:block glass-liquid-inset px-3 py-2.5 rounded-xl text-[11px] text-[#161A11] border-l-2 border-[#B5741A]`}
+                    } md:block glass-liquid-inset px-3 py-2.5 rounded-xl text-[11px] text-[#161A11]`}
                   >
-                    <span className="font-semibold text-[#B5741A]">Tightest Margin Watch: </span>
+                    <span className="font-medium text-[#8E5B12] dark:text-[#E2A84B]">Margin watch: </span>
                     {readiness.firstLabSub ? (
                       <span className="text-[#4A5042]">
                         Labs ({readiness.firstLabSub.code}) carry{' '}
@@ -791,15 +791,11 @@ export default function DashboardView({
       {/* Today's Interactive Schedule */}
       <section className="glass-liquid-card rounded-[22px] p-4 sm:p-6 space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-3">
-          <div className="flex items-center gap-2.5 min-w-0">
-            <div className="p-2 rounded-xl bg-[#4F5D2F]/12 text-[#4F5D2F] shrink-0">
-              <CalendarClock className="w-5 h-5" />
-            </div>
-            <div className="min-w-0">
-              <h2 className="font-display text-lg sm:text-xl font-semibold text-[#1F2418]">
-                Today’s Interactive Schedule
-              </h2>
-              <p className="text-xs text-[#5C6152] font-mono-num flex flex-wrap items-center gap-1.5">
+          <div className="min-w-0">
+            <h2 className="font-display text-lg sm:text-xl font-medium tracking-[-0.02em] text-[#1F2418]">
+              Today’s Schedule
+            </h2>
+            <p className="text-xs text-[#5C6152] tabular-nums flex flex-wrap items-center gap-1.5 mt-0.5">
                 <span>
                   {formatPrettyDate(todayIso, true)} ·{' '}
                   {isBeforeSemesterStart
@@ -819,7 +815,6 @@ export default function DashboardView({
                 )}
               </p>
             </div>
-          </div>
 
           <div className="flex flex-wrap items-center gap-2 shrink-0">
             {onMarkAllPresentToday && (isBeforeSemesterStart || (!isAfterSemesterEnd && !todayHoliday && todaySchedule.length > 0)) && (
@@ -828,7 +823,7 @@ export default function DashboardView({
                 data-testid="mark-all-present-today-btn"
                 disabled={allTodayLogged}
                 onClick={onMarkAllPresentToday}
-                className={`min-h-[38px] inline-flex items-center justify-center gap-1.5 px-3 sm:px-3.5 py-2 rounded-full text-xs font-semibold transition-all whitespace-nowrap ${
+                className={`min-h-[38px] inline-flex items-center justify-center gap-1.5 px-3 sm:px-3.5 py-2 rounded-full text-xs font-semibold transition-[transform,opacity,background-color,border-color,color] whitespace-nowrap ${
                   allTodayLogged
                     ? 'glass-liquid-inset text-[#3F4F24]/75 dark:text-[#9AC062]/80 cursor-default'
                     : isBeforeSemesterStart
@@ -869,11 +864,11 @@ export default function DashboardView({
         />
 
         {isBeforeSemesterStart ? (
-          <div className="glass-liquid-inset p-5 sm:p-6 rounded-2xl border-l-2 border-[#3F4F24] flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+          <div className="glass-liquid-inset p-5 sm:p-6 rounded-xl flex flex-col sm:flex-row sm:items-center justify-between gap-4">
             <div className="space-y-1">
-              <p className="text-sm font-semibold text-[#161A11]">
+              <p className="text-sm font-medium text-[#161A11]">
                 Semester begins on {formatPrettyDate(semStart, true)} — in{' '}
-                <span className="font-mono-num text-[#3F4F24]">
+                <span className="tabular-nums font-medium text-[#3F4F24]">
                   {daysUntilSemesterStart} day{daysUntilSemesterStart === 1 ? '' : 's'}
                 </span>
                 .
@@ -1047,16 +1042,13 @@ export default function DashboardView({
         )}
       </section>
 
-      {/* Subject-wise Tactile 3D Cards */}
+      {/* Subject-wise Course Cards */}
       <section className="space-y-3">
         <div className="flex items-center justify-between gap-2">
-          <div className="flex items-center gap-2 min-w-0">
-            <BookOpen className="w-4 h-4 text-[#4F5D2F] shrink-0" />
-            <h2 className="font-display text-lg sm:text-xl font-semibold text-[#1F2418] whitespace-nowrap">
-              All Courses
-            </h2>
-          </div>
-          <span className="text-xs text-[#5C6152] font-mono-num shrink-0">
+          <h2 className="font-display text-lg sm:text-xl font-medium tracking-[-0.02em] text-[#1F2418] whitespace-nowrap">
+            All Courses
+          </h2>
+          <span className="text-xs text-[#5C6152] tabular-nums shrink-0">
             {filteredSubjects.length}/{state.subjects.length}
           </span>
         </div>

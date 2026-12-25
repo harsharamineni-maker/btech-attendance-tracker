@@ -139,7 +139,7 @@ export default function SubjectQuickHistoryModal({
               <h3 className="font-display text-lg font-medium text-[#161A11] dark:text-[#F2ECE0] leading-snug">
                 {subject.name}
               </h3>
-              <div className="flex flex-wrap items-center gap-2 text-xs font-mono-num">
+              <div className="flex flex-wrap items-center gap-2 text-xs tabular-nums">
                 <span className="font-semibold" style={{ color: statusMeta.hex }}>
                   {pctDisplay}
                 </span>
@@ -160,7 +160,7 @@ export default function SubjectQuickHistoryModal({
               aria-label="Close subject history"
               className="glass-liquid-pill w-9 h-9 rounded-full flex items-center justify-center text-[#161A11] dark:text-[#F2ECE0] cursor-pointer shrink-0"
             >
-              <X className="w-4 h-4" />
+              <X className="w-4 h-4" aria-hidden="true" />
             </button>
           </div>
 
@@ -168,35 +168,35 @@ export default function SubjectQuickHistoryModal({
           <div className="modal-scroll-body flex-1 overflow-y-auto px-4 sm:px-5 pt-4 pb-5 space-y-4">
             {/* Quick OD & Cancelled Actions */}
             <div className="space-y-2">
-              <p className="text-[10px] font-semibold uppercase tracking-[0.12em] text-[#4A5042]/80 dark:text-[#A5AE98]/85">
-                Quick Log Special Status
+              <p className="text-xs font-medium text-[#4A5042] dark:text-[#A5AE98]">
+                Quick log special status
               </p>
               <div className="grid grid-cols-2 gap-2">
                 <button
                   type="button"
                   data-testid="quick-mark-od-btn"
                   onClick={() => onQuickLogStatus?.(subject, 'od')}
-                  className={`min-h-[42px] px-3 py-2 rounded-2xl glass-liquid-pill flex items-center justify-center gap-1.5 text-xs font-semibold text-[#3F4F24] dark:text-[#9AC062] cursor-pointer transition-all ${
+                  className={`min-h-[42px] px-3 py-2 rounded-2xl glass-liquid-pill flex items-center justify-center gap-1.5 text-xs font-semibold text-[#3F4F24] dark:text-[#9AC062] cursor-pointer transition-[transform,opacity,background-color,border-color,color] ${
                     isPreSemester ? 'pre-sem-guarded' : 'hover:border-[#3F4F24]/55'
                   }`}
                 >
-                  <ShieldCheck className="w-3.5 h-3.5 shrink-0" />
+                  <ShieldCheck className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
                   <span>Mark OD</span>
                 </button>
                 <button
                   type="button"
                   data-testid="quick-mark-cancel-btn"
                   onClick={() => onQuickLogStatus?.(subject, 'cancelled')}
-                  className={`min-h-[42px] px-3 py-2 rounded-2xl glass-liquid-pill flex items-center justify-center gap-1.5 text-xs font-semibold text-[#475569] dark:text-[#CBD5E1] cursor-pointer transition-all ${
+                  className={`min-h-[42px] px-3 py-2 rounded-2xl glass-liquid-pill flex items-center justify-center gap-1.5 text-xs font-semibold text-[#475569] dark:text-[#CBD5E1] cursor-pointer transition-[transform,opacity,background-color,border-color,color] ${
                     isPreSemester ? 'pre-sem-guarded' : 'hover:border-[#64748B]/55'
                   }`}
                 >
-                  <Ban className="w-3.5 h-3.5 shrink-0" />
+                  <Ban className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
                   <span>Mark Cancelled</span>
                 </button>
               </div>
               <p className="text-[11px] text-[#5C6152] dark:text-[#A5AE98] flex items-start gap-1.5 leading-snug">
-                <AlertCircle className="w-3.5 h-3.5 shrink-0 mt-0.5 opacity-80" />
+                <AlertCircle className="w-3.5 h-3.5 shrink-0 mt-0.5 opacity-80" aria-hidden="true" />
                 <span>
                   {odCountsAsPresent
                     ? 'OD (Duty/Medical) counts toward attended eligibility; Cancelled does not penalize your denominator.'
@@ -208,14 +208,14 @@ export default function SubjectQuickHistoryModal({
             {/* Recent Session Logs */}
             <div className="space-y-2.5">
               <div className="flex items-center justify-between">
-                <p className="text-[10px] font-semibold uppercase tracking-[0.12em] text-[#4A5042]/80 dark:text-[#A5AE98]/85">
-                  Recent Sessions ({recentLogs.length})
+                <p className="text-xs font-medium text-[#4A5042] dark:text-[#A5AE98] tabular-nums">
+                  Recent sessions ({recentLogs.length})
                 </p>
               </div>
 
               {recentLogs.length === 0 ? (
                 <div className="glass-liquid-inset rounded-2xl p-5 text-center space-y-1.5">
-                  <Clock className="w-5 h-5 mx-auto text-[#4A5042]/70 dark:text-[#A5AE98]/70" />
+                  <Clock className="w-5 h-5 mx-auto text-[#4A5042]/70 dark:text-[#A5AE98]/70" aria-hidden="true" />
                   <p className="text-xs font-semibold text-[#161A11] dark:text-[#F2ECE0]">
                     {isPreSemester
                       ? `No sessions logged yet — semester starts ${formatPrettyDate(semStart)}`
@@ -251,7 +251,7 @@ export default function SubjectQuickHistoryModal({
                           title="Undo / Clear this session"
                           className="glass-liquid-pill px-2 py-1 rounded-full text-[11px] font-medium text-[#AE422B] dark:text-[#E57A6E] inline-flex items-center gap-1 cursor-pointer shrink-0"
                         >
-                          <Trash2 className="w-3 h-3" />
+                          <Trash2 className="w-3 h-3" aria-hidden="true" />
                           <span>Clear</span>
                         </button>
                       </div>
@@ -263,6 +263,7 @@ export default function SubjectQuickHistoryModal({
                             <button
                               key={opt.id}
                               type="button"
+                              aria-pressed={active}
                               onClick={() => onUpdateEntryStatus?.(dateIso, entry, opt.id)}
                               className={`min-h-[30px] px-1.5 py-1 rounded-full text-[10px] font-semibold inline-flex items-center justify-center gap-0.5 cursor-pointer transition-colors ${
                                 active
@@ -274,7 +275,7 @@ export default function SubjectQuickHistoryModal({
                                   : 'glass-liquid-pill text-[#3E4537] dark:text-[#D5D8CC]'
                               }`}
                             >
-                              {active && <Check className="w-2.5 h-2.5 shrink-0" />}
+                              {active && <Check className="w-2.5 h-2.5 shrink-0" aria-hidden="true" />}
                               <span>{opt.label}</span>
                             </button>
                           );

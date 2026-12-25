@@ -18,7 +18,7 @@ import {
   Check,
 } from 'lucide-react';
 import { onAuthStateChanged, signOut } from 'firebase/auth';
-import { doc, getDoc, getDocFromCache, serverTimestamp, setDoc } from 'firebase/firestore';
+import { doc, getDocFromCache, getDocFromServer, serverTimestamp, setDoc } from 'firebase/firestore';
 import { auth, consumeGoogleRedirectResult, db, isFirebaseConfigured } from './firebase';
 import { useTheme } from './context/ThemeContext';
 import { useOnlineStatus } from './hooks/useOnlineStatus';
@@ -88,6 +88,7 @@ import {
 import { formatLocalDate, formatPrettyDate, getDayShort, getHolidayForDate, getTodayIst, getTodayLocal } from './utils/dateUtils';
 import {
   createInitialState,
+  getUserStorageKey,
   loadTrackerState,
   normalizeTrackerState,
   saveTrackerState,
@@ -97,6 +98,7 @@ import {
   fetchActiveTimetablePacks,
   getLogEntryStorageKey,
   getSubjectComponentKey,
+  hasCompletedOnboardingFromDoc,
   normalizeLogsWithMetadata,
   safePatchUserDoc,
   syncBatchLogMarks,
@@ -125,6 +127,7 @@ import { startPresenceHeartbeat } from './utils/presence';
 import { buildDemoBTechState } from './data/demoSchedule';
 
 const NON_LOG_SYNC_KEYS = [
+  'onboarded',
   'profile',
   'studentProfile',
   'subjects',
@@ -271,7 +274,14 @@ export default function App() {
   const { isOnline, justSynced } = useOnlineStatus();
   const [offlinePopoverOpen, setOfflinePopoverOpen] = useState(false);
 
+  const [hydrationState, setHydrationState] = useState('idle'); // 'idle' | 'loading' | 'ready' | 'error'
+  const [hydrationError, setHydrationError] = useState('');
+  const [hydrationRetryKey, setHydrationRetryKey] = useState(0);
+
   const cloudHydratedRef = useRef(false);
+  const cloudHydratedUidRef = useRef(null);
+  const noticesUnsubRef = useRef(null);
+  const presenceStopRef = useRef(null);
   const debounceTimerRef = useRef(null);
   const toastTimerRef = useRef(null);
   const tourOpenRef = useRef(false);
@@ -479,6 +489,29 @@ export default function App() {
       setAuthError(`[${code}] ${err?.message || 'Google Sign-In redirect failed.'}`);
     });
 
+    const detachActiveListeners = () => {
+      if (debounceTimerRef.current) {
+        clearTimeout(debounceTimerRef.current);
+        debounceTimerRef.current = null;
+      }
+      if (noticesUnsubRef.current) {
+        try {
+          noticesUnsubRef.current();
+        } catch {
+          // ignore
+        }
+        noticesUnsubRef.current = null;
+      }
+      if (presenceStopRef.current) {
+        try {
+          presenceStopRef.current();
+        } catch {
+          // ignore
+        }
+        presenceStopRef.current = null;
+      }
+    };
+
     const unsubscribe = onAuthStateChanged(auth, async (firebaseUser) => {
       const hydrationSeq = ++activeHydrationSeq;
 
@@ -488,10 +521,15 @@ export default function App() {
       }
 
       if (!firebaseUser) {
+        detachActiveListeners();
         cloudHydratedRef.current = false;
+        cloudHydratedUidRef.current = null;
         resetPushSyncDedupe();
-    setUser(null);
+        setUser(null);
+        setAllNotices([]);
         setDataLoading(false);
+        setHydrationState('idle');
+        setHydrationError('');
         setState(createInitialState());
         setActiveTab('dashboard');
         setSyncStatus('idle');
@@ -500,14 +538,27 @@ export default function App() {
       }
 
       // Decouple Firebase Auth resolution from Firestore hydration immediately
+      // and strictly block onboarding/writes until cloudHydratedUid === firebaseUser.uid.
       cloudHydratedRef.current = false;
+      cloudHydratedUidRef.current = null;
       setAuthError('');
+      setHydrationError('');
+      setHydrationState('loading');
       setUser(firebaseUser);
       setLocalPreviewMode(false);
       setAuthLoading(false);
       setDataLoading(true);
 
-      const rawCached = loadTrackerState(firebaseUser.uid);
+      let hasRawLocalCache = false;
+      try {
+        hasRawLocalCache = Boolean(
+          typeof localStorage !== 'undefined' &&
+            localStorage.getItem(getUserStorageKey(firebaseUser.uid))
+        );
+      } catch {
+        hasRawLocalCache = false;
+      }
+      const rawCached = hasRawLocalCache ? loadTrackerState(firebaseUser.uid) : null;
       const cachedState = normalizeTrackerState(rawCached);
       const fallbackForUser = {
         ...cachedState,
@@ -530,20 +581,23 @@ export default function App() {
       };
 
       const hasCachedState = Boolean(
-        rawCached &&
-          (cachedState.subjects.length > 0 ||
-            cachedState.profile?.onboardingCompleted ||
-            cachedState.studentProfile?.completed)
+        hasRawLocalCache &&
+          (hasCompletedOnboardingFromDoc(cachedState) || cachedState.studentProfile?.completed)
       );
 
       if (typeof navigator !== 'undefined' && navigator.onLine === false) {
         if (hasCachedState) {
-          saveTrackerState(fallbackForUser, firebaseUser.uid);
+          if (hasCompletedOnboardingFromDoc(fallbackForUser)) {
+            fallbackForUser.onboarded = true;
+            fallbackForUser.profile = { ...fallbackForUser.profile, onboardingCompleted: true };
+          }
           lastSyncedSnapshotRef.current = captureNonLogSnapshot(fallbackForUser);
           setState(fallbackForUser);
           setSyncStatus('offline');
           setSyncError('');
+          cloudHydratedUidRef.current = firebaseUser.uid;
           cloudHydratedRef.current = true;
+          setHydrationState('ready');
           setDataLoading(false);
           return;
         }
@@ -556,6 +610,11 @@ export default function App() {
                 rawCachedDoc.logs
               ).legacyArrayDates;
               const cloudData = normalizeTrackerState(rawCachedDoc);
+              if (hasCompletedOnboardingFromDoc(rawCachedDoc)) {
+                cloudData.onboarded = true;
+                cloudData.profile = { ...cloudData.profile, onboardingCompleted: true };
+                cloudData.studentProfile = { ...cloudData.studentProfile, completed: true };
+              }
               if (!cloudData.profile.studentName && firebaseUser.displayName) {
                 cloudData.profile.studentName = firebaseUser.displayName;
               }
@@ -564,14 +623,23 @@ export default function App() {
               setState(cloudData);
               setSyncStatus('offline');
               setSyncError('');
+              cloudHydratedUidRef.current = firebaseUser.uid;
               cloudHydratedRef.current = true;
+              setHydrationState('ready');
               setDataLoading(false);
               return;
             }
           }
         } catch {
-          // Proceed with regular hydration try/catch
+          // Offline with no cache — fall through to error/retry state below
         }
+        if (isMounted && hydrationSeq === activeHydrationSeq) {
+          setSyncStatus('offline');
+          setHydrationError('You are offline and no saved copy was found on this device.');
+          setHydrationState('error');
+          setDataLoading(false);
+        }
+        return;
       }
 
       try {
@@ -580,16 +648,24 @@ export default function App() {
         }
 
         const userRef = doc(db, 'users', firebaseUser.uid);
-        const snap = await withTimeout(getDoc(userRef), 5000, 'Firestore profile read');
+        // Always read from the server on sign-in / fresh device so an empty IndexedDB cache
+        // miss can NEVER misclassify a returning user as brand new.
+        const snap = await withTimeout(
+          getDocFromServer(userRef),
+          10000,
+          'Firestore server profile read'
+        );
         if (!isMounted || hydrationSeq !== activeHydrationSeq) return;
 
         if (snap.exists()) {
           const rawCloud = snap.data() || {};
           legacyArrayDatesRef.current = normalizeLogsWithMetadata(rawCloud.logs).legacyArrayDates;
           const cloudData = normalizeTrackerState(rawCloud);
+          const cloudOnboarded = hasCompletedOnboardingFromDoc(rawCloud);
           const shouldPushLocal =
-            cloudData.subjects.length === 0 && cachedState.subjects.length > 0;
+            cloudData.subjects.length === 0 && hasCachedState && cachedState.subjects.length > 0;
           const resolvedData = shouldPushLocal ? cachedState : cloudData;
+
           if (!resolvedData.profile.studentName && firebaseUser.displayName) {
             resolvedData.profile.studentName = firebaseUser.displayName;
           }
@@ -605,20 +681,34 @@ export default function App() {
             resolvedData.studentProfile.name = resolvedData.profile.studentName;
           }
 
+          if (cloudOnboarded || hasCompletedOnboardingFromDoc(resolvedData)) {
+            resolvedData.onboarded = true;
+            resolvedData.profile = { ...resolvedData.profile, onboardingCompleted: true };
+            resolvedData.studentProfile = { ...resolvedData.studentProfile, completed: true };
+          }
+
           saveTrackerState(resolvedData, firebaseUser.uid);
           lastSyncedSnapshotRef.current = captureNonLogSnapshot(resolvedData);
           setState(resolvedData);
           setSyncStatus('synced');
           setSyncError('');
+          cloudHydratedUidRef.current = firebaseUser.uid;
+          cloudHydratedRef.current = true;
+          setHydrationState('ready');
+          setDataLoading(false);
 
-          if (shouldPushLocal || !rawCloud.email) {
+          if (
+            shouldPushLocal ||
+            !rawCloud.email ||
+            (cloudOnboarded && rawCloud.onboarded !== true)
+          ) {
             withTimeout(
               setDoc(
                 userRef,
                 buildFullUserFirestorePayload(resolvedData, firebaseUser),
                 { merge: true }
               ),
-              5000,
+              8000,
               'Firestore profile backfill'
             )
               .then(() => {
@@ -629,59 +719,73 @@ export default function App() {
               });
           }
         } else {
+          // Confirmed by server: genuinely brand-new user with no Firestore document yet.
+          // Do NOT write empty defaults to Firestore before the user completes onboarding.
           legacyArrayDatesRef.current = new Set();
-          saveTrackerState(fallbackForUser, firebaseUser.uid);
           lastSyncedSnapshotRef.current = captureNonLogSnapshot(fallbackForUser);
           setState(fallbackForUser);
-          setSyncStatus('syncing');
-
-          withTimeout(
-            setDoc(
-              userRef,
-              buildFullUserFirestorePayload(fallbackForUser, firebaseUser),
-              { merge: true }
-            ),
-            5000,
-            'Firestore initial create'
-          )
-            .then(() => {
-              if (!isMounted || hydrationSeq !== activeHydrationSeq) return;
-              setSyncStatus('synced');
-              setSyncError('');
-            })
-            .catch((writeErr) => {
-              console.warn('Firestore initial create failed; continuing offline:', writeErr);
-              if (!isMounted || hydrationSeq !== activeHydrationSeq) return;
-              setSyncStatus('offline');
-              setSyncError(writeErr?.message || 'Could not save initial profile to Cloud Firestore.');
-            });
+          setSyncStatus('synced');
+          setSyncError('');
+          cloudHydratedUidRef.current = firebaseUser.uid;
+          cloudHydratedRef.current = true;
+          setHydrationState('ready');
+          setDataLoading(false);
         }
       } catch (err) {
-        console.warn('Firestore hydration fallback to localStorage:', err);
-        let resolvedFallback = fallbackForUser;
-        if (!hasCachedState && db) {
+        console.warn('Firestore server hydration failed:', err);
+        let recoveredFromCache = false;
+        let resolvedFallback = null;
+        if (hasCachedState) {
+          resolvedFallback = fallbackForUser;
+          recoveredFromCache = true;
+        } else if (db) {
           try {
             const cachedSnap = await getDocFromCache(doc(db, 'users', firebaseUser.uid));
             if (cachedSnap?.exists()) {
-              resolvedFallback = normalizeTrackerState(cachedSnap.data() || {});
+              const rawCachedDoc = cachedSnap.data() || {};
+              resolvedFallback = normalizeTrackerState(rawCachedDoc);
+              if (hasCompletedOnboardingFromDoc(rawCachedDoc)) {
+                resolvedFallback.onboarded = true;
+                resolvedFallback.profile = {
+                  ...resolvedFallback.profile,
+                  onboardingCompleted: true,
+                };
+                resolvedFallback.studentProfile = {
+                  ...resolvedFallback.studentProfile,
+                  completed: true,
+                };
+              }
+              recoveredFromCache = true;
             }
           } catch {
-            // Use local fallbackForUser
+            // No cached snapshot available
           }
         }
         if (!isMounted || hydrationSeq !== activeHydrationSeq) return;
-        saveTrackerState(resolvedFallback, firebaseUser.uid);
-        lastSyncedSnapshotRef.current = captureNonLogSnapshot(resolvedFallback);
-        setState(resolvedFallback);
-        setSyncStatus('offline');
-        setSyncError(
-          typeof navigator !== 'undefined' && !navigator.onLine
-            ? ''
-            : err?.message || 'Could not reach Cloud Firestore.'
-        );
-      } finally {
-        if (isMounted && hydrationSeq === activeHydrationSeq) {
+
+        if (recoveredFromCache && resolvedFallback) {
+          saveTrackerState(resolvedFallback, firebaseUser.uid);
+          lastSyncedSnapshotRef.current = captureNonLogSnapshot(resolvedFallback);
+          setState(resolvedFallback);
+          setSyncStatus('offline');
+          setSyncError(
+            typeof navigator !== 'undefined' && !navigator.onLine
+              ? ''
+              : err?.message || 'Using offline copy — could not reach Cloud Firestore.'
+          );
+          cloudHydratedUidRef.current = firebaseUser.uid;
           cloudHydratedRef.current = true;
+          setHydrationState('ready');
+          setDataLoading(false);
+        } else {
+          // CRITICAL: NEVER treat a failed Firestore read as a new user and NEVER enable writes.
+          cloudHydratedRef.current = false;
+          cloudHydratedUidRef.current = null;
+          setSyncStatus('offline');
+          setHydrationError(
+            err?.message || 'Could not load your account from Cloud Firestore. Please retry.'
+          );
+          setHydrationState('error');
           setDataLoading(false);
         }
       }
@@ -690,12 +794,20 @@ export default function App() {
     return () => {
       isMounted = false;
       unsubscribe();
-      if (debounceTimerRef.current) clearTimeout(debounceTimerRef.current);
+      detachActiveListeners();
     };
-  }, []);
+  }, [hydrationRetryKey]);
 
   // Real-time subscription to Admin Broadcast Notices
   useEffect(() => {
+    if (noticesUnsubRef.current) {
+      try {
+        noticesUnsubRef.current();
+      } catch {
+        // ignore
+      }
+      noticesUnsubRef.current = null;
+    }
     if (!user || !db) {
       setAllNotices([]);
       return undefined;
@@ -703,7 +815,13 @@ export default function App() {
     const unsub = subscribeToNotices((list) => {
       setAllNotices(list);
     });
-    return () => unsub();
+    noticesUnsubRef.current = unsub;
+    return () => {
+      if (noticesUnsubRef.current === unsub) {
+        noticesUnsubRef.current = null;
+      }
+      unsub();
+    };
   }, [user]);
 
   // Fetch versioned official timetable packs (graceful offline & permission-denied fallback)
@@ -782,8 +900,14 @@ export default function App() {
 
   useEffect(() => {
     if (user) {
+      // Strictly block BOTH localStorage and Firestore writes until cloud hydration succeeds for this uid.
+      const isHydratedForUser =
+        cloudHydratedRef.current &&
+        cloudHydratedUidRef.current === user.uid &&
+        hydrationState === 'ready';
+      if (!isHydratedForUser) return undefined;
       saveTrackerState(state, user.uid);
-      if (!cloudHydratedRef.current || !db) return undefined;
+      if (!db) return undefined;
 
       const forceFullWrite = pendingFullWriteRef.current;
       const prevSnap = lastSyncedSnapshotRef.current || {};
@@ -846,7 +970,7 @@ export default function App() {
     }
 
     return undefined;
-  }, [state, user, localPreviewMode]);
+  }, [state, user, localPreviewMode, hydrationState]);
 
   // Firestore persistentLocalCache automatically replays queued updateDoc/deleteField/increment
   // mutations on reconnect; stamp lastSyncedAt cleanly without overwriting concurrent logs.
@@ -871,7 +995,13 @@ export default function App() {
       loggedWhileOffline: loggedCount,
     });
 
-    if (user && cloudHydratedRef.current && db) {
+    if (
+      user &&
+      cloudHydratedRef.current &&
+      cloudHydratedUidRef.current === user.uid &&
+      hydrationState === 'ready' &&
+      db
+    ) {
       setSyncStatus('syncing');
       const userRef = doc(db, 'users', user.uid);
       safePatchUserDoc(
@@ -900,12 +1030,35 @@ export default function App() {
   };
 
   const handleSignOut = async () => {
+    const signingOutUid = user?.uid || null;
+
+    // 1. Detach all active Firestore listeners and cancel pending auto-saves BEFORE signOut(auth)
     if (debounceTimerRef.current) {
       clearTimeout(debounceTimerRef.current);
       debounceTimerRef.current = null;
     }
-    cloudHydratedRef.current = false;
+    if (noticesUnsubRef.current) {
+      try {
+        noticesUnsubRef.current();
+      } catch {
+        // ignore
+      }
+      noticesUnsubRef.current = null;
+    }
+    if (presenceStopRef.current) {
+      try {
+        presenceStopRef.current();
+      } catch {
+        // ignore
+      }
+      presenceStopRef.current = null;
+    }
 
+    // 2. Clear hydration gate immediately so no React state reset can ever write back to Firestore
+    cloudHydratedRef.current = false;
+    cloudHydratedUidRef.current = null;
+
+    // 3. Sign out from Firebase Auth
     if (auth && user) {
       try {
         await signOut(auth);
@@ -914,9 +1067,22 @@ export default function App() {
       }
     }
 
+    // 4. Clear only local session/cache keys safely after detaching listeners
+    if (signingOutUid) {
+      try {
+        localStorage.removeItem(getUserStorageKey(signingOutUid));
+      } catch {
+        // ignore storage errors
+      }
+    }
+
     resetPushSyncDedupe();
+    setAllNotices([]);
     setUser(null);
     setLocalPreviewMode(false);
+    setHydrationState('idle');
+    setHydrationError('');
+    setDataLoading(false);
     setTourOpen(false);
     setTourStepId(null);
     lastTourAttendanceRevertRef.current = null;
@@ -1111,15 +1277,34 @@ export default function App() {
     [showToast, subjectSummary, streak]
   );
 
-  // Ultra-light online presence heartbeat (strictly visible tabs, <= 1 write / 2 min)
+  // Ultra-light online presence heartbeat (strictly hydrated visible tabs, <= 1 write / 2 min)
   useEffect(() => {
-    if (!user?.uid || !db) return undefined;
+    if (presenceStopRef.current) {
+      try {
+        presenceStopRef.current();
+      } catch {
+        // ignore
+      }
+      presenceStopRef.current = null;
+    }
+    const canHeartbeat =
+      Boolean(user?.uid && db) &&
+      hydrationState === 'ready' &&
+      cloudHydratedUidRef.current === user?.uid;
+    if (!canHeartbeat) return undefined;
     const userRef = doc(db, 'users', user.uid);
-    return startPresenceHeartbeat({
+    const stop = startPresenceHeartbeat({
       writePresence: (presence) => setDoc(userRef, { presence }, { merge: true }),
       makeTimestamp: () => serverTimestamp(),
     });
-  }, [user?.uid]);
+    presenceStopRef.current = stop;
+    return () => {
+      if (presenceStopRef.current === stop) {
+        presenceStopRef.current = null;
+      }
+      stop?.();
+    };
+  }, [user?.uid, hydrationState]);
 
   // Sync real browser notification permission state (denied / lost subscription) safely & deduped
   useEffect(() => {
@@ -2305,7 +2490,7 @@ export default function App() {
     return <LoginScreen onLocalPreview={handleEnterLocalPreview} externalError={authError} />;
   }
 
-  if (user && dataLoading) {
+  if (user && (dataLoading || hydrationState === 'loading' || hydrationState === 'idle')) {
     return (
       <div className="relative min-h-[100dvh] flex flex-col items-center justify-center gap-3 overflow-hidden px-6 text-center">
         <AmbientLightPools />
@@ -2315,22 +2500,50 @@ export default function App() {
           Loading your Bunkly workspace…
         </p>
         <p className="relative z-10 text-xs text-[#4A5042]">
-          Syncing your timetable, subjects & attendance ledger
+          Syncing your timetable, subjects &amp; attendance ledger
         </p>
       </div>
     );
   }
 
-  const hasSavedTimetable = Boolean(
-    state.profile?.onboardingCompleted ||
-      (Array.isArray(state.subjects) &&
-        state.subjects.length > 0 &&
-        Object.values(state.timetable || {}).some(
-          (arr) => Array.isArray(arr) && arr.length > 0
-        ))
-  );
+  if (user && hydrationState === 'error') {
+    return (
+      <div className="relative min-h-[100dvh] flex flex-col items-center justify-center gap-4 overflow-hidden px-6 text-center">
+        <AmbientLightPools />
+        <div className="grain-overlay" />
+        <div className="relative z-10 max-w-sm w-full glass-liquid-modal rounded-3xl p-6 space-y-4">
+          <div className="space-y-1.5">
+            <h1 className="font-display text-xl font-medium text-[#161A11] dark:text-[#F2ECE0]">
+              Couldn’t load your account
+            </h1>
+            <p className="text-xs text-[#4A5042] dark:text-[#A5AE98] leading-relaxed">
+              {hydrationError || 'We couldn’t reach Cloud Firestore right now. Your saved data is safe — please retry.'}
+            </p>
+          </div>
+          <div className="flex items-center justify-center gap-2">
+            <button
+              type="button"
+              onClick={() => setHydrationRetryKey((k) => k + 1)}
+              className="glass-jewel-olive min-h-[40px] px-4 py-2 rounded-full text-xs font-semibold cursor-pointer"
+            >
+              Retry sync
+            </button>
+            <button
+              type="button"
+              onClick={handleSignOut}
+              className="glass-liquid-pill min-h-[40px] px-4 py-2 rounded-full text-xs font-semibold text-[#4A5042] dark:text-[#D5DFCA] cursor-pointer"
+            >
+              Sign out
+            </button>
+          </div>
+        </div>
+      </div>
+    );
+  }
 
-  if (!hasSavedTimetable && !state.studentProfile?.completed) {
+  const isOnboardedAccount = hasCompletedOnboardingFromDoc(state);
+
+  if (!isOnboardedAccount && !state.studentProfile?.completed) {
     return (
       <MascotProfileOnboarding
         initialProfile={
@@ -2363,37 +2576,54 @@ export default function App() {
             // Ignore storage quota
           }
           if (presetScheduleState) {
+            const basePrev = stateRef.current;
+            const isBrandNewCompletion =
+              !basePrev.profile?.onboardingCompleted &&
+              basePrev.profile?.tourStatus === undefined;
+            const nextState = {
+              ...basePrev,
+              onboarded: true,
+              profile: {
+                ...basePrev.profile,
+                ...presetScheduleState.profilePatch,
+                studentName: completedStudentProfile.name || basePrev.profile.studentName,
+                onboardingCompleted: true,
+                companionId: resolvedCid,
+                hasSeenCompanionChoice: resolvedSeen,
+                ...(isBrandNewCompletion
+                  ? { tourStatus: 'pending' }
+                  : basePrev.profile?.tourStatus
+                  ? { tourStatus: basePrev.profile.tourStatus }
+                  : {}),
+              },
+              studentProfile: {
+                ...completedStudentProfile,
+                completed: true,
+              },
+              subjects: presetScheduleState.subjects,
+              timeSlots: presetScheduleState.timeSlots,
+              timetable: presetScheduleState.timetable,
+              holidays: presetScheduleState.holidays,
+              dayOverrides: presetScheduleState.dayOverrides,
+              calendarEvents: presetScheduleState.calendarEvents,
+              subscribedPackId:
+                presetScheduleState.subscribedPackId ?? basePrev.subscribedPackId ?? null,
+              subscribedPackVersion: Number(
+                presetScheduleState.subscribedPackVersion ?? basePrev.subscribedPackVersion ?? 0
+              ),
+            };
             pendingFullWriteRef.current = true;
-            setState((prev) => {
-              const isBrandNewCompletion =
-                !prev.profile?.onboardingCompleted &&
-                prev.profile?.tourStatus === undefined;
-              return {
-                ...prev,
-                profile: {
-                  ...prev.profile,
-                  ...presetScheduleState.profilePatch,
-                  studentName: completedStudentProfile.name || prev.profile.studentName,
-                  companionId: resolvedCid,
-                  hasSeenCompanionChoice: resolvedSeen,
-                  ...(isBrandNewCompletion
-                    ? { tourStatus: 'pending' }
-                    : prev.profile?.tourStatus
-                    ? { tourStatus: prev.profile.tourStatus }
-                    : {}),
-                },
-                studentProfile: {
-                  ...completedStudentProfile,
-                  completed: true,
-                },
-                subjects: presetScheduleState.subjects,
-                timeSlots: presetScheduleState.timeSlots,
-                timetable: presetScheduleState.timetable,
-                holidays: presetScheduleState.holidays,
-                dayOverrides: presetScheduleState.dayOverrides,
-                calendarEvents: presetScheduleState.calendarEvents,
-              };
-            });
+            setState(nextState);
+            if (user && db) {
+              saveTrackerState(nextState, user.uid);
+              setDoc(
+                doc(db, 'users', user.uid),
+                buildFullUserFirestorePayload(nextState, user),
+                { merge: true }
+              ).catch((writeErr) => {
+                console.warn('Onboarding preset save failed; retrying via sync queue:', writeErr);
+              });
+            }
             setActiveTab('dashboard');
             return;
           }
@@ -2418,7 +2648,7 @@ export default function App() {
     );
   }
 
-  if (!state.profile.onboardingCompleted) {
+  if (!isOnboardedAccount) {
     return (
       <>
         <AmbientLightPools />
@@ -2427,36 +2657,57 @@ export default function App() {
           initialState={state}
           user={user}
           availablePacks={availablePacks}
-          onComplete={(completedState) => {
+          onComplete={async (completedState) => {
+            const basePrev = stateRef.current;
+            const isBrandNewCompletion =
+              !basePrev.profile?.onboardingCompleted &&
+              basePrev.profile?.tourStatus === undefined;
+            const nextName =
+              completedState.profile?.studentName || basePrev.studentProfile?.name || '';
+            const nextBranch =
+              completedState.profile?.branch || basePrev.studentProfile?.branch || '';
+            const nextState = {
+              ...completedState,
+              onboarded: true,
+              studentProfile: {
+                ...(basePrev.studentProfile || {}),
+                ...(completedState.studentProfile || {}),
+                name: nextName || basePrev.studentProfile?.name || '',
+                branch: nextBranch || basePrev.studentProfile?.branch || '',
+                completed: true,
+              },
+              profile: {
+                ...completedState.profile,
+                studentName: nextName,
+                branch: nextBranch || completedState.profile.branch,
+                onboardingCompleted: true,
+                ...(isBrandNewCompletion
+                  ? { tourStatus: 'pending' }
+                  : basePrev.profile?.tourStatus
+                  ? { tourStatus: basePrev.profile.tourStatus }
+                  : {}),
+              },
+              subscribedPackId:
+                completedState.subscribedPackId ?? basePrev.subscribedPackId ?? null,
+              subscribedPackVersion: Number(
+                completedState.subscribedPackVersion ?? basePrev.subscribedPackVersion ?? 0
+              ),
+            };
             pendingFullWriteRef.current = true;
-            setState((prev) => {
-              const isBrandNewCompletion =
-                !prev.profile?.onboardingCompleted &&
-                prev.profile?.tourStatus === undefined;
-              const nextName =
-                completedState.profile?.studentName || prev.studentProfile?.name || '';
-              const nextBranch =
-                completedState.profile?.branch || prev.studentProfile?.branch || '';
-              return {
-                ...completedState,
-                studentProfile: {
-                  ...(prev.studentProfile || {}),
-                  ...(completedState.studentProfile || {}),
-                  name: nextName || prev.studentProfile?.name || '',
-                  branch: nextBranch || prev.studentProfile?.branch || '',
-                },
-                profile: {
-                  ...completedState.profile,
-                  studentName: nextName,
-                  branch: nextBranch || completedState.profile.branch,
-                  ...(isBrandNewCompletion
-                    ? { tourStatus: 'pending' }
-                    : prev.profile?.tourStatus
-                    ? { tourStatus: prev.profile.tourStatus }
-                    : {}),
-                },
-              };
-            });
+            if (user && db) {
+              saveTrackerState(nextState, user.uid);
+              try {
+                await setDoc(
+                  doc(db, 'users', user.uid),
+                  buildFullUserFirestorePayload(nextState, user),
+                  { merge: true }
+                );
+                legacyArrayDatesRef.current.clear();
+              } catch (writeErr) {
+                console.warn('Onboarding save failed; queued locally:', writeErr);
+              }
+            }
+            setState(nextState);
             setActiveTab('dashboard');
           }}
           onLoadDemo={handleLoadDemo}
@@ -2708,7 +2959,7 @@ export default function App() {
                           aria-label="Offline · Saved locally, will sync automatically"
                           className="inline-flex items-center justify-center w-3 h-3 rounded-full cursor-pointer shrink-0"
                         >
-                          <span className="w-2 h-2 rounded-full bg-[#E2A84B] animate-pulse shadow-[0_0_8px_rgba(226,168,75,0.65)]" />
+                          <span className="w-2 h-2 rounded-full bg-[#E2A84B]" />
                         </button>
                       ) : justSynced ? (
                         <span className="inline-flex items-center gap-0.5 text-[10px] font-semibold text-[#3F4F24] dark:text-[#9AC062] shrink-0">
@@ -2783,7 +3034,7 @@ export default function App() {
                       aria-label="Account menu"
                       aria-expanded={desktopProfileOpen}
                       data-testid="desktop-profile-orb"
-                      className="rounded-full flex items-center justify-center cursor-pointer transition-transform active:scale-95 focus:outline-none focus-visible:ring-2 focus-visible:ring-[#3F4F24]/50"
+                      className="rounded-full flex items-center justify-center cursor-pointer transition-transform active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#3F4F24]/55 dark:focus-visible:ring-[#8FB359]/60"
                       title={user?.email || 'Account menu'}
                     >
                       <ProfileAvatar
@@ -2893,7 +3144,7 @@ export default function App() {
                           aria-label="Offline · Saved locally, will sync automatically"
                           className="inline-flex items-center justify-center w-3 h-3 rounded-full cursor-pointer shrink-0"
                         >
-                          <span className="w-2 h-2 rounded-full bg-[#E2A84B] animate-pulse shadow-[0_0_8px_rgba(226,168,75,0.65)]" />
+                          <span className="w-2 h-2 rounded-full bg-[#E2A84B]" />
                         </button>
                       ) : justSynced ? (
                         <span className="inline-flex items-center gap-0.5 text-[10px] font-semibold text-[#3F4F24] dark:text-[#9AC062] shrink-0">
@@ -3057,7 +3308,7 @@ export default function App() {
                       className="p-1 text-[#4A5042] hover:text-[#161A11] cursor-pointer"
                       aria-label="Dismiss pinned notice"
                     >
-                      <X className="w-3.5 h-3.5" />
+                      <X className="w-3.5 h-3.5" aria-hidden="true" />
                     </button>
                   </div>
                 </div>
@@ -3358,6 +3609,8 @@ export default function App() {
             {toast && (
               <motion.div
                 key={toast.id}
+                role={toast.tone === 'error' ? 'alert' : 'status'}
+                aria-live={toast.tone === 'error' ? 'assertive' : 'polite'}
                 initial={{ opacity: 0, y: 20, scale: 0.94 }}
                 animate={{ opacity: 1, y: 0, scale: 1 }}
                 exit={{ opacity: 0, y: 12, scale: 0.95 }}
@@ -3368,6 +3621,7 @@ export default function App() {
               >
                 <div className="flex items-center gap-2.5 min-w-0">
                   <BellRing
+                    aria-hidden="true"
                     className={`w-4 h-4 shrink-0 ${
                       toast.tone === 'error' ? 'text-[#AE422B]' : 'text-[#3F4F24]'
                     }`}
@@ -3394,7 +3648,7 @@ export default function App() {
                     aria-label="Dismiss notification"
                     className="glass-liquid-pill p-1 rounded-full text-[#434A3C] hover:text-[#14190E] cursor-pointer"
                   >
-                    <X className="w-3.5 h-3.5" />
+                    <X className="w-3.5 h-3.5" aria-hidden="true" />
                   </button>
                 </div>
               </motion.div>

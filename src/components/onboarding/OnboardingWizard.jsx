@@ -284,9 +284,6 @@ export default function OnboardingWizard({
           animate={{ opacity: 1, y: 0 }}
           className="text-center mb-6"
         >
-          <p className="text-[11px] font-semibold uppercase tracking-[0.18em] text-[#3F4F24] mb-2">
-            B.Tech Subject-Wise 75% Tracker
-          </p>
           <h1 className="font-display text-3xl sm:text-5xl font-normal tracking-[-0.025em] text-[#161A11]">
             Set Your Schedule First.
           </h1>
@@ -308,7 +305,7 @@ export default function OnboardingWizard({
                 onClick={() => {
                   if (st.id < step || (st.id === 3 && subjects.length > 0)) setStep(st.id);
                 }}
-                className={`inline-flex items-center gap-1.5 sm:gap-2 px-3 sm:px-3.5 py-2 rounded-full text-xs font-medium border transition-all cursor-pointer ${
+                className={`inline-flex items-center gap-1.5 sm:gap-2 px-3 sm:px-3.5 py-2 rounded-full text-xs font-medium border transition-[transform,opacity,background-color,border-color,color] cursor-pointer ${
                   isActive
                     ? 'bg-[#4F5D2F] text-[#FAF7F0] border-[#3A4620] shadow-sm'
                     : isDone
@@ -403,7 +400,7 @@ export default function OnboardingWizard({
                   <div className="space-y-2.5">
                     {groupedOfficialPacks.map((term) => (
                       <div key={term.semesterLabel} className="space-y-1.5">
-                        <p className="text-[10px] font-semibold uppercase tracking-wider text-[#3F4F24] dark:text-[#9AC062]">
+                        <p className="text-[11px] font-medium text-[#3F4F24] dark:text-[#9AC062]">
                           {term.semesterLabel}
                         </p>
                         <div className="space-y-2 max-h-44 overflow-y-auto pr-0.5">
@@ -421,7 +418,7 @@ export default function OnboardingWizard({
                                         key={pack.packId}
                                         type="button"
                                         onClick={() => handleSelectOfficialPack(pack)}
-                                        className="glass-liquid-pill rounded-xl px-2.5 py-1.5 text-left hover:border-[#3F4F24]/55 transition-all cursor-pointer"
+                                        className="glass-liquid-pill rounded-xl px-2.5 py-1.5 text-left hover:border-[#3F4F24]/55 transition-[transform,opacity,background-color,border-color,color] cursor-pointer"
                                       >
                                         <div className="flex items-center justify-between gap-1">
                                           <span className="text-[11px] font-semibold text-[#161A11] dark:text-[#F2ECE0] truncate">
@@ -463,55 +460,59 @@ export default function OnboardingWizard({
 
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                   <div>
-                    <label className="block text-xs font-semibold text-[#3A4620] mb-1.5">
+                    <label htmlFor="onb-student-name" className="block text-xs font-semibold text-[#3A4620] mb-1.5">
                       Student Name <span className="font-normal text-[#5C6152]">(optional)</span>
                     </label>
                     <input
+                      id="onb-student-name"
                       type="text"
                       placeholder="e.g., Aarav Verma"
                       value={profile.studentName}
                       onChange={(e) =>
                         setProfile((p) => ({ ...p, studentName: e.target.value }))
                       }
-                      className="w-full px-3.5 py-2.5 rounded-xl bg-[#F4EFE6]/80 border border-[#E4DAC7] text-[#1F2418] placeholder:text-[#8A8D80] focus:outline-none focus:border-[#4F5D2F] text-sm"
+                      className="w-full px-3.5 py-2.5 rounded-xl bg-[#F4EFE6]/80 border border-[#E4DAC7] text-[#1F2418] placeholder:text-[#8A8D80] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#3F4F24]/55 focus-visible:border-[#4F5D2F] text-sm"
                     />
                   </div>
                   <div>
-                    <label className="block text-xs font-semibold text-[#3A4620] mb-1.5">
+                    <label htmlFor="onb-branch" className="block text-xs font-semibold text-[#3A4620] mb-1.5">
                       Branch & Semester <span className="font-normal text-[#5C6152]">(optional)</span>
                     </label>
                     <input
+                      id="onb-branch"
                       type="text"
                       placeholder="e.g., B.Tech CSE — Sem 4"
                       value={profile.branch}
                       onChange={(e) => setProfile((p) => ({ ...p, branch: e.target.value }))}
-                      className="w-full px-3.5 py-2.5 rounded-xl bg-[#F4EFE6]/80 border border-[#E4DAC7] text-[#1F2418] placeholder:text-[#8A8D80] focus:outline-none focus:border-[#4F5D2F] text-sm"
+                      className="w-full px-3.5 py-2.5 rounded-xl bg-[#F4EFE6]/80 border border-[#E4DAC7] text-[#1F2418] placeholder:text-[#8A8D80] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#3F4F24]/55 focus-visible:border-[#4F5D2F] text-sm"
                     />
                   </div>
                   <div>
-                    <label className="block text-xs font-semibold text-[#3A4620] mb-1.5">
+                    <label htmlFor="onb-sem-start" className="block text-xs font-semibold text-[#3A4620] mb-1.5">
                       Semester Start Date
                     </label>
                     <input
+                      id="onb-sem-start"
                       type="date"
                       value={profile.semesterStart}
                       onChange={(e) =>
                         setProfile((p) => ({ ...p, semesterStart: e.target.value }))
                       }
-                      className="w-full px-3.5 py-2.5 rounded-xl bg-[#F4EFE6]/80 border border-[#E4DAC7] text-[#1F2418] focus:outline-none focus:border-[#4F5D2F] text-sm font-mono-num"
+                      className="w-full px-3.5 py-2.5 rounded-xl bg-[#F4EFE6]/80 border border-[#E4DAC7] text-[#1F2418] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#3F4F24]/55 focus-visible:border-[#4F5D2F] text-sm font-mono-num"
                     />
                   </div>
                   <div>
-                    <label className="block text-xs font-semibold text-[#3A4620] mb-1.5">
+                    <label htmlFor="onb-sem-end" className="block text-xs font-semibold text-[#3A4620] mb-1.5">
                       Semester End Date
                     </label>
                     <input
+                      id="onb-sem-end"
                       type="date"
                       value={profile.semesterEnd}
                       onChange={(e) =>
                         setProfile((p) => ({ ...p, semesterEnd: e.target.value }))
                       }
-                      className="w-full px-3.5 py-2.5 rounded-xl bg-[#F4EFE6]/80 border border-[#E4DAC7] text-[#1F2418] focus:outline-none focus:border-[#4F5D2F] text-sm font-mono-num"
+                      className="w-full px-3.5 py-2.5 rounded-xl bg-[#F4EFE6]/80 border border-[#E4DAC7] text-[#1F2418] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#3F4F24]/55 focus-visible:border-[#4F5D2F] text-sm font-mono-num"
                     />
                   </div>
                 </div>
@@ -604,37 +605,42 @@ export default function OnboardingWizard({
                 >
                   <div className="grid grid-cols-1 sm:grid-cols-12 gap-3">
                     <div className="sm:col-span-5">
-                      <label className="block text-[11px] font-semibold text-[#3A4620] mb-1">
+                      <label htmlFor="onb-sub-name" className="block text-[11px] font-semibold text-[#3A4620] mb-1">
                         Subject Name *
                       </label>
                       <input
+                        id="onb-sub-name"
                         type="text"
                         placeholder="e.g., Data Structures"
                         value={subName}
                         onChange={(e) => setSubName(e.target.value)}
-                        className="w-full px-3 py-2 rounded-xl bg-[#FAF7F0] border border-[#E4DAC7] focus:outline-none focus:border-[#4F5D2F] text-sm"
+                        className="w-full px-3 py-2 rounded-xl bg-[#FAF7F0] border border-[#E4DAC7] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#3F4F24]/55 focus-visible:border-[#4F5D2F] text-sm"
                       />
                     </div>
                     <div className="sm:col-span-2">
-                      <label className="block text-[11px] font-semibold text-[#3A4620] mb-1">
+                      <label htmlFor="onb-sub-code" className="block text-[11px] font-semibold text-[#3A4620] mb-1">
                         Code
                       </label>
                       <input
+                        id="onb-sub-code"
                         type="text"
+                        spellCheck={false}
+                        autoComplete="off"
                         placeholder="CS201"
                         value={subCode}
                         onChange={(e) => setSubCode(e.target.value)}
-                        className="w-full px-3 py-2 rounded-xl bg-[#FAF7F0] border border-[#E4DAC7] focus:outline-none focus:border-[#4F5D2F] text-sm font-mono-num uppercase"
+                        className="w-full px-3 py-2 rounded-xl bg-[#FAF7F0] border border-[#E4DAC7] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#3F4F24]/55 focus-visible:border-[#4F5D2F] text-sm font-mono-num uppercase"
                       />
                     </div>
                     <div className="sm:col-span-3">
-                      <label className="block text-[11px] font-semibold text-[#3A4620] mb-1">
+                      <label htmlFor="onb-sub-type" className="block text-[11px] font-semibold text-[#3A4620] mb-1">
                         Type
                       </label>
                       <select
+                        id="onb-sub-type"
                         value={subType}
                         onChange={(e) => handleTypeChange(e.target.value)}
-                        className="w-full px-3 py-2 rounded-xl bg-[#FAF7F0] border border-[#E4DAC7] focus:outline-none focus:border-[#4F5D2F] text-sm"
+                        className="w-full px-3 py-2 rounded-xl bg-[#FAF7F0] border border-[#E4DAC7] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#3F4F24]/55 focus-visible:border-[#4F5D2F] text-sm"
                       >
                         <option value="Lecture">Lecture</option>
                         <option value="Lab">Lab</option>
@@ -642,21 +648,22 @@ export default function OnboardingWizard({
                       </select>
                     </div>
                     <div className="sm:col-span-2">
-                      <label className="block text-[11px] font-semibold text-[#3A4620] mb-1">
+                      <label htmlFor="onb-sub-weight" className="block text-[11px] font-semibold text-[#3A4620] mb-1">
                         Hrs / Session
                       </label>
                       <input
+                        id="onb-sub-weight"
                         type="number"
                         min={1}
                         max={4}
                         value={subWeight}
                         onChange={(e) => setSubWeight(Math.max(1, Number(e.target.value) || 1))}
-                        className="w-full px-3 py-2 rounded-xl bg-[#FAF7F0] border border-[#E4DAC7] focus:outline-none focus:border-[#4F5D2F] text-sm font-mono-num"
+                        className="w-full px-3 py-2 rounded-xl bg-[#FAF7F0] border border-[#E4DAC7] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#3F4F24]/55 focus-visible:border-[#4F5D2F] text-sm font-mono-num"
                       />
                     </div>
                   </div>
                   <div className="flex items-center justify-between gap-2">
-                    <span className="text-xs text-[#B8543B]">{formError}</span>
+                    <span role="alert" aria-live="polite" className="text-xs text-[#B8543B]">{formError}</span>
                     <button
                       type="submit"
                       className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[#4F5D2F] text-[#FAF7F0] text-xs font-semibold hover:bg-[#3A4620] cursor-pointer"
@@ -754,7 +761,7 @@ export default function OnboardingWizard({
                   <button
                     type="button"
                     onClick={() => setSyncMode('fresh')}
-                    className={`p-4 rounded-2xl border text-left transition-all cursor-pointer ${
+                    className={`p-4 rounded-2xl border text-left transition-[transform,opacity,background-color,border-color,color] cursor-pointer ${
                       syncMode === 'fresh'
                         ? 'bg-[#4F5D2F]/12 border-[#4F5D2F]'
                         : 'bg-[#F4EFE6]/65 border-[#E4DAC7] hover:border-[#8E9B6E]'
@@ -768,7 +775,7 @@ export default function OnboardingWizard({
                   <button
                     type="button"
                     onClick={() => setSyncMode('mid')}
-                    className={`p-4 rounded-2xl border text-left transition-all cursor-pointer ${
+                    className={`p-4 rounded-2xl border text-left transition-[transform,opacity,background-color,border-color,color] cursor-pointer ${
                       syncMode === 'mid'
                         ? 'bg-[#4F5D2F]/12 border-[#4F5D2F]'
                         : 'bg-[#F4EFE6]/65 border-[#E4DAC7] hover:border-[#8E9B6E]'

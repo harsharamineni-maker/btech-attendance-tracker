@@ -139,9 +139,35 @@ export function getSubjectComponentKey(subjectOrId) {
   return sanitizeKeyToken(raw || 'unknown_subject');
 }
 
+/**
+ * Determine whether a Firestore user document represents a returning/onboarded user,
+ * supporting canonical `onboarded: true`, `profile.onboardingCompleted: true`,
+ * and legacy accounts with saved subjects/timetable.
+ */
+export function hasCompletedOnboardingFromDoc(data) {
+  if (!data || typeof data !== 'object') return false;
+  if (data.onboarded === true) return true;
+  if (data.profile?.onboardingCompleted === true) return true;
+  const hasSubjects = Array.isArray(data.subjects) && data.subjects.length > 0;
+  const hasTimetable =
+    data.timetable &&
+    typeof data.timetable === 'object' &&
+    Object.values(data.timetable).some((arr) => Array.isArray(arr) && arr.length > 0);
+  if (hasSubjects && hasTimetable) return true;
+  if (hasSubjects) return true;
+  return false;
+}
+
 export function buildFullUserFirestorePayload(trackerState, user) {
+  const isOnboarded = Boolean(
+    trackerState?.onboarded || trackerState?.profile?.onboardingCompleted
+  );
   return {
-    profile: trackerState.profile,
+    onboarded: isOnboarded,
+    profile: {
+      ...(trackerState.profile || {}),
+      ...(isOnboarded ? { onboardingCompleted: true } : {}),
+    },
     studentProfile: trackerState.studentProfile,
     subjects: trackerState.subjects,
     timeSlots: trackerState.timeSlots,

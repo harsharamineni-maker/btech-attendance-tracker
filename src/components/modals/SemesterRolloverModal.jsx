@@ -155,10 +155,9 @@ export default function SemesterRolloverModal({
           {/* Sticky Header */}
           <div className="modal-sticky-header shrink-0 px-4 sm:px-5 pt-4 pb-3.5 flex items-start justify-between gap-3">
             <div className="min-w-0">
-              <div className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wider text-[#3F4F24] dark:text-[#9AC062]">
-                <Archive className="w-3.5 h-3.5 shrink-0" />
-                <span>Step {step} of 2 · Term Rollover</span>
-              </div>
+              <p className="text-xs font-medium text-[#3F4F24] dark:text-[#9AC062] tabular-nums">
+                Step {step} of 2 · Term rollover
+              </p>
               <h3 className="font-display text-lg font-medium text-[#161A11] dark:text-[#F2ECE0] leading-snug mt-0.5">
                 {step === 1 ? 'Archive Current Semester' : 'Pick Next Semester Pack'}
               </h3>
@@ -169,7 +168,7 @@ export default function SemesterRolloverModal({
               aria-label="Close semester rollover modal"
               className="glass-liquid-pill w-9 h-9 rounded-full flex items-center justify-center text-[#4A5042] dark:text-[#A5AE98] hover:text-[#161A11] dark:hover:text-[#F2ECE0] shrink-0 cursor-pointer"
             >
-              <X className="w-4 h-4" />
+              <X className="w-4 h-4" aria-hidden="true" />
             </button>
           </div>
 
@@ -184,15 +183,16 @@ export default function SemesterRolloverModal({
                 </p>
 
                 <div>
-                  <label className="block text-[11px] font-semibold uppercase tracking-wider text-[#4A5042] dark:text-[#A5AE98] mb-1.5">
-                    Archive Label
+                  <label htmlFor="rollover-archive-label" className="block text-xs font-medium text-[#4A5042] dark:text-[#A5AE98] mb-1.5">
+                    Archive label
                   </label>
                   <input
+                    id="rollover-archive-label"
                     type="text"
                     value={archiveLabel}
                     onChange={(e) => setArchiveLabel(e.target.value)}
                     placeholder="e.g., Summer 2027 (Sem 2)"
-                    className="w-full px-3.5 py-2.5 rounded-xl glass-liquid-inset border border-black/[0.08] dark:border-white/[0.12] text-sm text-[#161A11] dark:text-[#F2ECE0] focus:outline-none focus:border-[#3F4F24]"
+                    className="w-full px-3.5 py-2.5 rounded-xl glass-liquid-inset border border-black/[0.08] dark:border-white/[0.12] text-sm text-[#161A11] dark:text-[#F2ECE0] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#3F4F24]/55 dark:focus-visible:ring-[#8FB359]/60 focus-visible:border-[#3F4F24]"
                   />
                 </div>
 
@@ -259,13 +259,14 @@ export default function SemesterRolloverModal({
                 {/* Compact Search & Branch Filter Chips */}
                 <div className="space-y-2">
                   <div className="relative">
-                    <Search className="w-3.5 h-3.5 text-[#5C6152] dark:text-[#A5AE98] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                    <Search className="w-3.5 h-3.5 text-[#5C6152] dark:text-[#A5AE98] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" aria-hidden="true" />
                     <input
                       type="text"
+                      aria-label="Filter branch, section or batch"
                       value={packQuery}
                       onChange={(e) => setPackQuery(e.target.value)}
                       placeholder="Filter branch, section or batch…"
-                      className="w-full pl-8 pr-3 py-2 rounded-xl glass-liquid-inset border border-black/[0.08] dark:border-white/[0.12] text-xs text-[#161A11] dark:text-[#F2ECE0] focus:outline-none focus:border-[#3F4F24]"
+                      className="w-full pl-8 pr-3 py-2 rounded-xl glass-liquid-inset border border-black/[0.08] dark:border-white/[0.12] text-xs text-[#161A11] dark:text-[#F2ECE0] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#3F4F24]/55 dark:focus-visible:ring-[#8FB359]/60 focus-visible:border-[#3F4F24]"
                     />
                   </div>
                   <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-0.5">
@@ -276,7 +277,7 @@ export default function SemesterRolloverModal({
                           key={b}
                           type="button"
                           onClick={() => setBranchFilter(b)}
-                          className={`shrink-0 px-2.5 py-1 rounded-full text-[10px] font-semibold transition-all cursor-pointer whitespace-nowrap ${
+                          className={`shrink-0 px-2.5 py-1 rounded-full text-[10px] font-semibold transition-[transform,opacity,background-color,border-color,color] cursor-pointer whitespace-nowrap ${
                             active
                               ? 'glass-jewel-olive'
                               : 'glass-liquid-pill text-[#4A5042] dark:text-[#D5DFCA]'
@@ -297,7 +298,7 @@ export default function SemesterRolloverModal({
                   ) : (
                     termGroups.map((term) => (
                       <div key={term.semesterLabel} className="space-y-2.5">
-                        <p className="text-[11px] font-semibold uppercase tracking-wider text-[#3F4F24] dark:text-[#9AC062]">
+                        <p className="text-xs font-medium text-[#3F4F24] dark:text-[#9AC062]">
                           {term.semesterLabel}
                         </p>
                         <div className="space-y-2.5">
@@ -317,7 +318,7 @@ export default function SemesterRolloverModal({
                                           key={pack.packId}
                                           type="button"
                                           onClick={() => setSelectedPackId(pack.packId)}
-                                          className={`text-left rounded-2xl p-2.5 border transition-all cursor-pointer ${
+                                          className={`text-left rounded-2xl p-2.5 border transition-[transform,opacity,background-color,border-color,color] cursor-pointer ${
                                             active
                                               ? 'glass-jewel-olive border-[#3F4F24]/50'
                                               : 'glass-liquid-inset border-black/[0.06] dark:border-white/[0.10] hover:border-[#3F4F24]/40'
