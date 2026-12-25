@@ -81,6 +81,7 @@ function localVisionApiPlugin(mode) {
         '/api/cron-notify': '/api/cron-notify.js',
         '/api/admin-notify': '/api/admin-notify.js',
         '/api/admin-calendar': '/api/admin-calendar.js',
+        '/api/admin-sync-pack': '/api/admin-sync-pack.js',
       };
 
       server.middlewares.use(async (req, res, next) => {
@@ -165,8 +166,8 @@ export default defineConfig(({ mode }) => ({
         scope: '/',
         display: 'standalone',
         orientation: 'portrait',
-        theme_color: '#EDE6D9',
-        background_color: '#EDE6D9',
+        theme_color: '#080A07',
+        background_color: '#080A07',
         icons: [
           {
             src: '/pwa-192x192.png',

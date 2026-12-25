@@ -336,10 +336,10 @@ export default function LoginScreen({ onLocalPreview, externalError = '' }) {
           transition={{ duration: 0.34, ease: [0.22, 1, 0.36, 1] }}
           className="relative grid grid-cols-1 lg:grid-cols-12 gap-8 lg:gap-10 items-center"
         >
-          {/* Ultra-faint architectural dot/coordinate blueprint grid behind Split Hero */}
+          {/* Whisper-quiet ambient studio aura behind the Obsidian 3D Astrolabe showcase */}
           <div
             aria-hidden="true"
-            className="signin-blueprint-grid absolute -inset-x-6 -inset-y-8 -z-10"
+            className="signin-studio-aura absolute -inset-x-8 -inset-y-10 -z-10"
           />
           {/* Left (6 cols): Editorial Headline, Value Prop & CTAs */}
           <div className="lg:col-span-6 space-y-6 text-left">
@@ -362,9 +362,10 @@ export default function LoginScreen({ onLocalPreview, externalError = '' }) {
               <motion.button
                 type="button"
                 whileTap={isOnline ? { scale: 0.98 } : undefined}
+                whileHover={isOnline ? { y: -1 } : undefined}
                 disabled={signingIn || !isOnline}
                 onClick={handleGoogleSignIn}
-                className="glass-jewel-olive min-h-[50px] inline-flex items-center justify-center gap-3 px-7 py-3 rounded-full font-medium text-sm disabled:opacity-60 disabled:cursor-not-allowed cursor-pointer"
+                className="glass-jewel-olive min-h-[50px] inline-flex items-center justify-center gap-3 px-7 py-3 rounded-full font-medium text-sm disabled:opacity-60 disabled:cursor-not-allowed cursor-pointer hover:ring-1 hover:ring-[#C9A96E]/55"
               >
                 {signingIn ? (
                   <Loader2 className="w-4 h-4 animate-spin" aria-hidden="true" />
@@ -525,18 +526,16 @@ export default function LoginScreen({ onLocalPreview, externalError = '' }) {
             <div
               onMouseEnter={() => setBentoMathMode('lab')}
               onMouseLeave={() => setBentoMathMode('lec')}
-              className="glass-liquid-card bunkly-card-glow rounded-[22px] p-5 space-y-4"
+              className="glass-liquid-card bento-luxury-card bunkly-card-glow rounded-[22px] p-5 space-y-4"
             >
-              <div className="rounded-xl bg-[#F4F0E8] dark:bg-white/[0.05] border border-[#14190E]/[0.06] dark:border-white/[0.08] p-3.5 space-y-3">
+              <div className="luxury-obsidian-stage rounded-xl p-3.5 space-y-3 overflow-hidden">
                 <div className="flex items-center justify-between gap-2">
-                  <span className="font-mono-num text-[11px] font-semibold text-[#14190E] dark:text-[#FAF7F0]">
+                  <span className="font-mono-num text-[11px] font-semibold text-[#FAF7F0]">
                     {bentoMathMode === 'lab' ? 'ECLA101 · Lab 2h' : 'CSLA102 · Lec 1h'}
                   </span>
                   <span
                     className={`tabular-nums font-display text-base font-medium ${
-                      bentoMathMode === 'lab'
-                        ? 'text-[#AE422B] dark:text-[#F09A8C]'
-                        : 'text-[#3F5A22] dark:text-[#A8D16D]'
+                      bentoMathMode === 'lab' ? 'text-[#F09A8C]' : 'text-[#A8D16D]'
                     }`}
                   >
                     {bentoMathMode === 'lab' ? '71.4%' : '82.4%'}
@@ -548,18 +547,19 @@ export default function LoginScreen({ onLocalPreview, externalError = '' }) {
                   targetPct={75}
                   status={bentoMathMode === 'lab' ? 'danger' : 'safe'}
                   size="sm"
+                  darkSurface
                   label="Interactive subject weight preview"
                 />
 
                 <div className="flex items-center justify-between gap-2">
-                  <div className="inline-flex items-center p-[2px] rounded-full bg-black/[0.05] dark:bg-white/[0.08] gap-0.5">
+                  <div className="inline-flex items-center p-[2px] rounded-full bg-white/[0.08] border border-white/[0.10] gap-0.5">
                     <button
                       type="button"
                       onClick={() => setBentoMathMode('lec')}
                       className={`px-2.5 py-0.5 rounded-full text-[10.5px] font-medium cursor-pointer transition-colors ${
                         bentoMathMode === 'lec'
-                          ? 'bg-white dark:bg-[#232B1E] text-[#14190E] dark:text-[#FAF7F0] shadow-xs'
-                          : 'text-[#5C6152] dark:text-[#A5AE98]'
+                          ? 'bg-white/[0.18] text-[#FAF7F0]'
+                          : 'text-[#A9B49D] hover:text-[#FAF7F0]'
                       }`}
                     >
                       Lec 1×
@@ -569,14 +569,14 @@ export default function LoginScreen({ onLocalPreview, externalError = '' }) {
                       onClick={() => setBentoMathMode('lab')}
                       className={`px-2.5 py-0.5 rounded-full text-[10.5px] font-medium cursor-pointer transition-colors ${
                         bentoMathMode === 'lab'
-                          ? 'bg-white dark:bg-[#232B1E] text-[#14190E] dark:text-[#FAF7F0] shadow-xs'
-                          : 'text-[#5C6152] dark:text-[#A5AE98]'
+                          ? 'bg-white/[0.18] text-[#FAF7F0]'
+                          : 'text-[#A9B49D] hover:text-[#FAF7F0]'
                       }`}
                     >
                       Lab 2×
                     </button>
                   </div>
-                  <span className="text-[10.5px] font-medium text-[#8E5B12] dark:text-[#E2A84B]">
+                  <span className="text-[10.5px] font-medium text-[#E3C896]">
                     {bentoMathMode === 'lab' ? '1 lab = 2 lectures' : 'Safe buffer'}
                   </span>
                 </div>
@@ -595,16 +595,16 @@ export default function LoginScreen({ onLocalPreview, externalError = '' }) {
             <div
               onMouseEnter={() => setBentoWhatIfSkip(true)}
               onMouseLeave={() => setBentoWhatIfSkip(false)}
-              className="glass-liquid-card bunkly-card-glow rounded-[22px] p-5 space-y-4"
+              className="glass-liquid-card bento-luxury-card bunkly-card-glow rounded-[22px] p-5 space-y-4"
             >
-              <div className="rounded-xl bg-[#F4F0E8] dark:bg-white/[0.05] border border-[#14190E]/[0.06] dark:border-white/[0.08] p-3.5 space-y-3">
+              <div className="luxury-obsidian-stage rounded-xl p-3.5 space-y-3 overflow-hidden">
                 <div className="flex items-center justify-between text-xs">
-                  <span className="text-[#4A5042] dark:text-[#A5AE98]">Ghost-delta preview</span>
+                  <span className="text-[#A9B49D]">Ghost-delta preview</span>
                   <span
-                    className={`px-2 py-0.5 rounded-full text-[10.5px] font-medium tabular-nums ${
+                    className={`px-2 py-0.5 rounded-full text-[10.5px] font-medium tabular-nums border ${
                       bentoWhatIfSkip
-                        ? 'bg-[#AE422B]/14 text-[#8E3B27] dark:bg-[#E57A6E]/18 dark:text-[#F5ACA3]'
-                        : 'bg-[#3F4F24]/12 text-[#2E3B18] dark:bg-[#A8D16D]/18 dark:text-[#C8E89A]'
+                        ? 'bg-[#E57A6E]/18 text-[#F5ACA3] border-[#E57A6E]/35'
+                        : 'bg-[#A8D16D]/18 text-[#C8E89A] border-[#A8D16D]/35'
                     }`}
                   >
                     {bentoWhatIfSkip ? '83.3% → 72.2%' : '83.3% safe'}
@@ -617,6 +617,7 @@ export default function LoginScreen({ onLocalPreview, externalError = '' }) {
                   targetPct={75}
                   status={bentoWhatIfSkip ? 'danger' : 'safe'}
                   size="sm"
+                  darkSurface
                   label="Interactive What-If Ghost-Delta preview"
                 />
 
@@ -624,11 +625,11 @@ export default function LoginScreen({ onLocalPreview, externalError = '' }) {
                   <button
                     type="button"
                     onClick={() => setBentoWhatIfSkip((v) => !v)}
-                    className="px-2.5 py-0.5 rounded-full bg-white dark:bg-[#232B1E] border border-black/[0.08] dark:border-white/[0.12] font-medium text-[#14190E] dark:text-[#FAF7F0] cursor-pointer"
+                    className="px-2.5 py-0.5 rounded-full bg-white/[0.10] border border-white/[0.16] font-medium text-[#FAF7F0] hover:bg-white/[0.16] cursor-pointer transition-colors"
                   >
                     {bentoWhatIfSkip ? 'Undo simulated skip' : 'Simulate skip Fri'}
                   </button>
-                  <span className="text-[#5C6152] dark:text-[#A5AE98]">
+                  <span className={bentoWhatIfSkip ? 'text-[#F09A8C]' : 'text-[#E3C896]'}>
                     {bentoWhatIfSkip ? 'Breaks 75%' : '+2 skips left'}
                   </span>
                 </div>
@@ -644,14 +645,14 @@ export default function LoginScreen({ onLocalPreview, externalError = '' }) {
             </div>
 
             {/* Bento Card 3: Official VNIT Packs & Offline Sync */}
-            <div className="glass-liquid-card bunkly-card-glow rounded-[22px] p-5 space-y-4">
-              <div className="relative overflow-hidden rounded-xl bg-[#131910] border border-white/[0.12] p-3.5 space-y-3 text-[#FAF7F0]">
+            <div className="glass-liquid-card bento-luxury-card bunkly-card-glow rounded-[22px] p-5 space-y-4">
+              <div className="luxury-obsidian-stage rounded-xl p-3.5 space-y-3 overflow-hidden">
                 <span
                   aria-hidden="true"
-                  className="pointer-events-none absolute inset-x-0 top-0 h-px bg-gradient-to-r from-transparent via-[#A8D16D]/60 to-transparent"
+                  className="pointer-events-none absolute inset-x-0 top-0 h-px bg-gradient-to-r from-transparent via-[#E3C896]/65 to-transparent"
                 />
                 <div className="flex items-center justify-between gap-2">
-                  <span className="px-2.5 py-1 rounded-full bg-white/[0.09] border border-white/[0.14] text-[10.5px] font-mono-num font-medium text-[#FAF7F0] tabular-nums">
+                  <span className="brass-pill px-2.5 py-1 rounded-full text-[10.5px] font-mono-num font-medium tabular-nums">
                     VNIT · CSE · R1 · B1
                   </span>
                   <span className="inline-flex items-center gap-1.5 text-[11px] font-medium text-[#A8D16D]">
@@ -660,8 +661,8 @@ export default function LoginScreen({ onLocalPreview, externalError = '' }) {
                   </span>
                 </div>
                 <div className="flex items-center gap-1.5 text-[10.5px] text-[#C5CCC0]">
-                  <span className="px-2 py-0.5 rounded-md bg-white/[0.07] border border-white/[0.08]">Working Saturdays</span>
-                  <span className="px-2 py-0.5 rounded-md bg-white/[0.07] border border-white/[0.08]">Offline PWA</span>
+                  <span className="px-2 py-0.5 rounded-md bg-white/[0.07] border border-white/[0.09]">Working Saturdays</span>
+                  <span className="px-2 py-0.5 rounded-md bg-white/[0.07] border border-white/[0.09]">Offline PWA</span>
                 </div>
               </div>
               <div className="space-y-1">

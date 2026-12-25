@@ -20,10 +20,10 @@ export default function ComponentTypeBadge({ type = 'Lecture', compact = false, 
     : 'Lecture';
 
   const toneClass = isLab
-    ? 'bg-[#C98A2E]/16 text-[#8E5B12] border-[#C98A2E]/35'
+    ? 'brass-pill-light'
     : isTutorial
-    ? 'bg-[#5C6152]/13 text-[#3E4537] border-[#5C6152]/28'
-    : 'bg-[#4F5D2F]/11 text-[#3A4620] border-[#4F5D2F]/25';
+    ? 'bg-[#5C6152]/13 text-[#3E4537] border-[#5C6152]/28 dark:text-[#C5CCC0] dark:border-white/[0.14]'
+    : 'bg-[#4F5D2F]/11 text-[#3A4620] border-[#4F5D2F]/25 dark:bg-[#8FB359]/14 dark:text-[#C8E89A] dark:border-[#8FB359]/25';
 
   return (
     <span

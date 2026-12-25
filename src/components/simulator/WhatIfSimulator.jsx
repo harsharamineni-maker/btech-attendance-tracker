@@ -13,7 +13,7 @@ import {
 } from 'lucide-react';
 import AttendanceOrbCanvas from '../three/AttendanceOrbCanvas';
 import ComponentTypeBadge from '../ui/ComponentTypeBadge';
-import { VernierGauge } from '../ui/Instruments';
+import { HardwareSwitchGroup, VernierGauge } from '../ui/Instruments';
 import { useMascot } from '../../context/MascotContext';
 import {
   formatWhatIfRowDelta,
@@ -79,6 +79,8 @@ export default function WhatIfSimulator({
   const [actions, setActions] = useState({});
   const [pinnedDates, setPinnedDates] = useState([]);
   const [activePreset, setActivePreset] = useState(null);
+  const [selectedSimDate, setSelectedSimDate] = useState(null);
+  const [dayTrayMode, setDayTrayMode] = useState('single'); // 'single' | 'week'
 
   const subjectMap = useMemo(
     () => Object.fromEntries(state.subjects.map((s) => [s.id, s])),
@@ -129,6 +131,31 @@ export default function WhatIfSimulator({
     [extraPinnedDays, upcomingDays]
   );
 
+  // Keep selectedSimDate synced to the first available day with classes
+  useEffect(() => {
+    if (selectedSimDate && allSimDays.some((d) => d.dateIso === selectedSimDate)) return;
+    const firstActive =
+      allSimDays.find((d) => !d.holiday && d.entries.length > 0) || allSimDays[0] || null;
+    if (firstActive) setSelectedSimDate(firstActive.dateIso);
+  }, [allSimDays, selectedSimDate]);
+
+  const activeDayObj = useMemo(
+    () =>
+      allSimDays.find((d) => d.dateIso === selectedSimDate) ||
+      allSimDays.find((d) => !d.holiday && d.entries.length > 0) ||
+      allSimDays[0] ||
+      null,
+    [allSimDays, selectedSimDate]
+  );
+
+  const visibleTrayDays = useMemo(() => {
+    if (dayTrayMode === 'week') {
+      const nonEmpty = allSimDays.filter((d) => d.entries.length > 0 || d.isPinnedExtra);
+      return nonEmpty.slice(0, 7);
+    }
+    return activeDayObj ? [activeDayObj] : [];
+  }, [dayTrayMode, allSimDays, activeDayObj]);
+
   const skipEntireDate = useCallback(
     (dateIso, replace = true) => {
       if (!dateIso) return;
@@ -136,6 +163,7 @@ export default function WhatIfSimulator({
       if (!upcomingDates.includes(dateIso)) {
         setPinnedDates((prev) => (prev.includes(dateIso) ? prev : [...prev, dateIso]));
       }
+      setSelectedSimDate(dateIso);
       setActions((prev) => {
         const next = replace ? {} : { ...prev };
         dayObj.entries.forEach((e) => {
@@ -225,6 +253,7 @@ export default function WhatIfSimulator({
       targetDay?.entries.forEach((e) => {
         next[`${targetDay.dateIso}_${e.id}`] = 'skip';
       });
+      if (targetDay) setSelectedSimDate(targetDay.dateIso);
     } else if (presetType === 'friday') {
       const fri =
         upcomingDays.find((d) => d.dayName === 'Fri' && !d.holiday && d.entries.length > 0) ||
@@ -232,18 +261,21 @@ export default function WhatIfSimulator({
       fri?.entries.forEach((e) => {
         next[`${fri.dateIso}_${e.id}`] = 'skip';
       });
+      if (fri) setSelectedSimDate(fri.dateIso);
     } else if (presetType === 'trip3') {
       upcomingDays.slice(0, 3).forEach((d) => {
         d.entries.forEach((e) => {
           next[`${d.dateIso}_${e.id}`] = 'skip';
         });
       });
+      if (upcomingDays[0]) setSelectedSimDate(upcomingDays[0].dateIso);
     } else if (presetType === 'attend7') {
       upcomingDays.slice(0, 7).forEach((d) => {
         d.entries.forEach((e) => {
           next[`${d.dateIso}_${e.id}`] = 'attend';
         });
       });
+      if (upcomingDays[0]) setSelectedSimDate(upcomingDays[0].dateIso);
     }
     setActions(next);
   };
@@ -738,12 +770,12 @@ export default function WhatIfSimulator({
           <div
             ref={summaryRef}
             data-tour="whatif-projected-summary"
-            className="order-2 lg:order-1 space-y-5"
+            className="w-full space-y-5"
           >
-            {/* Obsidian Flight Console Monolith */}
+            {/* 1. Obsidian Flight Console Monolith (ALWAYS FIRST on 368px, 1100px, and 1366px+) */}
             <div
               data-mood={consoleMood}
-              className="hero-obsidian-stage rounded-[24px] p-4 sm:p-6 overflow-hidden"
+              className="hero-obsidian-stage w-full rounded-[24px] p-4 sm:p-6 overflow-hidden"
             >
               <span className="instrument-reticle" aria-hidden="true" />
               <div className="relative z-10 grid grid-cols-1 lg:grid-cols-12 gap-5 items-center">
@@ -929,7 +961,91 @@ export default function WhatIfSimulator({
               </div>
             </div>
 
-            {/* Ghost-Delta Impact Matrix (Pure Porcelain / Obsidian Subject Grid) */}
+            {/* 2. Compact Day-Strip Picker + Active Day Tray (eliminates 14-day vertical scroll wall) */}
+            <section className="glass-liquid-card w-full rounded-[22px] p-4 sm:p-5 space-y-3.5">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-2 min-w-0">
+                  <CalendarX className="w-4 h-4 text-[#3F4F24] dark:text-[#A8D16D] shrink-0" aria-hidden="true" />
+                  <h3 className="font-display text-lg font-medium tracking-[-0.02em] text-[#161A11] dark:text-[#FAF7F0] truncate">
+                    Select Classes to Simulate
+                  </h3>
+                </div>
+                <HardwareSwitchGroup
+                  layoutId="whatif-day-tray-mode"
+                  value={dayTrayMode}
+                  onChange={setDayTrayMode}
+                  ariaLabel="Day picker mode"
+                  size="xs"
+                  options={[
+                    { value: 'single', label: 'Selected Day' },
+                    { value: 'week', label: 'Full Week' },
+                  ]}
+                />
+              </div>
+
+              {/* Horizontal Scrollable 14-Day Pill Strip */}
+              <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-1 pr-4 [mask-image:linear-gradient(to_right,black_0%,black_calc(100%-22px),transparent_100%)]">
+                {allSimDays.map((dayObj) => {
+                  const isSelected = activeDayObj?.dateIso === dayObj.dateIso && dayTrayMode === 'single';
+                  const skipBadgeCount = dayObj.entries.filter(
+                    (e) => actions[`${dayObj.dateIso}_${e.id}`] === 'skip'
+                  ).length;
+                  const attendBadgeCount = dayObj.entries.filter(
+                    (e) => actions[`${dayObj.dateIso}_${e.id}`] === 'attend'
+                  ).length;
+                  const dayNum = dayObj.dateIso.slice(8, 10).replace(/^0/, '');
+                  const shortWd = (dayObj.rawWeekday || dayObj.dayName || '').slice(0, 3);
+
+                  return (
+                    <button
+                      key={dayObj.dateIso}
+                      type="button"
+                      onClick={() => {
+                        setSelectedSimDate(dayObj.dateIso);
+                        setDayTrayMode('single');
+                      }}
+                      className={`relative shrink-0 min-w-[54px] px-2.5 py-2 rounded-xl border flex flex-col items-center gap-0.5 transition-[background-color,border-color,color,transform] duration-150 cursor-pointer active:scale-[0.96] ${
+                        isSelected
+                          ? 'bg-[#131910] dark:bg-[#FAF7F0] text-[#FAF7F0] dark:text-[#131910] border-[#131910] dark:border-[#FAF7F0] shadow-xs'
+                          : dayObj.holiday
+                          ? 'bg-[#C98A2E]/10 text-[#7A5114] dark:text-[#E3C896] border-[#C98A2E]/35'
+                          : dayObj.entries.length === 0
+                          ? 'bg-[#F4F0E8]/45 dark:bg-white/[0.02] text-[#8A8D80] border-[#161A11]/[0.05] dark:border-white/[0.06] opacity-70'
+                          : 'bg-[#F4F0E8]/85 dark:bg-white/[0.045] text-[#161A11] dark:text-[#FAF7F0] border-[#161A11]/[0.08] dark:border-white/[0.10] hover:border-[#C9A96E]/60'
+                      }`}
+                    >
+                      {skipBadgeCount > 0 && (
+                        <span
+                          aria-label={`${skipBadgeCount} skipped`}
+                          className="absolute -top-1 -right-1 min-w-[16px] h-[16px] px-1 rounded-full bg-[#AE422B] text-[#FAF7F0] font-mono-num text-[9px] font-bold flex items-center justify-center shadow-xs"
+                        >
+                          {skipBadgeCount}
+                        </span>
+                      )}
+                      {skipBadgeCount === 0 && attendBadgeCount > 0 && (
+                        <span
+                          aria-hidden="true"
+                          className="absolute -top-0.5 -right-0.5 w-2.5 h-2.5 rounded-full bg-[#3F5E24] dark:bg-[#8FB359] ring-2 ring-white dark:ring-[#131811]"
+                        />
+                      )}
+                      <span className="text-[9.5px] font-medium opacity-75 leading-none uppercase">
+                        {shortWd}
+                      </span>
+                      <span className="font-mono-num text-sm font-semibold leading-none mt-0.5">
+                        {dayNum}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+
+              {/* Active Day Card (or Full Week Grid) */}
+              <div className={dayTrayMode === 'week' ? 'grid grid-cols-1 md:grid-cols-2 gap-3' : 'space-y-3'}>
+                {visibleTrayDays.map(renderDayCard)}
+              </div>
+            </section>
+
+            {/* 3. Ghost-Delta Impact Matrix (Pure Porcelain / Obsidian Subject Grid) */}
             <div className="glass-liquid-card rounded-[22px] p-4 sm:p-5 space-y-3.5">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <h3 className="font-display text-lg font-medium tracking-[-0.02em] text-[#161A11] dark:text-[#FAF7F0]">
@@ -1097,21 +1213,6 @@ export default function WhatIfSimulator({
           </div>
         );
       })()}
-
-      {/* Upcoming 14-Day Schedule Selector (+ Pinned Bridge Days outside 14-day list) */}
-      <section className="order-1 lg:order-2 editorial-card rounded-3xl p-4 sm:p-6 space-y-4">
-        <div className="flex items-center gap-2">
-          <CalendarX className="w-4 h-4 text-[#4F5D2F]" />
-          <h3 className="font-display text-lg font-semibold text-[#1F2418]">
-            Select Upcoming Classes to Skip or Attend (Next 14 Days)
-          </h3>
-        </div>
-
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-          {extraPinnedDays.map(renderDayCard)}
-          {upcomingDays.map(renderDayCard)}
-        </div>
-      </section>
     </div>
   );
 }

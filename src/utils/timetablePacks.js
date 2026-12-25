@@ -72,6 +72,290 @@ function cloneDayOverrides(obj = {}) {
 }
 
 /**
+ * Normalize a student or pack batch number from number/string ("2", "Batch 2", "B2", "P2", "T2").
+ */
+export function normalizePackBatchNumber(raw) {
+  if (raw === null || raw === undefined || raw === '') return null;
+  if (typeof raw === 'number' && Number.isFinite(raw)) {
+    const n = Math.trunc(raw);
+    return n >= 1 && n <= 20 ? n : null;
+  }
+  const str = String(raw).trim();
+  if (!str) return null;
+  const direct = Number(str);
+  if (Number.isFinite(direct) && Number.isInteger(direct) && direct >= 1 && direct <= 20) {
+    return direct;
+  }
+  const m = str.match(/(?:batch|bat|b|p|t)\s*[-_]?\s*(\d{1,2})\b/i) || str.match(/\b(\d{1,2})\b/);
+  if (!m) return null;
+  const n = Number(m[1]);
+  return Number.isFinite(n) && n >= 1 && n <= 20 ? n : null;
+}
+
+/**
+ * Normalize a college name for reliable pack matching ("VNIT Nagpur" -> "vnit").
+ */
+export function normalizePackCollege(raw) {
+  return String(raw || '')
+    .toLowerCase()
+    .replace(/nagpur/g, '')
+    .replace(/[^a-z0-9]+/g, '')
+    .trim();
+}
+
+/**
+ * Normalize a branch code ("CSE (R1)" -> "CSE", "Computer Science" -> "CSE").
+ */
+export function normalizePackBranch(raw) {
+  const str = String(raw || '').trim();
+  if (!str) return '';
+  const beforeParen = str.split('(')[0].trim().toUpperCase();
+  if (beforeParen === 'COMPUTER SCIENCE' || beforeParen === 'COMPUTER SCIENCE & ENGINEERING') return 'CSE';
+  return beforeParen.replace(/[^A-Z0-9]/g, '');
+}
+
+/**
+ * Normalize a section label ("R1 · Batch 2" -> "R1", "r2" -> "R2").
+ */
+export function normalizePackSection(raw) {
+  const str = String(raw || '').trim().toUpperCase();
+  if (!str) return '';
+  // Extract first section-like token before "·" / "BATCH" / ","
+  const head = str.split(/[·,/|]/)[0].trim();
+  const secMatch = head.match(/\b([A-Z]\d{1,2}|SEC\s*[A-Z0-9]+)\b/i);
+  if (secMatch) {
+    return secMatch[1].replace(/\s+/g, '').toUpperCase();
+  }
+  if (/batch|^\d+$/i.test(head)) return '';
+  return head.replace(/[^A-Z0-9]/g, '');
+}
+
+/**
+ * Infer VNIT CSE first-year section from paired batch number (1-2 -> R1, 3-4 -> R2).
+ */
+export function inferCseSectionFromBatch(batchNumber) {
+  const b = normalizePackBatchNumber(batchNumber);
+  if (b === 1 || b === 2) return 'R1';
+  if (b === 3 || b === 4) return 'R2';
+  return '';
+}
+
+/**
+ * Extract normalized matching identity `(college, branch, section, batchNumber)` from a student state or pack.
+ */
+export function extractPackIdentity(source = {}, { isPack = false } = {}) {
+  const sp = isPack ? source : source?.studentProfile || {};
+  const prof = isPack ? source : source?.profile || {};
+
+  const rawCollege = isPack
+    ? source.college
+    : sp.college || prof.college || '';
+  const rawBranch = isPack
+    ? source.branch
+    : sp.branch || prof.branch || '';
+  const rawSectionOrBatch = isPack
+    ? source.sectionOrBatch || ''
+    : sp.sectionOrBatch || sp.section || prof.sectionOrBatch || '';
+  const rawSection = isPack
+    ? source.section || rawSectionOrBatch
+    : sp.section || rawSectionOrBatch || (/\(([^)]+)\)/.exec(String(prof.branch || ''))?.[1] || '');
+  const rawBatch = isPack
+    ? source.batchNumber ?? source.batch ?? rawSectionOrBatch
+    : sp.batchNumber ?? sp.batch ?? sp.practicalBatch ?? sp.tutorialBatch ?? prof.batchNumber ?? prof.batch ?? rawSectionOrBatch;
+
+  const college = normalizePackCollege(rawCollege);
+  const branch = normalizePackBranch(rawBranch);
+  const batchNumber = normalizePackBatchNumber(rawBatch);
+  let section = normalizePackSection(rawSection);
+
+  // If CSE student has a valid batch (1-4) and empty section, infer R1 (1-2) / R2 (3-4)
+  if (!section && branch === 'CSE' && batchNumber !== null) {
+    section = inferCseSectionFromBatch(batchNumber);
+  }
+
+  return { college, branch, section, batchNumber };
+}
+
+/**
+ * Merge `pack.holidays` and `pack.holidayRanges` into deduplicated canonical `{ startDate, endDate, label, category }`
+ * entries so multi-day `exam_break` ranges (e.g., Apr 22 – May 4) are ALWAYS respected in `state.holidays`
+ * AND preserved in `state.holidayRanges`.
+ */
+export function mergePackHolidaysAndRanges(pack, fallbackHolidays = []) {
+  const rawList = [];
+  if (Array.isArray(pack?.holidays)) rawList.push(...pack.holidays);
+  if (Array.isArray(pack?.holidayRanges)) rawList.push(...pack.holidayRanges);
+
+  const sourceList = rawList.length > 0 ? rawList : Array.isArray(fallbackHolidays) ? fallbackHolidays : [];
+  const seen = new Set();
+  const normalized = [];
+
+  sourceList.forEach((item, idx) => {
+    if (!item || typeof item !== 'object') return;
+    const startDate = String(item.startDate || item.start || item.date || '').trim();
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(startDate)) return;
+    const endDateRaw = String(item.endDate || item.end || startDate).trim();
+    const endDate = /^\d{4}-\d{2}-\d{2}$/.test(endDateRaw) && endDateRaw >= startDate ? endDateRaw : startDate;
+    const label = String(item.label || item.name || 'Holiday').trim() || 'Holiday';
+    const category = String(item.category || item.type || 'holiday').trim().toLowerCase() === 'exam_break'
+      ? 'exam_break'
+      : 'holiday';
+    const dedupeKey = `${startDate}|${endDate}|${label.toLowerCase()}`;
+    if (seen.has(dedupeKey)) return;
+    seen.add(dedupeKey);
+    normalized.push({
+      id: String(item.id || `pack_hol_${startDate}_${idx}`),
+      label,
+      startDate,
+      endDate,
+      category,
+    });
+  });
+
+  normalized.sort((a, b) => a.startDate.localeCompare(b.startDate) || a.endDate.localeCompare(b.endDate));
+  return {
+    holidays: normalized,
+    holidayRanges: normalized.map((h) => ({ ...h })),
+  };
+}
+
+/**
+ * Resolve a student's active canonical pack strictly from packs where `active !== false`.
+ * - Direct match when `state.subscribedPackId` is an active pack.
+ * - Legacy/inactive/deleted fallback matches by normalized `(college, branch, section, batchNumber)`
+ *   (inferring CSE R1 for batches 1-2 and R2 for batches 3-4 when section is empty, or matching
+ *   uniquely by `(college, branch, batchNumber)` when unambiguous).
+ */
+export function resolveMatchingActivePack(state, availablePacks = []) {
+  const activePacks = (Array.isArray(availablePacks) ? availablePacks : []).filter(
+    (p) => p && p.active !== false && String(p.packId || '').trim().length > 0
+  );
+  if (activePacks.length === 0) {
+    return { pack: null, isLegacyRelink: false, reason: 'no-active-packs' };
+  }
+
+  const userPackId = String(state?.subscribedPackId || '').trim();
+  if (userPackId) {
+    const direct = activePacks.find((p) => String(p.packId).trim() === userPackId);
+    if (direct) {
+      return { pack: direct, isLegacyRelink: false, reason: 'direct' };
+    }
+  }
+
+  const userIdent = extractPackIdentity(state, { isPack: false });
+  if (!userIdent.branch) {
+    return { pack: null, isLegacyRelink: false, reason: 'missing-branch' };
+  }
+
+  const packIdents = activePacks.map((p) => ({
+    pack: p,
+    ident: extractPackIdentity(p, { isPack: true }),
+  }));
+
+  const collegeMatches = (pCollege, uCollege) => {
+    if (!uCollege || !pCollege) return true;
+    return pCollege === uCollege;
+  };
+
+  // Tier 1: exact (college, branch, section, batchNumber)
+  if (userIdent.section && userIdent.batchNumber !== null) {
+    const exact = packIdents.filter(
+      ({ ident }) =>
+        collegeMatches(ident.college, userIdent.college) &&
+        ident.branch === userIdent.branch &&
+        ident.section === userIdent.section &&
+        ident.batchNumber === userIdent.batchNumber
+    );
+    if (exact.length === 1) {
+      return {
+        pack: exact[0].pack,
+        isLegacyRelink: Boolean(userPackId !== exact[0].pack.packId),
+        reason: userPackId ? 'legacy-relink-exact' : 'fallback-match-exact',
+      };
+    }
+  }
+
+  // Tier 2: unique (college, branch, batchNumber) when unambiguous
+  if (userIdent.batchNumber !== null) {
+    const byBatch = packIdents.filter(
+      ({ ident }) =>
+        collegeMatches(ident.college, userIdent.college) &&
+        ident.branch === userIdent.branch &&
+        ident.batchNumber === userIdent.batchNumber
+    );
+    if (byBatch.length === 1) {
+      return {
+        pack: byBatch[0].pack,
+        isLegacyRelink: Boolean(userPackId !== byBatch[0].pack.packId),
+        reason: userPackId ? 'legacy-relink-unique-batch' : 'fallback-match-unique-batch',
+      };
+    }
+  }
+
+  // Tier 3: unique (college, branch, section) when only one pack matches that section
+  if (userIdent.section) {
+    const bySec = packIdents.filter(
+      ({ ident }) =>
+        collegeMatches(ident.college, userIdent.college) &&
+        ident.branch === userIdent.branch &&
+        ident.section === userIdent.section
+    );
+    if (bySec.length === 1) {
+      return {
+        pack: bySec[0].pack,
+        isLegacyRelink: Boolean(userPackId !== bySec[0].pack.packId),
+        reason: userPackId ? 'legacy-relink-unique-section' : 'fallback-match-unique-section',
+      };
+    }
+  }
+
+  return { pack: null, isLegacyRelink: false, reason: 'not-found' };
+}
+
+/**
+ * Shared server/client predicate determining whether a `users/{uid}` document matches `targetPack`
+ * for an admin "Sync Students" push (matching direct subscribers OR inactive/legacy subscribers
+ * whose normalized `(college, branch, section, batchNumber)` maps to `targetPack`).
+ */
+export function doesUserDocMatchTargetPack(userDoc, targetPack, activePackIdsSet = new Set()) {
+  if (!userDoc || !targetPack || targetPack.active === false || !targetPack.packId) {
+    return { matches: false, isLegacyRelink: false, reason: 'invalid' };
+  }
+  const targetId = String(targetPack.packId).trim();
+  const userPackId = String(userDoc.subscribedPackId || '').trim();
+
+  if (userPackId && userPackId === targetId) {
+    return { matches: true, isLegacyRelink: false, reason: 'direct' };
+  }
+
+  // Never steal a student subscribed to a DIFFERENT active pack!
+  if (userPackId && activePackIdsSet.has(userPackId)) {
+    return { matches: false, isLegacyRelink: false, reason: 'other-active-pack' };
+  }
+
+  const userIdent = extractPackIdentity(userDoc, { isPack: false });
+  const packIdent = extractPackIdentity(targetPack, { isPack: true });
+  if (!userIdent.branch || userIdent.branch !== packIdent.branch) {
+    return { matches: false, isLegacyRelink: false, reason: 'branch-mismatch' };
+  }
+  if (userIdent.college && packIdent.college && userIdent.college !== packIdent.college) {
+    return { matches: false, isLegacyRelink: false, reason: 'college-mismatch' };
+  }
+  if (packIdent.batchNumber !== null && userIdent.batchNumber !== packIdent.batchNumber) {
+    return { matches: false, isLegacyRelink: false, reason: 'batch-mismatch' };
+  }
+  if (packIdent.section && userIdent.section && userIdent.section !== packIdent.section) {
+    return { matches: false, isLegacyRelink: false, reason: 'section-mismatch' };
+  }
+  // Require at least batch match when target pack specifies a batchNumber (prevents wrong-batch overwrite)
+  if (packIdent.batchNumber !== null && userIdent.batchNumber === null) {
+    return { matches: false, isLegacyRelink: false, reason: 'missing-batch' };
+  }
+
+  return { matches: true, isLegacyRelink: true, reason: userPackId ? 'legacy-relink' : 'unlinked-match' };
+}
+
+/**
  * Propagate shared semester dates, holidays, holidayRanges, dayOverrides, and metadata
  * across bulk-parsed page drafts without shared-reference mutation bugs.
  */
@@ -582,7 +866,11 @@ export function isMatchingDefaultVnitCsePreset(state) {
 
 /**
  * Deterministic pack update evaluator:
- * - No update if inactive or version <= userPackVersion.
+ * - No update if inactive.
+ * - Triggers update when:
+ *   1. `isLegacyRelink` (`remotePack.packId !== userPackId`)
+ *   2. `remoteVersion > userPackVersion`
+ *   3. Pre-semester + clean + `remotePack.semesterEnd !== currentSemesterEnd`
  * - Pre-semester + no custom edits -> auto-apply silently (with toast).
  * - Mid-semester OR manual custom edits -> prompt banner (unless dismissed for this version).
  */
@@ -594,32 +882,71 @@ export function evaluatePackUpdate({
   remotePack = null,
   todayIst = getTodayIst(),
   semesterStart = '',
+  currentSemesterEnd = '',
+  isLegacyRelink = false,
 }) {
-  if (!remotePack || !remotePack.active) return { action: 'none', pack: null, reason: 'inactive' };
-  if (userPackId && remotePack.packId && userPackId !== remotePack.packId) {
+  if (!remotePack || remotePack.active === false) {
+    return { action: 'none', pack: null, reason: 'inactive' };
+  }
+
+  const resolvedRelink =
+    Boolean(isLegacyRelink) ||
+    Boolean(userPackId && remotePack.packId && userPackId !== remotePack.packId && isLegacyRelink);
+
+  if (!resolvedRelink && userPackId && remotePack.packId && userPackId !== remotePack.packId) {
     return { action: 'none', pack: null, reason: 'different-pack' };
   }
+
   const remoteVersion = Number(remotePack.version) || 0;
   const currentVersion = Number(userPackVersion) || 0;
-  if (remoteVersion <= currentVersion) {
+  const effectiveStart = remotePack.semesterStart || semesterStart || '';
+  const isPreSemester = Boolean(effectiveStart && todayIst < effectiveStart);
+  const semesterEndChanged = Boolean(
+    isPreSemester &&
+      !hasCustomEdits &&
+      remotePack.semesterEnd &&
+      currentSemesterEnd &&
+      remotePack.semesterEnd !== currentSemesterEnd
+  );
+
+  const needsUpdate =
+    resolvedRelink || remoteVersion > currentVersion || semesterEndChanged;
+
+  if (!needsUpdate) {
     return { action: 'none', pack: null, reason: 'up-to-date' };
   }
 
-  const effectiveStart = remotePack.semesterStart || semesterStart || '';
-  const isPreSemester = Boolean(effectiveStart && todayIst < effectiveStart);
-
   if (isPreSemester && !hasCustomEdits) {
-    return { action: 'auto-apply', pack: remotePack, reason: 'pre-semester-clean' };
+    return {
+      action: 'auto-apply',
+      pack: remotePack,
+      reason: resolvedRelink
+        ? 'legacy-relink'
+        : semesterEndChanged && remoteVersion <= currentVersion
+        ? 'semester-end-sync'
+        : 'pre-semester-clean',
+      isLegacyRelink: resolvedRelink,
+    };
   }
 
-  if (dismissedPackVersion !== null && dismissedPackVersion !== undefined && Number(dismissedPackVersion) === remoteVersion) {
+  if (
+    !resolvedRelink &&
+    dismissedPackVersion !== null &&
+    dismissedPackVersion !== undefined &&
+    Number(dismissedPackVersion) === remoteVersion
+  ) {
     return { action: 'none', pack: remotePack, reason: 'dismissed' };
   }
 
   return {
     action: 'prompt-banner',
     pack: remotePack,
-    reason: hasCustomEdits ? 'custom-edits' : 'mid-semester',
+    reason: hasCustomEdits
+      ? 'custom-edits'
+      : resolvedRelink
+      ? 'legacy-relink'
+      : 'mid-semester',
+    isLegacyRelink: resolvedRelink,
   };
 }
 
@@ -679,15 +1006,8 @@ export function applyPackPreservingAttendance(state, pack) {
     nextBaselines[mapped] = val;
   });
 
-  const nextHolidays = Array.isArray(pack.holidays)
-    ? pack.holidays
-    : Array.isArray(pack.holidayRanges)
-    ? pack.holidayRanges
-    : state.holidays || [];
-
-  const nextHolidayRanges = Array.isArray(pack.holidayRanges)
-    ? pack.holidayRanges
-    : nextHolidays;
+  const { holidays: nextHolidays, holidayRanges: nextHolidayRanges } =
+    mergePackHolidaysAndRanges(pack, state.holidays || []);
 
   const nextSemStart = pack.semesterStart || state.profile?.semesterStart || '';
   const nextSemEnd = pack.semesterEnd || state.profile?.semesterEnd || '';

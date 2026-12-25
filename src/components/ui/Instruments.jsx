@@ -75,13 +75,6 @@ export function VernierGauge({
   const trackHeight =
     size === 'sm' ? 'h-1.5' : size === 'lg' ? 'h-2.5' : 'h-2';
   const fillHex = resolveFillColor(status, darkSurface);
-  const pinColor = darkSurface ? '#FAF7F0' : '#161A11';
-  const pinGlow =
-    status === 'danger'
-      ? '0 0 8px rgba(229,122,110,0.85)'
-      : status === 'borderline'
-      ? '0 0 8px rgba(226,168,75,0.85)'
-      : '0 0 8px rgba(143,179,89,0.75)';
 
   return (
     <div
@@ -134,27 +127,36 @@ export function VernierGauge({
           />
         </div>
 
-        {/* Luminous 75% (dynamic targetPct) Threshold Pin */}
+        {/* Luminous Champagne-Gold 75% (dynamic targetPct) Threshold Pin */}
         <div
           aria-hidden="true"
           className="pointer-events-none absolute -top-1 -bottom-1 flex flex-col items-center -translate-x-1/2 z-10"
           style={{ left: `${safeTarget}%` }}
         >
           <span
-            className="w-[5px] h-[5px] rounded-full shrink-0"
+            className="w-[5.5px] h-[5.5px] rounded-full shrink-0"
             style={{
-              backgroundColor: isDropping && projClamped < safeTarget && currentClamped >= safeTarget
-                ? '#E57A6E'
-                : isGaining && projClamped >= safeTarget && currentClamped < safeTarget
-                ? '#A8D16D'
-                : pinColor,
-              boxShadow: pinGlow,
+              backgroundColor:
+                isDropping && projClamped < safeTarget && currentClamped >= safeTarget
+                  ? '#E57A6E'
+                  : isGaining && projClamped >= safeTarget && currentClamped < safeTarget
+                  ? '#A8D16D'
+                  : darkSurface
+                  ? '#E3C896'
+                  : '#C9A96E',
+              boxShadow:
+                isDropping && projClamped < safeTarget && currentClamped >= safeTarget
+                  ? '0 0 8px rgba(229,122,110,0.85)'
+                  : '0 0 7px rgba(201,169,110,0.72)',
             }}
           />
           <span
-            className={`w-[1.5px] flex-1 ${
-              darkSurface ? 'bg-[#FAF7F0]/80' : 'bg-[#161A11]/65 dark:bg-[#FAF7F0]/75'
-            }`}
+            className="w-[1.5px] flex-1"
+            style={{
+              background: darkSurface
+                ? 'linear-gradient(180deg, #E3C896 0%, rgba(227,200,150,0.65) 100%)'
+                : 'linear-gradient(180deg, #C9A96E 0%, rgba(201,169,110,0.75) 100%)',
+            }}
           />
         </div>
       </div>
@@ -173,9 +175,7 @@ export function VernierGauge({
                 key={tick}
                 className={`block w-px rounded-full ${
                   isTarget
-                    ? darkSurface
-                      ? 'h-[6px] bg-[#A8D16D]'
-                      : 'h-[6px] bg-[#3F4F24] dark:bg-[#A8D16D]'
+                    ? 'h-[6px] bg-[#C9A96E] dark:bg-[#E3C896]'
                     : isMajor
                     ? darkSurface
                       ? 'h-[5px] bg-white/40'

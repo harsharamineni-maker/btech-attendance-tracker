@@ -656,11 +656,11 @@ export default function AttendanceOrbCanvas({
 
   return (
     <div className="w-full space-y-2.5">
-      <div className={`relative w-full ${heightClass} select-none`}>
+      <div className={`relative w-full ${heightClass} select-none overflow-hidden`}>
         <div
           ref={containerRef}
           className="w-full h-full cursor-grab active:cursor-grabbing touch-pan-y"
-          title="Drag or flick to spin the 3D Attendance Astrolabe"
+          aria-label="Interactive 3D Attendance Astrolabe — drag or flick to spin"
         />
 
         {webglFallback && (
@@ -673,7 +673,7 @@ export default function AttendanceOrbCanvas({
         )}
 
         {/* Center HUD Readout Badge (compact circular frosted lens above canvas z-20) */}
-        <div className="pointer-events-none absolute inset-0 z-20 flex flex-col items-center justify-center">
+        <div className="pointer-events-none absolute inset-0 z-20 flex flex-col items-center justify-center pb-3">
           <div className="glass-liquid-pill bg-[#FCF9F2]/92 max-w-[148px] text-center px-3 py-2 rounded-full shadow-[0_12px_28px_-10px_rgba(31,36,24,0.14)]">
             <p className="text-[9px] uppercase tracking-[0.12em] text-[#434A3B] font-semibold whitespace-normal leading-tight">
               {hudTopLabel}
@@ -696,8 +696,8 @@ export default function AttendanceOrbCanvas({
           </div>
         </div>
 
-        <span className="pointer-events-none absolute bottom-1 left-1/2 -translate-x-1/2 whitespace-nowrap text-[10px] uppercase tracking-[0.15em] text-[#434A3B]/80">
-          Flick or Drag 3D Astrolabe
+        <span className="pointer-events-none absolute bottom-1.5 left-1/2 -translate-x-1/2 max-w-[92%] truncate text-[9.5px] uppercase tracking-[0.14em] text-[#434A3B]/75">
+          Drag to spin 3D Astrolabe
         </span>
       </div>
 
@@ -716,7 +716,7 @@ export default function AttendanceOrbCanvas({
 
           <div
             ref={stripRef}
-            className="flex-1 min-w-0 flex items-center gap-1.5 overflow-x-auto snap-x snap-mandatory no-scrollbar scroll-smooth py-1 px-4 [mask-image:linear-gradient(to_right,transparent,black_18px,black_calc(100%-18px),transparent)]"
+            className="flex-1 min-w-0 flex items-center gap-1.5 overflow-x-auto snap-x snap-mandatory no-scrollbar scroll-smooth py-1 pl-0.5 pr-6 [mask-image:linear-gradient(to_right,black_0%,black_calc(100%-26px),transparent_100%)]"
           >
             <button
               type="button"

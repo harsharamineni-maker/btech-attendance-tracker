@@ -18,9 +18,9 @@ function getSystemPrefersDark() {
 function readStoredThemeMode() {
   try {
     const raw = localStorage.getItem(THEME_STORAGE_KEY);
-    return VALID_MODES.has(raw) ? raw : 'light';
+    return VALID_MODES.has(raw) ? raw : 'dark';
   } catch {
-    return 'light';
+    return 'dark';
   }
 }
 
@@ -48,12 +48,12 @@ export function ThemeProvider({ children }) {
     root.style.colorScheme = isDark ? 'dark' : 'light';
     const meta = document.querySelector('meta[name="theme-color"]');
     if (meta) {
-      meta.setAttribute('content', isDark ? '#0B0E0A' : '#EAE4D8');
+      meta.setAttribute('content', isDark ? '#080A07' : '#EEEAE0');
     }
   }, [isDark]);
 
   const setThemeMode = useCallback((nextMode) => {
-    const clean = VALID_MODES.has(nextMode) ? nextMode : 'light';
+    const clean = VALID_MODES.has(nextMode) ? nextMode : 'dark';
     setThemeModeState(clean);
     try {
       localStorage.setItem(THEME_STORAGE_KEY, clean);

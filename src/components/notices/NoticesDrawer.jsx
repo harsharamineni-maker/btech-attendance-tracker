@@ -11,6 +11,7 @@ import {
   CalendarClock,
 } from 'lucide-react';
 import { formatPrettyDate, getTodayLocal } from '../../utils/dateUtils';
+import { stripInlineMarkdown } from '../../utils/formatters';
 import ModalPortal from '../ui/ModalPortal';
 import {
   formatRelativeTime,
@@ -30,9 +31,42 @@ const PRIORITY_BORDER = {
   info: '#3F4F24',
 };
 
+function renderInlineRichText(segment, keyPrefix) {
+  // Parse **bold**, *italic*, and `code` cleanly into React nodes (zero dangerouslySetInnerHTML)
+  const tokens = String(segment || '').split(/(\*\*[^*]+\*\*|\*[^*]+\*|`[^`]+`)/g);
+  return tokens.map((tok, i) => {
+    const key = `${keyPrefix}_${i}`;
+    if (tok.startsWith('**') && tok.endsWith('**') && tok.length > 4) {
+      return (
+        <strong key={key} className="font-semibold text-[#161A11] dark:text-[#FAF7F0]">
+          {tok.slice(2, -2)}
+        </strong>
+      );
+    }
+    if (tok.startsWith('*') && tok.endsWith('*') && tok.length > 2) {
+      return (
+        <em key={key} className="italic">
+          {tok.slice(1, -1)}
+        </em>
+      );
+    }
+    if (tok.startsWith('`') && tok.endsWith('`') && tok.length > 2) {
+      return (
+        <code
+          key={key}
+          className="px-1 py-0.5 rounded bg-black/[0.06] dark:bg-white/[0.10] font-mono-num text-[11px]"
+        >
+          {tok.slice(1, -1)}
+        </code>
+      );
+    }
+    return <span key={key}>{tok.replace(/\*\*/g, '')}</span>;
+  });
+}
+
 function renderLinkedText(text) {
   if (!text) return null;
-  const parts = text.split(/(https?:\/\/[^\s]+)/g);
+  const parts = String(text).split(/(https?:\/\/[^\s]+)/g);
   return parts.map((part, idx) => {
     if (/^https?:\/\/[^\s]+$/i.test(part)) {
       return (
@@ -42,13 +76,13 @@ function renderLinkedText(text) {
           target="_blank"
           rel="noopener noreferrer"
           onClick={(e) => e.stopPropagation()}
-          className="underline underline-offset-2 text-[#3F4F24] hover:text-[#161A11] break-all"
+          className="underline underline-offset-2 text-[#3F4F24] dark:text-[#A8D16D] hover:text-[#161A11] break-all"
         >
           {part}
         </a>
       );
     }
-    return <span key={idx}>{part}</span>;
+    return <span key={idx}>{renderInlineRichText(part, `t${idx}`)}</span>;
   });
 }
 
@@ -259,8 +293,8 @@ export default function NoticesDrawer({
                               <Pin className="w-3 h-3 text-[#B5741A]" title="Pinned" />
                             )}
                           </div>
-                          <h3 className="text-sm font-semibold text-[#161A11] mt-0.5 leading-snug">
-                            {notice.title}
+                          <h3 className="text-sm font-semibold text-[#161A11] dark:text-[#FAF7F0] mt-0.5 leading-snug">
+                            {stripInlineMarkdown(notice.title)}
                           </h3>
                         </div>
 

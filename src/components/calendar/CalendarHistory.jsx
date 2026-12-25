@@ -597,10 +597,10 @@ export default function CalendarHistory({
           </div>
         </div>
 
-        {/* Luxury Editorial Day Dossier (Right Panel) */}
+        {/* Luxury Editorial Day Dossier (Right Panel — sticky on lg+ laptops) */}
         <div
           data-tour="calendar-day-inspector"
-          className="lg:col-span-5 glass-liquid-card rounded-[24px] overflow-hidden flex flex-col justify-between"
+          className="lg:col-span-5 lg:sticky lg:top-24 lg:self-start glass-liquid-card rounded-[24px] overflow-hidden flex flex-col justify-between"
         >
           {/* Obsidian Editorial Dossier Header */}
           <div className="hero-obsidian-stage px-5 py-4 space-y-3 border-x-0 border-t-0 rounded-none">
@@ -866,12 +866,12 @@ export default function CalendarHistory({
       </div>
 
       {/* Strictly Subject-Wise Vernier Breakdown */}
-      <section className="glass-liquid-card rounded-[24px] p-5 sm:p-6 space-y-4">
-        <div className="flex flex-wrap items-center justify-between gap-3">
+      <section className="glass-liquid-card rounded-[24px] overflow-hidden">
+        <div className="px-5 sm:px-6 pt-5 pb-4 border-b border-[#161A11]/[0.07] dark:border-white/[0.08] flex flex-wrap items-center justify-between gap-3">
           <div className="flex items-center gap-2">
-            <BarChart3 className="w-5 h-5 text-[#3F4F24] dark:text-[#A8D16D]" aria-hidden="true" />
+            <BarChart3 className="w-5 h-5 text-[#3F4F24] dark:text-[#E3C896]" aria-hidden="true" />
             <h3 className="font-display text-xl font-medium tracking-[-0.02em] text-[#161A11] dark:text-[#FAF7F0]">
-              Subject-Wise Attendance & {targetPct}% Threshold
+              Subject Attendance Breakdown
             </h3>
           </div>
           <div className="flex flex-wrap items-center gap-4 text-xs tabular-nums">
@@ -894,30 +894,40 @@ export default function CalendarHistory({
           </div>
         </div>
 
-        <div className="space-y-3.5">
+        {/* Column Header Strip */}
+        <div className="hidden sm:grid grid-cols-12 gap-3 px-6 py-2 text-[10.5px] font-medium uppercase tracking-wider text-[#5C6152] dark:text-[#9CA690] bg-[#F4F0E8]/55 dark:bg-white/[0.025] border-b border-[#161A11]/[0.06] dark:border-white/[0.06]">
+          <span className="col-span-5">Course</span>
+          <span className="col-span-5">Progress &amp; {targetPct}% Pin</span>
+          <span className="col-span-2 text-right">Hours / %</span>
+        </div>
+
+        <div className="divide-y divide-[#161A11]/[0.06] dark:divide-white/[0.06]">
           {state.subjects.map((sub) => {
             const st = subjectSummary.subjectStatsMap[sub.id];
             const pct = st?.percentage;
             const meta = STATUS_COLORS[st?.status || 'unlogged'];
 
             return (
-              <div key={sub.id} className="space-y-1.5">
-                <div className="flex items-center justify-between gap-2 text-xs">
+              <div
+                key={sub.id}
+                className="px-5 sm:px-6 py-3 grid grid-cols-1 sm:grid-cols-12 gap-2 sm:gap-3 items-center hover:bg-black/[0.015] dark:hover:bg-white/[0.02] transition-colors"
+              >
+                <div className="sm:col-span-5 flex items-center justify-between sm:justify-start gap-2 min-w-0">
                   <div className="flex items-center gap-2 min-w-0">
-                    <span className="font-mono-num font-semibold text-[#3F4F24] dark:text-[#A8D16D] shrink-0">
+                    <span className="font-mono-num text-[11px] font-semibold text-[#3F4F24] dark:text-[#A8D16D] shrink-0">
                       {sub.code}
                     </span>
                     <ComponentTypeBadge type={sub.type} compact />
-                    <span className="font-medium text-[#161A11] dark:text-[#FAF7F0] truncate">
+                    <span className="text-xs font-medium text-[#161A11] dark:text-[#FAF7F0] truncate">
                       {stripTrailingTypeSuffix(sub.name)}
                     </span>
                   </div>
-                  <div className="flex items-center gap-3 shrink-0 tabular-nums">
-                    <span className="text-[#5C6152] dark:text-[#9CA690]">
+                  <div className="flex sm:hidden items-center gap-2 shrink-0 tabular-nums">
+                    <span className="text-[11px] text-[#5C6152] dark:text-[#9CA690]">
                       {st.attended}/{st.total}h
                     </span>
                     <span
-                      className="font-display font-medium w-14 text-right text-sm"
+                      className="font-display font-medium text-sm"
                       style={{ color: meta.hex }}
                     >
                       {pct !== null ? `${pct.toFixed(1)}%` : '—'}
@@ -925,42 +935,55 @@ export default function CalendarHistory({
                   </div>
                 </div>
 
-                <VernierGauge
-                  value={pct}
-                  targetPct={targetPct}
-                  status={st?.status || 'unlogged'}
-                  size="md"
-                  label={`${sub.code} attendance ${pct !== null ? `${pct.toFixed(1)}%` : 'unlogged'}`}
-                />
+                <div className="sm:col-span-5 space-y-1">
+                  <VernierGauge
+                    value={pct}
+                    targetPct={targetPct}
+                    status={st?.status || 'unlogged'}
+                    size="sm"
+                    label={`${sub.code} attendance ${pct !== null ? `${pct.toFixed(1)}%` : 'unlogged'}`}
+                  />
+                  {st?.total > 0 && pct !== null && pct + 1e-9 < targetPct && (() => {
+                    const rec = projectRecoveryDate({
+                      subject: sub,
+                      currentAttended: st.attended,
+                      currentHeld: st.total,
+                      targetPct,
+                      fromDate: todayIso,
+                      semesterStart: semStart,
+                      semesterEnd: semEnd,
+                      holidays: state.holidays || [],
+                      dayOverrides: state.dayOverrides || {},
+                      timetable: state.timetable || {},
+                      timeSlots: state.timeSlots || [],
+                    });
+                    if (!rec?.label) return null;
+                    return (
+                      <p
+                        data-testid="calendar-recovery-label"
+                        className={`text-[10.5px] font-mono-num ${
+                          rec.recoverable
+                            ? 'text-[#8E5B12] dark:text-[#E3C896]'
+                            : 'text-[#8E3B27] dark:text-[#F09A8C]'
+                        }`}
+                      >
+                        {rec.label}
+                      </p>
+                    );
+                  })()}
+                </div>
 
-                {st?.total > 0 && pct !== null && pct + 1e-9 < targetPct && (() => {
-                  const rec = projectRecoveryDate({
-                    subject: sub,
-                    currentAttended: st.attended,
-                    currentHeld: st.total,
-                    targetPct,
-                    fromDate: todayIso,
-                    semesterStart: semStart,
-                    semesterEnd: semEnd,
-                    holidays: state.holidays || [],
-                    dayOverrides: state.dayOverrides || {},
-                    timetable: state.timetable || {},
-                    timeSlots: state.timeSlots || [],
-                  });
-                  if (!rec?.label) return null;
-                  return (
-                    <p
-                      data-testid="calendar-recovery-label"
-                      className={`text-[11px] font-mono-num ${
-                        rec.recoverable
-                          ? 'text-[#8E5B12] dark:text-[#E2A84B]'
-                          : 'text-[#8E3B27] dark:text-[#F09A8C]'
-                      }`}
-                    >
-                      {rec.label}
-                    </p>
-                  );
-                })()}
+                <div className="hidden sm:flex sm:col-span-2 items-center justify-end gap-2.5 tabular-nums">
+                  <span className="text-[11px] text-[#5C6152] dark:text-[#9CA690]">
+                    {st.attended}/{st.total}h
+                  </span>
+                  <span
+                    className="font-display font-medium w-12 text-right text-sm"
+                    style={{ color: meta.hex }}
+                  >
+                    {pct !== null ? `${pct.toFixed(1)}%` : '—'}
+                  </span>
+                </div>
               </div>
             );
           })}

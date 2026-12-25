@@ -13,6 +13,7 @@ import {
   Send,
   ShieldAlert,
   Sparkles,
+  Users,
   X,
 } from 'lucide-react';
 import { db } from '../../firebase';
@@ -53,6 +54,8 @@ export default function TimetablePacksManager({
   const [seeding, setSeeding] = useState(false);
   const [publishing, setPublishing] = useState(false);
   const [resolvingId, setResolvingId] = useState(null);
+  const [syncingPackId, setSyncingPackId] = useState(null);
+  const [syncResultByPack, setSyncResultByPack] = useState({});
   const [showJsonImporter, setShowJsonImporter] = useState(false);
   const [editingLivePack, setEditingLivePack] = useState(null);
 
@@ -203,6 +206,50 @@ export default function TimetablePacksManager({
       onShowToast?.(`Copied JSON for ${pack.packId}!`);
     } catch {
       onShowToast?.('Clipboard unavailable in this browser.', 'error');
+    }
+  };
+
+  const handleSyncPackStudents = async (pack) => {
+    if (!isOnline || syncingPackId || !pack?.packId) return;
+    setSyncingPackId(pack.packId);
+    try {
+      const idToken = user?.getIdToken ? await user.getIdToken() : '';
+      if (!idToken) {
+        onShowToast?.('Sign in again to sync students.', 'error');
+        return;
+      }
+      const resp = await fetch('/api/admin-sync-pack', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${idToken}`,
+        },
+        body: JSON.stringify({ packId: pack.packId }),
+      });
+      const contentType = String(resp.headers.get('content-type') || '');
+      if (!contentType.includes('application/json')) {
+        onShowToast?.('Sync endpoint inactive in static preview — run on Vercel or dev server.', 'error');
+        return;
+      }
+      const data = await resp.json();
+      if (!resp.ok || !data?.ok) {
+        onShowToast?.(
+          data?.reason === 'missing_service_account'
+            ? 'Configure FIREBASE_SERVICE_ACCOUNT_JSON on server to push pack updates.'
+            : data?.error || 'Could not sync matching students.',
+          'error'
+        );
+        return;
+      }
+      const summaryMsg =
+        data.message ||
+        `Synced ${data.synced ?? 0} students · Skipped ${data.skippedCustomEdited ?? 0} custom-edited`;
+      setSyncResultByPack((prev) => ({ ...prev, [pack.packId]: summaryMsg }));
+      onShowToast?.(summaryMsg);
+    } catch (err) {
+      onShowToast?.(err?.message || 'Failed to sync matching students.', 'error');
+    } finally {
+      setSyncingPackId(null);
     }
   };
 
@@ -448,11 +495,28 @@ export default function TimetablePacksManager({
                 <p className="text-[11px] text-[#5C6152] dark:text-[#A5AE98] line-clamp-2">
                   {pack.changelog || 'No changelog'}
                 </p>
+                {syncResultByPack[pack.packId] && (
+                  <p className="text-[10.5px] font-medium text-[#3F5E24] dark:text-[#A8D16D] tabular-nums">
+                    {syncResultByPack[pack.packId]}
+                  </p>
+                )}
                 <div className="flex flex-wrap items-center justify-between gap-2 pt-1.5 border-t border-black/[0.06] dark:border-white/[0.08] text-[10px] font-mono-num text-[#5C6152] dark:text-[#A5AE98]">
                   <span>
                     {pack.subjects?.length || 0} subjects · {countWeeklySlots(pack.timetable)} slots
                   </span>
                   <div className="flex flex-wrap items-center gap-2">
+                    {pack.active !== false && (
+                      <button
+                        type="button"
+                        data-testid="sync-pack-students-btn"
+                        disabled={!isOnline || Boolean(syncingPackId)}
+                        onClick={() => handleSyncPackStudents(pack)}
+                        className="inline-flex items-center gap-1 text-[#7D5E26] dark:text-[#E3C896] font-semibold hover:underline disabled:opacity-50 cursor-pointer"
+                      >
+                        <Users className={`w-3 h-3 ${syncingPackId === pack.packId ? 'animate-pulse' : ''}`} />
+                        <span>{syncingPackId === pack.packId ? 'Syncing…' : 'Sync Students'}</span>
+                      </button>
+                    )}
                     <button
                       type="button"
                       data-testid="edit-live-pack-btn"

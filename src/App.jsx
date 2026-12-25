@@ -129,6 +129,7 @@ import {
   applyPackPreservingAttendance,
   evaluatePackUpdate,
   isMatchingDefaultVnitCsePreset,
+  resolveMatchingActivePack,
   rolloverToNextSemester,
   VNIT_DEFAULT_CSE_PACK_ID,
 } from './utils/timetablePacks';
@@ -855,62 +856,75 @@ export default function App() {
     refreshTimetablePacks();
   }, [user, refreshTimetablePacks]);
 
-  // Auto-link legacy VNIT Sem 2 CSE accounts to vnit-cse-sem2-2027 (v1) if unset
+  // Auto-link legacy VNIT Sem 2 CSE accounts to the canonical active pack (falling back to vnit-cse-sem2-2027)
   useEffect(() => {
     if (dataLoading || (!user && !localPreviewMode)) return;
+    if (user && hydrationState !== 'ready') return;
     if (!state.profile?.onboardingCompleted || state.subscribedPackId) return;
     if (isMatchingDefaultVnitCsePreset(state)) {
+      const resolved = resolveMatchingActivePack(state, availablePacks);
+      const targetId = resolved.pack?.packId || VNIT_DEFAULT_CSE_PACK_ID;
+      const targetVer = resolved.pack ? Math.max(1, Number(resolved.pack.version) || 1) : 1;
       setState((prev) =>
         prev.subscribedPackId
           ? prev
           : {
               ...prev,
-              subscribedPackId: VNIT_DEFAULT_CSE_PACK_ID,
-              subscribedPackVersion: Math.max(1, Number(prev.subscribedPackVersion) || 1),
+              subscribedPackId: targetId,
+              subscribedPackVersion: targetVer,
             }
       );
     }
-  }, [dataLoading, user, localPreviewMode, state.profile?.onboardingCompleted, state.subscribedPackId, state.subjects, state.studentProfile, state.profile?.branch, state.profile?.semesterStart]);
+  }, [dataLoading, user, localPreviewMode, hydrationState, availablePacks, state.profile?.onboardingCompleted, state.subscribedPackId, state.subjects, state.studentProfile, state.profile?.branch, state.profile?.semesterStart]);
 
-  // Evaluate official pack updates (auto-apply pre-semester clean vs prompt banner)
+  // Evaluate official pack updates (handles active direct match AND legacy/inactive pack re-linking)
   const packEvaluation = useMemo(() => {
-    if (!state.subscribedPackId || availablePacks.length === 0) return { action: 'none', pack: null, reason: 'none' };
-    const remotePack =
-      availablePacks.find((p) => p.packId === state.subscribedPackId) || null;
-    if (!remotePack) return { action: 'none', pack: null, reason: 'not-found' };
+    if (availablePacks.length === 0) return { action: 'none', pack: null, reason: 'none' };
+    if (!state.profile?.onboardingCompleted) return { action: 'none', pack: null, reason: 'not-onboarded' };
+    const resolved = resolveMatchingActivePack(state, availablePacks);
+    if (!resolved.pack) return { action: 'none', pack: null, reason: resolved.reason || 'not-found' };
     return evaluatePackUpdate({
       userPackId: state.subscribedPackId,
       userPackVersion: state.subscribedPackVersion,
       hasCustomEdits: state.hasCustomTimetableEdits,
       dismissedPackVersion: state.dismissedPackVersion,
-      remotePack,
+      remotePack: resolved.pack,
       todayIst: getTodayIst(),
       semesterStart: state.profile?.semesterStart || '',
+      currentSemesterEnd: state.profile?.semesterEnd || '',
+      isLegacyRelink: resolved.isLegacyRelink,
     });
   }, [
     availablePacks,
+    state.profile?.onboardingCompleted,
+    state.profile?.semesterStart,
+    state.profile?.semesterEnd,
+    state.profile?.branch,
+    state.studentProfile,
     state.subscribedPackId,
     state.subscribedPackVersion,
     state.hasCustomTimetableEdits,
     state.dismissedPackVersion,
-    state.profile?.semesterStart,
   ]);
 
   useEffect(() => {
     if (dataLoading || (!user && !localPreviewMode)) return;
+    if (user && hydrationState !== 'ready') return;
     if (packEvaluation.action !== 'auto-apply' || !packEvaluation.pack) return;
-    const key = `${packEvaluation.pack.packId}@${packEvaluation.pack.version}`;
+    const key = `${packEvaluation.pack.packId}@${packEvaluation.pack.version}@${packEvaluation.pack.semesterEnd || ''}`;
     if (autoAppliedPackKeyRef.current === key) return;
     autoAppliedPackKeyRef.current = key;
     pendingFullWriteRef.current = true;
     const targetPack = packEvaluation.pack;
     setState((prev) => applyPackPreservingAttendance(prev, targetPack));
     showToast(
-      `Official VNIT timetable updated (v${targetPack.version}): ${
-        targetPack.changelog || 'Schedule synced.'
-      }`
+      packEvaluation.isLegacyRelink
+        ? `Linked to official pack ${targetPack.packId} (v${targetPack.version}).`
+        : `Official VNIT timetable updated (v${targetPack.version}): ${
+            targetPack.changelog || 'Schedule synced.'
+          }`
     );
-  }, [packEvaluation, dataLoading, user, localPreviewMode, showToast]);
+  }, [packEvaluation, dataLoading, user, localPreviewMode, hydrationState, showToast]);
 
   const packUpdateBanner =
     packEvaluation.action === 'prompt-banner' ? packEvaluation.pack : null;

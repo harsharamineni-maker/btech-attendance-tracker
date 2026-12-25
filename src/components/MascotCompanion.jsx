@@ -1075,19 +1075,7 @@ export default function MascotCompanion() {
         )}
       </AnimatePresence>
 
-      {/* 3. Compact Magnetic Edge-Docked Orb with Hover Micro-Whisper & Bond Progress Ring */}
-      {isVisible && !hubOpen && !activeBubble && hoverWhisper && (
-        <div
-          aria-live="polite"
-          style={{
-            top: `${Math.max(76, restingTopPx - 36)}px`,
-            ...(orbPos.side === 'left' ? { left: 14 } : { right: 14 }),
-          }}
-          className="pointer-events-none fixed max-w-[200px] px-2.5 py-1 rounded-full glass-liquid-pill shadow-md text-[11px] font-medium text-[#161A11] whitespace-nowrap animate-mascot-breathe"
-        >
-          {hoverWhisper}
-        </div>
-      )}
+      {/* 3. Companion remains cleanly docked in its magnetic edge orb until clicked (no unsolicited whispers over card buttons) */}
 
       {!hubOpen && (
       <button

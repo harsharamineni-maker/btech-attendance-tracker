@@ -532,3 +532,91 @@ export async function setAcademicCalendarDoc(calendarInput) {
   });
   return { ok: res.ok, status: res.status, calendar: normalized };
 }
+
+/**
+ * Read a single `timetablePacks/{packId}` document via Firestore REST.
+ */
+export async function getTimetablePackDoc(packId) {
+  const sa = parseServiceAccount();
+  if (!sa) return { ok: false, reason: 'missing_service_account', doc: null };
+  const token = await getAccessToken(sa);
+  const safeId = encodeURIComponent(String(packId || '').trim());
+  const url = `https://firestore.googleapis.com/v1/projects/${sa.project_id}/databases/(default)/documents/timetablePacks/${safeId}`;
+  const res = await fetch(url, {
+    headers: { Authorization: `Bearer ${token}` },
+  });
+  if (res.status === 404) return { ok: true, doc: null };
+  if (!res.ok) return { ok: false, status: res.status, doc: null };
+  const json = await res.json();
+  const decoded = decodeDoc(json);
+  return { ok: true, doc: decoded ? { ...decoded, packId: decoded.packId || decoded.id } : null };
+}
+
+/**
+ * List all documents in a top-level Firestore collection (paginated, max 10 pages × 300 docs).
+ */
+async function listCollectionDocs(collectionName) {
+  const sa = parseServiceAccount();
+  if (!sa) return { ok: false, reason: 'missing_service_account', docs: [] };
+  const token = await getAccessToken(sa);
+  const base = `https://firestore.googleapis.com/v1/projects/${sa.project_id}/databases/(default)/documents/${collectionName}`;
+  const docs = [];
+  let pageToken = '';
+
+  for (let i = 0; i < 10; i += 1) {
+    const qs = pageToken
+      ? `?pageSize=300&pageToken=${encodeURIComponent(pageToken)}`
+      : '?pageSize=300';
+    const res = await fetch(`${base}${qs}`, {
+      headers: { Authorization: `Bearer ${token}` },
+    });
+    if (!res.ok) {
+      console.error(`[firestoreAdmin] listCollectionDocs(${collectionName}) failed: HTTP ${res.status}`);
+      return { ok: false, status: res.status, docs };
+    }
+    const json = await res.json();
+    (json.documents || []).forEach((d) => {
+      const dec = decodeDoc(d);
+      if (dec) docs.push(dec);
+    });
+    if (!json.nextPageToken) break;
+    pageToken = json.nextPageToken;
+  }
+
+  return { ok: true, docs };
+}
+
+export async function listTimetablePackDocs() {
+  const res = await listCollectionDocs('timetablePacks');
+  return {
+    ...res,
+    docs: (res.docs || []).map((d) => ({ ...d, packId: d.packId || d.id })),
+  };
+}
+
+export async function listUserDocs() {
+  return listCollectionDocs('users');
+}
+
+/**
+ * Merge-patch specific dotted field paths on `users/{uid}` using Firestore REST `updateMask.fieldPaths`
+ * so `presence`, `logs`, `profile.studentName`, `mascotBond`, and other unrelated fields are NEVER overwritten.
+ */
+export async function patchUserDocFieldPaths(uid, fieldsObj, fieldPaths = []) {
+  const sa = parseServiceAccount();
+  if (!sa) return { ok: false, reason: 'missing_service_account' };
+  const token = await getAccessToken(sa);
+  const safeUid = encodeURIComponent(String(uid || '').trim());
+  const params = new URLSearchParams();
+  fieldPaths.forEach((fp) => params.append('updateMask.fieldPaths', fp));
+  const url = `https://firestore.googleapis.com/v1/projects/${sa.project_id}/databases/(default)/documents/users/${safeUid}?${params.toString()}`;
+  const res = await fetch(url, {
+    method: 'PATCH',
+    headers: {
+      Authorization: `Bearer ${token}`,
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify(encodeDocFields(fieldsObj)),
+  });
+  return { ok: res.ok, status: res.status };
+}

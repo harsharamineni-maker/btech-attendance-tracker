@@ -24,11 +24,15 @@ export function stripTrailingTypeSuffix(name) {
  */
 export function stripInlineMarkdown(text) {
   return String(text || '')
+    .replace(/\r?\n+/g, ' · ')
     .replace(/\*\*([^*]+)\*\*/g, '$1')
     .replace(/__([^_]+)__/g, '$1')
     .replace(/\*([^*]+)\*/g, '$1')
     .replace(/`([^`]+)`/g, '$1')
+    .replace(/\*\*/g, '')
     .replace(/[\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}]/gu, '')
+    .replace(/(?:\s*·\s*){2,}/g, ' · ')
     .replace(/\s+/g, ' ')
+    .replace(/^(?:·\s*)+|(?:\s*·)+$/g, '')
     .trim();
 }
