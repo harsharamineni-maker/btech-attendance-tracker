@@ -78,13 +78,18 @@ export default function HolidaySilenceCard({ user = null, isOnline = true, onSho
       } catch {
         json = null;
       }
+      const isPreviewHtml = !json && /^\s*<!doctype|^\s*<html/i.test(rawText);
       if (!resp.ok || !json?.ok) {
-        const msg =
-          json?.reason === 'missing_service_account'
-            ? 'FIREBASE_SERVICE_ACCOUNT_JSON is missing on server — changes cannot persist to Firestore.'
-            : json?.error || json?.reason || `HTTP ${resp.status}`;
-        console.error('[HolidaySilenceCard] GET /api/admin-calendar failed:', resp.status, rawText.slice(0, 300));
-        setApiError(msg);
+        if (isPreviewHtml) {
+          setApiError('PREVIEW_MODE');
+        } else {
+          const msg =
+            json?.reason === 'missing_service_account'
+              ? 'FIREBASE_SERVICE_ACCOUNT_JSON is missing on server — changes cannot persist to Firestore.'
+              : json?.error || json?.reason || `HTTP ${resp.status}`;
+          console.error('[HolidaySilenceCard] GET /api/admin-calendar failed:', resp.status, rawText.slice(0, 300));
+          setApiError(msg);
+        }
       } else {
         setApiError('');
       }
@@ -139,13 +144,19 @@ export default function HolidaySilenceCard({ user = null, isOnline = true, onSho
           onShowToast?.(successMsg);
         } else {
           setCalendar(prevCal);
-          const msg =
-            json?.reason === 'missing_service_account'
-              ? 'Server missing FIREBASE_SERVICE_ACCOUNT_JSON — could not save to Firestore.'
-              : json?.error || json?.reason || `HTTP ${resp.status}`;
-          console.error('[HolidaySilenceCard] POST /api/admin-calendar failed:', resp.status, rawText.slice(0, 300));
-          setApiError(msg);
-          onShowToast?.(msg, 'error');
+          const isPreviewHtml = !json && /^\s*<!doctype|^\s*<html/i.test(rawText);
+          if (isPreviewHtml) {
+            setApiError('PREVIEW_MODE');
+            onShowToast?.('Preview mode · API inactive — deploy to save global holidays.');
+          } else {
+            const msg =
+              json?.reason === 'missing_service_account'
+                ? 'Server missing FIREBASE_SERVICE_ACCOUNT_JSON — could not save to Firestore.'
+                : json?.error || json?.reason || `HTTP ${resp.status}`;
+            console.error('[HolidaySilenceCard] POST /api/admin-calendar failed:', resp.status, rawText.slice(0, 300));
+            setApiError(msg);
+            onShowToast?.(msg, 'error');
+          }
         }
       } catch (err) {
         setCalendar(prevCal);
@@ -261,12 +272,16 @@ export default function HolidaySilenceCard({ user = null, isOnline = true, onSho
         </div>
       </div>
 
-      {/* Error Banner (never mask missing server key / API error as saved) */}
-      {apiError && (
+      {/* Neutral preview status or real API error banner */}
+      {apiError === 'PREVIEW_MODE' ? (
+        <div className="px-3 py-2 rounded-xl bg-black/[0.04] dark:bg-white/[0.06] border border-black/[0.07] dark:border-white/[0.10] text-[11px] font-medium text-[#4A5042] dark:text-[#A5AE98]">
+          Preview mode · API inactive — deploy on Vercel or run with local API middleware to edit global holiday silence.
+        </div>
+      ) : apiError ? (
         <div className="px-3 py-2 rounded-xl bg-[#AE422B]/12 border border-[#AE422B]/35 text-[11px] font-medium text-[#872E1B] dark:text-[#F29C89]">
           {apiError}
         </div>
-      )}
+      ) : null}
 
       {/* Semester Pause Toggle + Start/End Dates */}
       <div className="grid grid-cols-1 md:grid-cols-3 gap-3 glass-liquid-inset rounded-2xl p-3.5">

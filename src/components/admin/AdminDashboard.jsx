@@ -564,7 +564,12 @@ service cloud.firestore {
       } catch {
         json = null;
       }
+      const isPreviewHtml = !json && /^\s*<!doctype|^\s*<html/i.test(rawText);
       if (!resp.ok || !json?.ok) {
+        if (isPreviewHtml) {
+          setSubscriberError('PREVIEW_MODE');
+          return;
+        }
         const msg =
           json?.reason === 'missing_service_account'
             ? 'Server key missing'
@@ -1384,16 +1389,24 @@ service cloud.firestore {
               }`}
             >
               <div>
-                <p className="text-[11px] uppercase tracking-wider text-[#5C6152] font-semibold">
-                  Push Enabled
+                <p className="text-[11px] text-[#5C6152] font-medium">
+                  Push enabled
                 </p>
-                <p className="font-mono-num text-2xl sm:text-3xl font-semibold text-[#3F4F24] dark:text-[#9AC062] mt-1">
-                  {subscriberError ? '!' : globalMetrics.pushEnabledCount}
+                <p className="tabular-nums text-2xl sm:text-3xl font-semibold text-[#3F4F24] dark:text-[#9AC062] mt-1">
+                  {subscriberError === 'PREVIEW_MODE'
+                    ? '—'
+                    : subscriberError
+                    ? '!'
+                    : globalMetrics.pushEnabledCount}
                 </p>
-                {subscriberError ? (
+                {subscriberError === 'PREVIEW_MODE' ? (
+                  <p className="text-[10px] font-medium text-[#5C6152] dark:text-[#A5AE98] mt-0.5 truncate max-w-[140px]">
+                    Preview mode · API inactive
+                  </p>
+                ) : subscriberError ? (
                   <p
                     title={subscriberError}
-                    className="text-[10px] font-semibold text-[#AE422B] mt-0.5 truncate max-w-[118px]"
+                    className="text-[10px] font-medium text-[#AE422B] dark:text-[#F0806E] mt-0.5 truncate max-w-[140px]"
                   >
                     {subscriberError}
                   </p>

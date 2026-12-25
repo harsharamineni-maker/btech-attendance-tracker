@@ -7,6 +7,7 @@ import {
   formatPrettyDate,
   getNowIstParts,
 } from '../../utils/dateUtils';
+import { stripTrailingTypeSuffix } from '../../utils/formatters';
 import { getLiveClassBeacon } from '../../utils/scheduleEngine';
 
 const TONE_STYLES = {
@@ -151,8 +152,8 @@ export default function LiveClassBeacon({
 
           {activeItem ? (
             <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs">
-              <span className="font-semibold text-[#161A11] dark:text-[#F2ECE0] truncate max-w-[230px] sm:max-w-none">
-                {activeItem.subject.name}
+              <span className="font-medium text-[#161A11] dark:text-[#F2ECE0] truncate max-w-[230px] sm:max-w-none">
+                {stripTrailingTypeSuffix(activeItem.subject.name)}
               </span>
               <span className="font-mono-num text-[11px] text-[#4A5042] dark:text-[#A5AE98] whitespace-nowrap">
                 {activeItem.timeLabel}

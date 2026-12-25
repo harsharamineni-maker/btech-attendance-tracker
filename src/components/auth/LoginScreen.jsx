@@ -3,6 +3,7 @@ import { motion, AnimatePresence } from 'framer-motion';
 import {
   Loader2,
   AlertCircle,
+  ArrowDown,
   Sparkles,
   Heart,
   X,
@@ -13,7 +14,9 @@ import {
   WifiOff,
 } from 'lucide-react';
 import AntigravityDotsCanvas from '../three/AntigravityDotsCanvas';
+import AttendanceOrbCanvas from '../three/AttendanceOrbCanvas';
 import FooterBadge from '../ui/FooterBadge';
+import BunklyMark from '../ui/BunklyMark';
 import ModalPortal from '../ui/ModalPortal';
 import { useTheme } from '../../context/ThemeContext';
 import { useOnlineStatus } from '../../hooks/useOnlineStatus';
@@ -176,6 +179,7 @@ export default function LoginScreen({ onLocalPreview, externalError = '' }) {
 
   const [previewKey, setPreviewKey] = useState('idle');
   const [previewBurstKey, setPreviewBurstKey] = useState(0);
+  const [demoLabAction, setDemoLabAction] = useState('attend'); // 'attend' | 'skip'
 
   useEffect(() => {
     PRELOAD_LOGIN_STICKERS.forEach((src) => {
@@ -285,18 +289,14 @@ export default function LoginScreen({ onLocalPreview, externalError = '' }) {
       {/* Minimal Top Bar */}
       <header className="relative z-10 w-full max-w-6xl mx-auto px-5 sm:px-8 pt-5 sm:pt-7 pb-2 flex items-center justify-between">
         <div className="flex items-center gap-2.5">
-          <img
-            src="/brand-mark.png"
-            alt="Bunkly"
-            className="w-7 h-7 sm:w-8 sm:h-8 rounded-xl object-contain shrink-0 select-none"
-          />
+          <BunklyMark className="w-7 h-7 sm:w-8 sm:h-8" />
           <span className="font-display font-medium text-lg sm:text-xl tracking-[-0.025em] text-[#1C2214]">
             Bunkly
           </span>
           {!isOnline && (
             <span
               title="Offline"
-              className="w-2 h-2 rounded-full bg-[#E2A84B] animate-pulse shrink-0"
+              className="w-2 h-2 rounded-full bg-[#E2A84B] shrink-0"
             />
           )}
         </div>
@@ -312,140 +312,281 @@ export default function LoginScreen({ onLocalPreview, externalError = '' }) {
         </button>
       </header>
 
-      {/* Spacious Editorial Liquid Glass Hero (4 clean focal elements) */}
-      <main className="relative z-10 flex-1 flex flex-col items-center justify-center px-5 sm:px-8 py-6 sm:py-10">
-        {/* Soft Radial Warm-Beige / Dark-Moss Vignette Fade so background dashes stay subtle behind text */}
-        <div
-          aria-hidden="true"
-          className={`pointer-events-none absolute inset-x-0 top-1/2 -translate-y-1/2 mx-auto w-[min(780px,96vw)] h-[460px] rounded-full ${
-            isDark
-              ? 'bg-[radial-gradient(ellipse_at_center,rgba(18,21,15,0.88)_0%,rgba(18,21,15,0.58)_52%,transparent_80%)]'
-              : 'bg-[radial-gradient(ellipse_at_center,rgba(242,237,228,0.92)_0%,rgba(242,237,228,0.68)_52%,transparent_80%)]'
-          }`}
-        />
-
-        <motion.div
-          initial={{ opacity: 0, y: 12 }}
+      {/* Flagship Studio Split Hero + 3-Card Bento Showcase */}
+      <main className="relative z-10 flex-1 w-full max-w-6xl mx-auto px-5 sm:px-8 pt-6 pb-10 sm:py-10 space-y-12 sm:space-y-16">
+        <motion.section
+          initial={{ opacity: 0, y: 14 }}
           animate={{ opacity: 1, y: 0 }}
-          transition={{ duration: 0.36, ease: 'easeOut' }}
-          className="relative z-10 w-full max-w-3xl mx-auto flex flex-col items-center text-center"
+          transition={{ duration: 0.34, ease: [0.22, 1, 0.36, 1] }}
+          className="grid grid-cols-1 lg:grid-cols-12 gap-8 lg:gap-10 items-center"
         >
-          {/* 1. Streamlined Mascot Greeter beside Slim Single-Pill Speech Bubble */}
-          <div className="flex flex-col sm:flex-row items-center justify-center gap-3 sm:gap-3.5 max-w-xl mx-auto">
+          {/* Left (6 cols): Editorial Headline, Value Prop & CTAs */}
+          <div className="lg:col-span-6 space-y-6 text-left">
+            <p className="inline-flex items-center gap-2 px-3 py-1 rounded-full text-xs font-medium text-[#3F4F24] dark:text-[#A8D16D] bg-white/85 dark:bg-[#131811]/90 border border-[#14190E]/[0.08] dark:border-white/[0.10]">
+              <BunklyMark className="w-4 h-4" />
+              <span>VNIT Nagpur · Subject-Wise Attendance</span>
+            </p>
+
+            <div className="space-y-4">
+              <h1 className="font-display font-normal text-[#14190E] dark:text-[#FAF7F0] tracking-[-0.035em] leading-[0.98] text-5xl sm:text-6xl lg:text-[4.25rem]">
+                Guard every subject’s{' '}
+                <span className="italic text-[#3F5A22] dark:text-[#A8D16D]">75%.</span>
+              </h1>
+              <p className="max-w-lg text-sm sm:text-base text-[#434A3C] dark:text-[#B5BEB0] leading-relaxed">
+                Know in two seconds whether you can safely skip today’s lab—tracked per course, never blurred by a fake overall average.
+              </p>
+            </div>
+
+            <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-3 pt-1">
+              <motion.button
+                type="button"
+                whileTap={isOnline ? { scale: 0.98 } : undefined}
+                disabled={signingIn || !isOnline}
+                onClick={handleGoogleSignIn}
+                className="glass-jewel-olive min-h-[50px] inline-flex items-center justify-center gap-3 px-7 py-3 rounded-full font-medium text-sm disabled:opacity-60 disabled:cursor-not-allowed cursor-pointer"
+              >
+                {signingIn ? (
+                  <Loader2 className="w-4 h-4 animate-spin" aria-hidden="true" />
+                ) : (
+                  <GoogleGlyph />
+                )}
+                <span>{signingIn ? 'Signing in with Google…' : 'Continue with Google'}</span>
+              </motion.button>
+
+              <a
+                href="#features"
+                className="glass-liquid-pill min-h-[50px] inline-flex items-center justify-center gap-2 px-6 py-3 rounded-full text-sm font-medium text-[#14190E] dark:text-[#FAF7F0]"
+              >
+                <span>Explore Features</span>
+                <ArrowDown className="w-3.5 h-3.5 text-[#5C6152] dark:text-[#A5AE98]" aria-hidden="true" />
+              </a>
+            </div>
+
+            {!isFirebaseConfigured && onLocalPreview && (
+              <div>
+                <button
+                  type="button"
+                  onClick={onLocalPreview}
+                  className="text-xs font-medium text-[#3F4F24] underline underline-offset-4 hover:text-[#1C2214] cursor-pointer"
+                >
+                  Continue in Offline Local Mode
+                </button>
+              </div>
+            )}
+
+            {!isOnline && (
+              <p className="inline-flex items-center gap-1.5 text-xs font-medium text-[#8E5B12] dark:text-[#E2A84B]">
+                <WifiOff className="w-3.5 h-3.5" aria-hidden="true" />
+                <span>Offline — reconnect to internet to sign in with Google.</span>
+              </p>
+            )}
+
+            {visibleError && (
+              <div
+                role="alert"
+                className="max-w-md p-3.5 rounded-2xl bg-[#AE422B]/12 border border-[#AE422B]/35 flex items-start gap-2.5 text-xs text-[#872E1B] dark:text-[#F8B4A6]"
+              >
+                <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" aria-hidden="true" />
+                <span className="break-words">{visibleError}</span>
+              </div>
+            )}
+
+            <p className="text-xs font-medium text-[#4A5042] dark:text-[#9CA690] tabular-nums pt-1">
+              2-tap VNIT packs · Live What-If math · Offline PWA · Free
+            </p>
+          </div>
+
+          {/* Right (6 cols): Interactive "Live Bunkly Preview" Obsidian Studio Stage */}
+          <div className="lg:col-span-6">
+            {(() => {
+              const isSafe = demoLabAction === 'attend';
+              const demoPct = isSafe ? 81.8 : 72.7;
+              const demoStatus = isSafe ? 'safe' : 'danger';
+              const demoSatellites = [
+                { id: 'd1', code: 'CSLA102', name: 'Data Structures', type: 'Lecture', status: 'safe', percentage: 86.4 },
+                { id: 'd2', code: 'ECLA101', name: 'Electronics Lab', type: 'Lab', weight: 2, status: demoStatus, percentage: demoPct },
+                { id: 'd3', code: 'MALA102', name: 'Linear Algebra', type: 'Tutorial', status: 'safe', percentage: 80.0 },
+                { id: 'd4', code: 'PHLA101', name: 'Physics', type: 'Lecture', status: 'borderline', percentage: 75.5 },
+              ];
+              return (
+                <div className="hero-obsidian-stage rounded-[28px] p-4 sm:p-6 space-y-4">
+                  <div className="flex items-center justify-between gap-2 px-1">
+                    <span className="text-[11px] font-medium text-[#A9B49D]">
+                      Live preview · Interactive 3D Astrolabe
+                    </span>
+                    <span
+                      className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-medium tabular-nums border transition-colors duration-200 ${
+                        isSafe
+                          ? 'bg-[#A8D16D]/15 text-[#C8E89A] border-[#A8D16D]/30'
+                          : 'bg-[#E57A6E]/15 text-[#F6B2AA] border-[#E57A6E]/30'
+                      }`}
+                    >
+                      <span
+                        className={`w-1.5 h-1.5 rounded-full ${isSafe ? 'bg-[#A8D16D]' : 'bg-[#E57A6E]'}`}
+                        aria-hidden="true"
+                      />
+                      {isSafe ? 'Eligible · Safe buffer' : 'At risk · Below 75%'}
+                    </span>
+                  </div>
+
+                  <AttendanceOrbCanvas
+                    percentage={demoPct}
+                    status={demoStatus}
+                    targetPercentage={75}
+                    hudTopLabel="ECLA101 · Lab 2h"
+                    hudMainValue={`${demoPct.toFixed(1)}%`}
+                    hudSubline={isSafe ? 'Safe · +1 skip buffer' : 'Need next 2 classes'}
+                    satellites={demoSatellites}
+                    hasDangerSubject={!isSafe}
+                    heightClass="h-[250px] sm:h-[290px]"
+                  />
+
+                  <div className="rounded-2xl bg-white/[0.06] border border-white/[0.10] p-3 space-y-2">
+                    <p className="text-[11px] text-[#A9B49D] font-medium">
+                      Simulate next class:
+                    </p>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                      <button
+                        type="button"
+                        onClick={() => setDemoLabAction('attend')}
+                        className={`min-h-[40px] px-3 py-2 rounded-xl text-xs font-medium tabular-nums transition-[background-color,border-color,color,transform] active:scale-[0.98] cursor-pointer border ${
+                          isSafe
+                            ? 'bg-[#475929] border-[#A8D16D]/45 text-[#FAF7F0]'
+                            : 'bg-white/[0.05] border-white/[0.10] text-[#D7E0CC] hover:bg-white/[0.10]'
+                        }`}
+                      >
+                        Attend Lab → 81.8% Safe
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setDemoLabAction('skip')}
+                        className={`min-h-[40px] px-3 py-2 rounded-xl text-xs font-medium tabular-nums transition-[background-color,border-color,color,transform] active:scale-[0.98] cursor-pointer border ${
+                          !isSafe
+                            ? 'bg-[#9E3A24] border-[#F09A8C]/45 text-[#FAF7F0]'
+                            : 'bg-white/[0.05] border-white/[0.10] text-[#D7E0CC] hover:bg-white/[0.10]'
+                        }`}
+                      >
+                        Skip Lab → 72.7% At Risk
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              );
+            })()}
+          </div>
+        </motion.section>
+
+        {/* Sculptural 3-Card Bento Showcase */}
+        <section id="features" aria-label="Key features" className="scroll-mt-24 space-y-4">
+          <div className="flex flex-wrap items-end justify-between gap-2">
+            <div>
+              <h2 className="font-display text-2xl sm:text-3xl font-normal tracking-[-0.025em] text-[#14190E] dark:text-[#FAF7F0]">
+                Built for strict subject-wise math.
+              </h2>
+            </div>
             <button
               type="button"
-              onClick={handleCycleGreeter}
-              aria-label="Tap companion mascot for a playful greeting"
-              className="relative shrink-0 w-16 h-16 sm:w-20 sm:h-20 flex items-center justify-center cursor-pointer focus:outline-none active:scale-95 transition-transform"
-            >
-              <MiniHeartBurst burstKey={greeterBurstKey} />
-              <div
-                key={`login_mascot_${activeGreeter.mascot}`}
-                className="tour-mascot-pop relative flex items-center justify-center"
-              >
-                <img
-                  src={activeGreeter.mascot}
-                  alt="Bunkly anime companion"
-                  className="tour-mascot-float w-16 h-16 sm:w-20 sm:h-20 object-contain select-none"
-                  style={{
-                    filter:
-                      'drop-shadow(0 2px 0 rgba(255,253,248,0.96)) drop-shadow(0 8px 16px rgba(28,34,20,0.14))',
-                  }}
-                />
-              </div>
-            </button>
-
-            <div className="glass-liquid-chrome rounded-full sm:rounded-[22px] px-4 py-2.5 sm:px-5 sm:py-3 text-center sm:text-left max-w-md">
-              <AnimatePresence mode="wait" initial={false}>
-                <motion.p
-                  key={`greeter_line_${greeterIdx}`}
-                  initial={{ opacity: 0, y: 4 }}
-                  animate={{ opacity: 1, y: 0 }}
-                  exit={{ opacity: 0, y: -3 }}
-                  transition={{ duration: 0.18, ease: 'easeOut' }}
-                  className="text-xs sm:text-[13px] font-medium text-[#1C2214] leading-snug"
-                >
-                  {activeGreeter.line}
-                </motion.p>
-              </AnimatePresence>
-            </div>
-          </div>
-
-          {/* 2. Clean Editorial Headline + Scannable Subtext */}
-          <h1 className="font-display font-normal text-[#1C2214] tracking-[-0.028em] leading-[1.05] mt-6 mb-3 mx-auto max-w-2xl text-[2.2rem] sm:text-5xl lg:text-[3.85rem]">
-            Guard Every Subject&apos;s 75%.
-          </h1>
-
-          <p className="max-w-lg mx-auto text-sm sm:text-base text-[#1C2214]/75 leading-relaxed">
-            Drop your timetable once, preview safe bunks, and stay on track with a companion who actually notices.
-          </p>
-
-          {/* 3. Two Clean Pill CTAs */}
-          <div className="mt-7 flex flex-col sm:flex-row items-center justify-center gap-3 w-full max-w-sm sm:max-w-none mx-auto">
-            <motion.button
-              type="button"
-              whileHover={isOnline ? { scale: 1.02 } : undefined}
-              whileTap={isOnline ? { scale: 0.98 } : undefined}
-              disabled={signingIn || !isOnline}
-              onClick={handleGoogleSignIn}
-              className="glass-jewel-olive w-full sm:w-auto min-h-[50px] inline-flex items-center justify-center gap-3 px-7 py-3 rounded-full font-semibold text-sm transition-all disabled:opacity-60 disabled:cursor-not-allowed cursor-pointer"
-            >
-              {signingIn ? <Loader2 className="w-4 h-4 animate-spin" /> : <GoogleGlyph />}
-              <span>{signingIn ? 'Signing in with Google…' : 'Continue with Google'}</span>
-            </motion.button>
-
-            <motion.button
-              type="button"
-              whileHover={{ scale: 1.02 }}
-              whileTap={{ scale: 0.98 }}
               onClick={() => setShowFeatures(true)}
-              className="glass-liquid-chrome w-full sm:w-auto min-h-[50px] inline-flex items-center justify-center gap-2 px-7 py-3 rounded-full text-sm font-semibold text-[#1C2214] cursor-pointer"
+              className="text-xs font-medium text-[#3F4F24] dark:text-[#A8D16D] hover:underline underline-offset-4 cursor-pointer"
             >
-              <Sparkles className="w-4 h-4 text-[#B5741A]" />
-              <span>See Features</span>
-            </motion.button>
+              See all features →
+            </button>
           </div>
 
-          {!isFirebaseConfigured && onLocalPreview && (
-            <div className="mt-4">
-              <button
-                type="button"
-                onClick={onLocalPreview}
-                className="text-xs font-medium text-[#3F4F24] underline underline-offset-4 hover:text-[#1C2214] cursor-pointer"
-              >
-                Continue in Offline Local Mode
-              </button>
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+            {/* Bento Card 1: Strict Subject-Wise Math */}
+            <div className="glass-liquid-card bunkly-card-glow rounded-[22px] p-5 space-y-4">
+              <div className="rounded-xl bg-[#F4F0E8] dark:bg-white/[0.05] border border-[#14190E]/[0.06] dark:border-white/[0.08] p-3.5 space-y-2.5">
+                <div className="flex items-center justify-between text-xs">
+                  <span className="font-mono-num font-medium text-[#14190E] dark:text-[#FAF7F0]">CSLA102 · Lec</span>
+                  <span className="tabular-nums font-semibold text-[#3F5A22] dark:text-[#A8D16D]">82.4%</span>
+                </div>
+                <div className="h-1.5 rounded-full bg-black/[0.08] dark:bg-white/[0.10] overflow-hidden">
+                  <div className="h-full w-[82.4%] rounded-full bg-[#3F4F24] dark:bg-[#8FB359]" />
+                </div>
+                <div className="flex items-center justify-between text-xs pt-1">
+                  <span className="font-mono-num font-medium text-[#14190E] dark:text-[#FAF7F0]">ECLA101 · Lab 2h</span>
+                  <span className="tabular-nums font-semibold text-[#AE422B] dark:text-[#E57A6E]">71.4%</span>
+                </div>
+                <div className="h-1.5 rounded-full bg-black/[0.08] dark:bg-white/[0.10] overflow-hidden">
+                  <div className="h-full w-[71.4%] rounded-full bg-[#AE422B] dark:bg-[#E57A6E]" />
+                </div>
+                <p className="text-[11px] font-medium text-[#8E5B12] dark:text-[#E2A84B]">
+                  1 lab = 2 lectures
+                </p>
+              </div>
+              <div className="space-y-1">
+                <h3 className="font-display text-lg font-medium text-[#14190E] dark:text-[#FAF7F0]">
+                  Zero fake averages
+                </h3>
+                <p className="text-xs text-[#4A5042] dark:text-[#A5AE98] leading-relaxed">
+                  Every lecture, tutorial, and 2×-weight lab tracks its own independent 75% bar.
+                </p>
+              </div>
             </div>
-          )}
 
-          {!isOnline && (
-            <p className="mt-3 inline-flex items-center justify-center gap-1.5 text-xs font-medium text-[#8E5B12]">
-              <WifiOff className="w-3.5 h-3.5" />
-              <span>Offline — reconnect to internet to sign in with Google.</span>
-            </p>
-          )}
-
-          {visibleError && (
-            <div
-              role="alert"
-              className="mt-5 max-w-md mx-auto p-3.5 rounded-2xl bg-[#AE422B]/12 border border-[#AE422B]/35 flex items-start gap-2.5 text-xs text-[#872E1B] text-left"
-            >
-              <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
-              <span className="break-words">{visibleError}</span>
+            {/* Bento Card 2: Instant What-If Simulator */}
+            <div className="glass-liquid-card bunkly-card-glow rounded-[22px] p-5 space-y-4">
+              <div className="rounded-xl bg-[#F4F0E8] dark:bg-white/[0.05] border border-[#14190E]/[0.06] dark:border-white/[0.08] p-3.5 space-y-3">
+                <div className="flex items-center justify-between text-xs">
+                  <span className="text-[#4A5042] dark:text-[#A5AE98]">Projected buffer</span>
+                  <span className="px-2 py-0.5 rounded-full bg-[#3F4F24]/12 dark:bg-[#A8D16D]/18 text-[#2E3B18] dark:text-[#C8E89A] text-[11px] font-medium tabular-nums">
+                    +2 safe skips
+                  </span>
+                </div>
+                <div className="relative h-2 rounded-full bg-black/[0.08] dark:bg-white/[0.10]">
+                  <div className="h-full w-[78%] rounded-full bg-[#3F4F24] dark:bg-[#8FB359]" />
+                  <span className="absolute top-1/2 left-[78%] -translate-x-1/2 -translate-y-1/2 w-4 h-4 rounded-full bg-white dark:bg-[#131811] border-2 border-[#3F4F24] dark:border-[#A8D16D] shadow-sm" />
+                </div>
+                <div className="flex items-center justify-between text-[11px] tabular-nums text-[#5C6152] dark:text-[#A5AE98]">
+                  <span>Fri off preview</span>
+                  <span>83.3% → 77.8%</span>
+                </div>
+              </div>
+              <div className="space-y-1">
+                <h3 className="font-display text-lg font-medium text-[#14190E] dark:text-[#FAF7F0]">
+                  Instant What-If math
+                </h3>
+                <p className="text-xs text-[#4A5042] dark:text-[#A5AE98] leading-relaxed">
+                  Preview skipping tomorrow, Friday, or a 3-day trip before touching your real logs.
+                </p>
+              </div>
             </div>
-          )}
 
-          {/* 4. Subtle Single-Line Summary */}
-          <p className="mt-6 text-[11px] text-[#1C2214]/55 dark:text-[#A5AE98]">
-            1-min guided tour · 2 Companions · Classroom Quiet Mode · Cloud synced via Google
-          </p>
-        </motion.div>
+            {/* Bento Card 3: Official VNIT Packs & Offline Sync */}
+            <div className="glass-liquid-card bunkly-card-glow rounded-[22px] p-5 space-y-4">
+              <div className="rounded-xl bg-[#F4F0E8] dark:bg-white/[0.05] border border-[#14190E]/[0.06] dark:border-white/[0.08] p-3.5 space-y-3">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="px-2.5 py-1 rounded-full bg-white dark:bg-[#1E251A] border border-black/[0.08] dark:border-white/[0.12] text-[11px] font-medium text-[#14190E] dark:text-[#FAF7F0] tabular-nums">
+                    CSE · R1 · Batch 1 · v2
+                  </span>
+                  <span className="inline-flex items-center gap-1 text-[11px] font-medium text-[#3F5A22] dark:text-[#A8D16D]">
+                    <span className="w-1.5 h-1.5 rounded-full bg-emerald-600 dark:bg-[#A8D16D]" aria-hidden="true" />
+                    Synced
+                  </span>
+                </div>
+                <div className="flex items-center gap-1.5 text-[11px] text-[#5C6152] dark:text-[#A5AE98]">
+                  <span className="px-2 py-0.5 rounded-md bg-black/[0.045] dark:bg-white/[0.07]">Working Saturdays</span>
+                  <span className="px-2 py-0.5 rounded-md bg-black/[0.045] dark:bg-white/[0.07]">Offline PWA</span>
+                </div>
+              </div>
+              <div className="space-y-1">
+                <h3 className="font-display text-lg font-medium text-[#14190E] dark:text-[#FAF7F0]">
+                  Official packs &amp; offline
+                </h3>
+                <p className="text-xs text-[#4A5042] dark:text-[#A5AE98] leading-relaxed">
+                  Load your VNIT schedule in two taps and log classes seamlessly even in zero-signal halls.
+                </p>
+              </div>
+            </div>
+          </div>
+        </section>
       </main>
 
       {/* Bottom Footnote + "By 061" Footer */}
       <div className="relative z-10 flex flex-col items-center">
-        <p className="text-[10px] text-[#4A5042]/65 text-center px-5 mb-1">
-          Attendance data is synced via Google; course analytics are accessible to your administrator.
+        <p className="text-[11px] text-[#4A5042]/75 dark:text-[#A5AE98]/75 text-center px-5 mb-1">
+          Synced privately with Google · Built for VNIT students
         </p>
         <FooterBadge className="pt-1 pb-[max(1.25rem,env(safe-area-inset-bottom))]" />
       </div>

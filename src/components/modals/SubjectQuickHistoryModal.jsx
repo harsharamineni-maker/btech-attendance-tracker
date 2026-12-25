@@ -5,6 +5,7 @@ import ModalPortal from '../ui/ModalPortal';
 import ComponentTypeBadge from '../ui/ComponentTypeBadge';
 import { STATUS_COLORS, projectRecoveryDate } from '../../utils/attendanceMath';
 import { formatPrettyDate, getTodayIst } from '../../utils/dateUtils';
+import { stripTrailingTypeSuffix } from '../../utils/formatters';
 import { getMergedTimeRange, getSlotSpanCount } from '../../utils/scheduleEngine';
 
 const STATUS_OPTIONS = [
@@ -137,7 +138,7 @@ export default function SubjectQuickHistoryModal({
                 )}
               </div>
               <h3 className="font-display text-lg font-medium text-[#161A11] dark:text-[#F2ECE0] leading-snug">
-                {subject.name}
+                {stripTrailingTypeSuffix(subject.name)}
               </h3>
               <div className="flex flex-wrap items-center gap-2 text-xs tabular-nums">
                 <span className="font-semibold" style={{ color: statusMeta.hex }}>

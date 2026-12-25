@@ -5,6 +5,7 @@ import TiltCard from '../ui/TiltCard';
 import ComponentTypeBadge from '../ui/ComponentTypeBadge';
 import { STATUS_COLORS } from '../../utils/attendanceMath';
 import { formatPrettyDate } from '../../utils/dateUtils';
+import { stripTrailingTypeSuffix } from '../../utils/formatters';
 import { useMascot } from '../../context/MascotContext';
 
 function SubjectCard({
@@ -38,6 +39,13 @@ function SubjectCard({
   const handleQuickAction = (e, status) => {
     e?.stopPropagation?.();
     if (!isPreSemester) {
+      if (typeof navigator !== 'undefined' && navigator.vibrate) {
+        try {
+          navigator.vibrate(6);
+        } catch {
+          // ignore
+        }
+      }
       setFlashStatus(status);
       setTimeout(() => setFlashStatus(null), 500);
     }
@@ -73,8 +81,14 @@ function SubjectCard({
   return (
     <TiltCard
       data-tour={isFirstCard ? 'subject-ledger-card' : undefined}
-      className={`rounded-[20px] p-4 sm:p-5 flex flex-col justify-between gap-3 sm:gap-3.5 ${
-        isInspected ? 'ring-2 ring-[#3F4F24]/50 dark:ring-[#8FB359]/55' : ''
+      className={`rounded-[20px] p-4 sm:p-5 flex flex-col justify-between gap-3 sm:gap-3.5 transition-[border-color,box-shadow,background-color] duration-200 ${
+        isInspected
+          ? 'ring-2 ring-[#3F4F24]/50 dark:ring-[#8FB359]/55'
+          : flashStatus === 'present'
+          ? 'ring-1 ring-[#3F4F24]/45 dark:ring-[#8FB359]/50 shadow-[0_0_24px_-8px_rgba(63,79,36,0.32)]'
+          : flashStatus === 'absent'
+          ? 'ring-1 ring-[#AE422B]/45 dark:ring-[#E57A6E]/50 shadow-[0_0_24px_-8px_rgba(174,66,43,0.30)]'
+          : ''
       }`}
     >
       {/* Header Row */}
@@ -87,8 +101,8 @@ function SubjectCard({
             <ComponentTypeBadge type={subject.type} weight={subject.weight} />
             {!isMultiHourLab && <span>· {subject.weight}h</span>}
           </div>
-          <h3 className="font-display font-medium text-base sm:text-lg text-[#161A11] leading-snug line-clamp-2">
-            {subject.name}
+          <h3 className="font-display font-medium text-base sm:text-lg text-[#161A11] leading-snug line-clamp-2 break-words">
+            {stripTrailingTypeSuffix(subject.name)}
           </h3>
         </div>
 
@@ -100,7 +114,7 @@ function SubjectCard({
               animate={{ y: 0, opacity: 1 }}
               exit={{ y: 4, opacity: 0 }}
               transition={{ duration: 0.16, ease: [0.22, 1, 0.36, 1] }}
-              className="tabular-nums text-2xl font-semibold tracking-tight"
+              className="font-display tabular-nums text-[1.75rem] leading-none font-medium tracking-[-0.025em]"
               style={{ color: statusMeta.hex }}
             >
               {pctDisplay}
@@ -112,28 +126,28 @@ function SubjectCard({
         </div>
       </div>
 
-      {/* Progress Bar with 75% Threshold Marker */}
-      <div className="space-y-1.5">
-        <div className="relative h-2.5 w-full rounded-full bg-[#E4DAC7]/65 overflow-hidden">
-          <motion.div
-            initial={{ width: 0 }}
-            animate={{ width: `${fillPct}%` }}
-            transition={{ type: 'spring', stiffness: 180, damping: 24 }}
-            className="h-full rounded-full"
-            style={{ backgroundColor: statusMeta.barColor }}
-          />
-          <div
-            className="absolute top-0 bottom-0 w-0.5 bg-[#1F2418]/45"
-            style={{ left: `${stats.targetPct}%` }}
-            title={`Target: ${stats.targetPct}%`}
-          />
-        </div>
-
-        <div className="flex items-center justify-between text-[11px] tabular-nums text-[#5C6152]">
-          <span>0%</span>
-          <span>Target {stats.targetPct}%</span>
-          <span>100%</span>
-        </div>
+      {/* Sleek h-1.5 Progress Bar with 75% Threshold Tick (no repeated 0%/75%/100% row) */}
+      <div
+        className="relative h-1.5 w-full rounded-full bg-[#161A11]/[0.08] dark:bg-white/[0.09] overflow-hidden"
+        role="progressbar"
+        aria-valuenow={Math.round(fillPct)}
+        aria-valuemin={0}
+        aria-valuemax={100}
+        aria-label={`${subject.code} attendance ${pctDisplay}, target ${stats.targetPct}%`}
+        title={`Target: ${stats.targetPct}%`}
+      >
+        <motion.div
+          initial={{ width: 0 }}
+          animate={{ width: `${fillPct}%` }}
+          transition={{ duration: 0.24, ease: [0.22, 1, 0.36, 1] }}
+          className="h-full rounded-full"
+          style={{ backgroundColor: statusMeta.barColor }}
+        />
+        <div
+          aria-hidden="true"
+          className="absolute top-0 bottom-0 w-px bg-[#1F2418]/45 dark:bg-white/45"
+          style={{ left: `${stats.targetPct}%` }}
+        />
       </div>
 
       {/* Safe Bunk / Recovery Insight */}
@@ -162,10 +176,10 @@ function SubjectCard({
         </p>
       )}
 
-      {/* Semester Forecast Strip: Remaining Till End-Sem & Total Semester Sessions (Tier 3 inset) */}
+      {/* Borderless Hairline-Top Semester Forecast Row */}
       {typeof stats.totalSemesterSessions === 'number' && stats.totalSemesterSessions > 0 && (
-        <div className="glass-liquid-inset rounded-xl px-3 py-2.5 space-y-2">
-          <div className="grid grid-cols-3 gap-2 text-center sm:text-left">
+        <div className="pt-2.5 border-t border-[#161A11]/[0.06] dark:border-white/[0.06] space-y-2">
+          <div className="grid grid-cols-3 gap-2 text-left">
             <div className="min-w-0">
               <p className="text-[11px] text-[#5C6152]">Remaining</p>
               <p className="tabular-nums text-xs font-medium text-[#3A4620] leading-tight whitespace-nowrap">
@@ -231,42 +245,47 @@ function SubjectCard({
         </p>
       )}
 
-      {/* Quick Micro Log + Inspect in 3D + History */}
-      <div className="pt-2 border-t border-[#E4DAC7]/75 flex items-center justify-between gap-1 sm:gap-2">
-        <div className="flex items-center gap-1 sm:gap-1.5 shrink-0">
+      {/* Quick Micro Log + Quiet Ghost Secondary Actions */}
+      <div className="pt-2 border-t border-[#161A11]/[0.06] dark:border-white/[0.06] flex items-center justify-between gap-1 sm:gap-2">
+        <div className="flex items-center gap-0.5 sm:gap-1 shrink-0">
           {onInspect3D ? (
-            <motion.button
-              type="button"
-              whileTap={{ scale: 0.94 }}
-              onClick={(e) => {
-                e.stopPropagation();
-                onInspect3D(subject.id);
-              }}
-              className={`min-h-[36px] sm:min-h-0 inline-flex items-center gap-1 px-2 sm:px-2.5 py-1 rounded-full text-[11px] font-semibold border transition-[transform,opacity,background-color,border-color,color] cursor-pointer whitespace-nowrap ${
-                isInspected
-                  ? 'glass-jewel-olive'
-                  : 'glass-liquid-pill text-[#3A4620] hover:border-[#4F5D2F]/60'
-              }`}
-              title="Inspect this subject in the 3D Astrolabe"
-            >
-              <Compass className="w-3.5 h-3.5 sm:w-3 sm:h-3 shrink-0" aria-hidden="true" />
-              <span className="sm:hidden">3D</span>
-              <span className="hidden sm:inline">
-                {isInspected ? 'In 3D' : '3D'}
+            <div className="bunkly-tooltip-wrap">
+              <motion.button
+                type="button"
+                whileTap={{ scale: 0.96 }}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  onInspect3D(subject.id);
+                }}
+                className={`min-h-[34px] sm:min-h-0 inline-flex items-center gap-1 px-2 py-1 rounded-full text-[11px] font-medium transition-[background-color,color,transform] cursor-pointer whitespace-nowrap ${
+                  isInspected
+                    ? 'bg-[#3F4F24]/12 dark:bg-[#8FB359]/18 text-[#2E3B18] dark:text-[#C5E395]'
+                    : 'text-[#5C6152] dark:text-[#A5AE98] hover:text-[#161A11] dark:hover:text-[#F2ECE0] hover:bg-[#161A11]/[0.05] dark:hover:bg-white/[0.07]'
+                }`}
+                aria-label={`Inspect ${subject.code} in 3D Astrolabe`}
+              >
+                <Compass className="w-3.5 h-3.5 sm:w-3 sm:h-3 shrink-0" aria-hidden="true" />
+                <span className="sm:hidden">3D</span>
+                <span className="hidden sm:inline">
+                  {isInspected ? 'In 3D' : '3D'}
+                </span>
+              </motion.button>
+              <span className="bunkly-tooltip" role="tooltip">
+                Inspect in 3D Astrolabe
               </span>
-            </motion.button>
+            </div>
           ) : null}
 
           {onOpenHistory && (
             <motion.button
               type="button"
               data-testid="subject-history-od-btn"
-              whileTap={{ scale: 0.94 }}
+              whileTap={{ scale: 0.96 }}
               onClick={(e) => {
                 e.stopPropagation();
                 onOpenHistory(subject);
               }}
-              className="glass-liquid-pill min-h-[36px] sm:min-h-0 inline-flex items-center gap-1 px-2 sm:px-2.5 py-1 rounded-full text-[11px] font-semibold text-[#3A4620] dark:text-[#D5DFCA] hover:border-[#4F5D2F]/55 cursor-pointer whitespace-nowrap"
+              className="min-h-[34px] sm:min-h-0 inline-flex items-center gap-1 px-2 py-1 rounded-full text-[11px] font-medium text-[#5C6152] dark:text-[#A5AE98] hover:text-[#161A11] dark:hover:text-[#F2ECE0] hover:bg-[#161A11]/[0.05] dark:hover:bg-white/[0.07] transition-[background-color,color,transform] cursor-pointer whitespace-nowrap"
               title="History, OD (Duty/Medical) & Cancelled logs"
               aria-label={`History for ${subject.code}`}
             >
@@ -279,13 +298,14 @@ function SubjectCard({
             <motion.button
               type="button"
               data-tour="undo-action"
-              whileTap={{ scale: 0.94 }}
+              whileTap={{ scale: 0.96 }}
               onClick={(e) => {
                 e.stopPropagation();
                 onUndoLast(subject);
               }}
-              className="glass-liquid-pill min-h-[36px] sm:min-h-0 inline-flex items-center gap-1 px-2 py-1 rounded-full text-[11px] font-semibold text-[#434A3C] hover:text-[#14190E] cursor-pointer"
+              className="min-h-[34px] sm:min-h-0 inline-flex items-center gap-1 px-2 py-1 rounded-full text-[11px] font-medium text-[#5C6152] dark:text-[#A5AE98] hover:text-[#161A11] dark:hover:text-[#F2ECE0] hover:bg-[#161A11]/[0.05] dark:hover:bg-white/[0.07] transition-[background-color,color,transform] cursor-pointer"
               title="Undo latest attendance log for this course"
+              aria-label={`Undo latest log for ${subject.code}`}
             >
               <RotateCcw className="w-3.5 h-3.5 sm:w-3 sm:h-3" aria-hidden="true" />
               <span className="hidden sm:inline">Undo</span>

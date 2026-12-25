@@ -342,7 +342,7 @@ export default function MascotCompanion() {
 
   return createPortal(
     <div
-      className={`fixed inset-0 z-[75] pointer-events-none transition-all duration-300 ${
+      className={`fixed inset-0 z-[75] pointer-events-none transition-[opacity,transform] duration-200 ${
         isVisible ? 'opacity-100 scale-100' : 'opacity-0 scale-95'
       }`}
       aria-hidden={!isVisible}
@@ -950,9 +950,9 @@ export default function MascotCompanion() {
         )}
       </AnimatePresence>
 
-      {/* 2. Non-Blocking Live Event Reaction / Auto-Banter Bubble */}
+      {/* 2. Only show floating reaction bubble when explicitly user-triggered (never unsolicited over Dashboard cards) */}
       <AnimatePresence>
-        {isVisible && !hubOpen && activeBubble && (
+        {isVisible && !hubOpen && activeBubble && activeBubble.userTriggered && (
           <motion.div
             key={activeBubble.id}
             role="status"
@@ -1173,18 +1173,18 @@ export default function MascotCompanion() {
           }}
         />
 
-        {/* Dynamic Status Dot: Pink Heart for Secret Ready, Ochre Dot for Sulking/Notice */}
+        {/* Dynamic Status Dot: Pink Heart for Secret Ready, Ochre Dot for Sulking/Notice (calm, non-distracting) */}
         {secretReadyToClaim ? (
           <span
             aria-hidden="true"
-            className="absolute -top-0.5 -right-0.5 w-4 h-4 rounded-full bg-[#E2708B] ring-2 ring-[#FCF9F2] flex items-center justify-center animate-bounce"
+            className="absolute -top-0.5 -right-0.5 w-4 h-4 rounded-full bg-[#E2708B] ring-2 ring-[#FCF9F2] flex items-center justify-center"
           >
             <Heart className="w-2.5 h-2.5 text-white fill-white" />
           </span>
-        ) : unreadAlertDot ? (
+        ) : unreadAlertDot || (!hubOpen && activeBubble) ? (
           <span
             aria-hidden="true"
-            className="absolute top-0.5 right-0.5 w-3 h-3 rounded-full bg-[#B5741A] ring-2 ring-[#FCF9F2] animate-pulse"
+            className="absolute top-0.5 right-0.5 w-2.5 h-2.5 rounded-full bg-[#B5741A] ring-2 ring-[#FCF9F2]"
           />
         ) : null}
       </button>

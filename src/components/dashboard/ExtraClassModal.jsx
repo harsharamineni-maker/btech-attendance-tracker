@@ -72,30 +72,34 @@ export default function ExtraClassModal({
         <div className="md:hidden flex justify-center pt-2.5 pb-0.5 shrink-0">
           <span className="w-10 h-1 rounded-full bg-[#161A11]/15" />
         </div>
-        <div className="px-5 sm:px-6 pt-3 md:pt-5 pb-3.5 border-b border-white/60 flex items-center justify-between shrink-0">
+        <div className="modal-sticky-header px-5 sm:px-6 pt-3 md:pt-5 pb-3.5 border-b border-[#161A11]/[0.08] dark:border-white/[0.10] flex items-center justify-between shrink-0">
           <div className="flex items-center gap-2 min-w-0">
-            <PlusCircle className="w-5 h-5 text-[#3F5023] shrink-0" />
-            <h3 className="font-display text-lg sm:text-xl font-semibold text-[#171C11] truncate">
+            <PlusCircle className="w-5 h-5 text-[#3F5023] dark:text-[#9AC062] shrink-0" aria-hidden="true" />
+            <h3 className="font-display text-lg sm:text-xl font-medium text-[#171C11] dark:text-[#F2ECE0] truncate">
               Log Extra / Makeup Class
             </h3>
           </div>
           <button
             type="button"
             onClick={onClose}
-            className="glass-liquid-pill w-10 h-10 inline-flex items-center justify-center rounded-full text-[#434A3B] cursor-pointer shrink-0"
+            aria-label="Close extra class dialog"
+            className="glass-liquid-pill w-10 h-10 inline-flex items-center justify-center rounded-full text-[#434A3B] dark:text-[#D5DFCA] cursor-pointer shrink-0"
           >
-            <X className="w-4 h-4" />
+            <X className="w-4 h-4" aria-hidden="true" />
           </button>
         </div>
 
         <form onSubmit={handleSubmit} className="flex flex-col flex-1 min-h-0">
-          <div className="p-5 sm:p-6 overflow-y-auto space-y-4 flex-1">
+          <div className="modal-scroll-body p-5 sm:p-6 overflow-y-auto space-y-4 flex-1">
           <div>
-            <label className="block text-xs font-semibold text-[#3A4620] mb-1">Course</label>
+            <label htmlFor="extra-class-subject" className="block text-xs font-medium text-[#3A4620] dark:text-[#D5DFCA] mb-1">
+              Course
+            </label>
             <select
+              id="extra-class-subject"
               value={subjectId}
               onChange={(e) => handleSubjectChange(e.target.value)}
-              className="w-full px-3.5 py-2.5 rounded-xl bg-[#F4EFE6]/80 border border-[#E4DAC7] focus:outline-none focus:border-[#4F5D2F] text-sm"
+              className="w-full px-3.5 py-2.5 rounded-xl bg-[#F4EFE6]/80 dark:bg-[#1C2217] border border-[#E4DAC7] dark:border-white/[0.12] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#3F4F24]/40 dark:focus-visible:ring-[#8FB359]/50 text-sm"
             >
               {subjects.map((sub) => (
                 <option key={sub.id} value={sub.id}>
@@ -107,30 +111,32 @@ export default function ExtraClassModal({
 
           <div className="grid grid-cols-2 gap-3">
             <div>
-              <label className="block text-xs font-semibold text-[#3A4620] mb-1">
+              <label htmlFor="extra-class-date" className="block text-xs font-medium text-[#3A4620] dark:text-[#D5DFCA] mb-1">
                 Date{' '}
                 {isFutureDate && (
-                  <span className="text-[10px] font-medium text-[#4F5D2F]">(Upcoming)</span>
+                  <span className="text-[10px] font-medium text-[#4F5D2F] dark:text-[#9AC062]">(Upcoming)</span>
                 )}
               </label>
               <input
+                id="extra-class-date"
                 type="date"
                 value={date}
                 onChange={(e) => handleDateChange(e.target.value)}
-                className="w-full px-3 py-2.5 rounded-xl bg-[#F4EFE6]/80 border border-[#E4DAC7] focus:outline-none focus:border-[#4F5D2F] text-sm font-mono-num"
+                className="w-full px-3 py-2.5 rounded-xl bg-[#F4EFE6]/80 dark:bg-[#1C2217] border border-[#E4DAC7] dark:border-white/[0.12] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#3F4F24]/40 dark:focus-visible:ring-[#8FB359]/50 text-sm tabular-nums"
               />
             </div>
             <div>
-              <label className="block text-xs font-semibold text-[#3A4620] mb-1">
+              <label htmlFor="extra-class-weight" className="block text-xs font-medium text-[#3A4620] dark:text-[#D5DFCA] mb-1">
                 Weight (Hours)
               </label>
               <input
+                id="extra-class-weight"
                 type="number"
                 min={1}
                 max={6}
                 value={weight}
                 onChange={(e) => setWeight(Math.max(1, Number(e.target.value) || 1))}
-                className="w-full px-3 py-2.5 rounded-xl bg-[#F4EFE6]/80 border border-[#E4DAC7] focus:outline-none focus:border-[#4F5D2F] text-sm font-mono-num"
+                className="w-full px-3 py-2.5 rounded-xl bg-[#F4EFE6]/80 dark:bg-[#1C2217] border border-[#E4DAC7] dark:border-white/[0.12] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#3F4F24]/40 dark:focus-visible:ring-[#8FB359]/50 text-sm tabular-nums"
               />
             </div>
           </div>
@@ -157,7 +163,7 @@ export default function ExtraClassModal({
 
           {selectedSubject && (
             <div className="rounded-xl px-3.5 py-2.5 bg-[#4F5D2F]/8 border border-[#4F5D2F]/20 flex items-start gap-2 text-xs text-[#3A4620]">
-              <CalendarClock className="w-4 h-4 shrink-0 mt-0.5 text-[#4F5D2F]" />
+              <CalendarClock className="w-4 h-4 shrink-0 mt-0.5 text-[#4F5D2F] dark:text-[#9AC062]" aria-hidden="true" />
               <div>
                 <p className="font-medium">
                   Total semester sessions for{' '}
@@ -180,31 +186,32 @@ export default function ExtraClassModal({
           )}
 
           <div>
-            <label className="block text-xs font-semibold text-[#3A4620] mb-1">
-              Note <span className="font-normal text-[#5C6152]">(optional)</span>
+            <label htmlFor="extra-class-note" className="block text-xs font-medium text-[#3A4620] dark:text-[#D5DFCA] mb-1">
+              Note <span className="font-normal text-[#5C6152] dark:text-[#A5AE98]">(optional)</span>
             </label>
             <input
+              id="extra-class-note"
               type="text"
               placeholder="e.g., Saturday Lab Makeup"
               value={note}
               onChange={(e) => setNote(e.target.value)}
-              className="w-full px-3.5 py-2 rounded-xl bg-[#F4EFE6]/80 border border-[#E4DAC7] focus:outline-none focus:border-[#4F5D2F] text-sm"
+              className="w-full px-3.5 py-2 rounded-xl bg-[#F4EFE6]/80 dark:bg-[#1C2217] border border-[#E4DAC7] dark:border-white/[0.12] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#3F4F24]/40 dark:focus-visible:ring-[#8FB359]/50 text-sm"
             />
           </div>
 
           </div>
 
-          <div className="px-5 sm:px-6 py-3.5 pb-[max(0.875rem,env(safe-area-inset-bottom))] md:pb-3.5 border-t border-white/60 flex justify-end gap-2 shrink-0">
+          <div className="px-5 sm:px-6 py-3.5 pb-[max(0.875rem,env(safe-area-inset-bottom))] md:pb-3.5 border-t border-[#161A11]/[0.08] dark:border-white/[0.10] flex justify-end gap-2 shrink-0">
             <button
               type="button"
               onClick={onClose}
-              className="glass-liquid-pill px-4 py-2.5 sm:py-2 rounded-full text-xs font-medium text-[#434A3B] cursor-pointer"
+              className="glass-liquid-pill px-4 py-2.5 sm:py-2 rounded-full text-xs font-medium text-[#434A3B] dark:text-[#D5DFCA] cursor-pointer"
             >
               Cancel
             </button>
             <button
               type="submit"
-              className="px-5 py-2.5 sm:py-2 rounded-full text-xs font-semibold bg-gradient-to-br from-[#5B6B38] to-[#3A4620] text-[#FAF7F0] shadow-sm cursor-pointer"
+              className="glass-jewel-olive px-5 py-2.5 sm:py-2 rounded-full text-xs font-medium cursor-pointer"
             >
               Save Extra Class
             </button>

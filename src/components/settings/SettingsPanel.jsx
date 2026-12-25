@@ -1163,7 +1163,7 @@ export default function SettingsPanel({
             <p className="text-[11px] text-[#4A5042]/75 dark:text-[#A5AE98]/80 truncate">
               {getVapidPublicKey()
                 ? 'Morning · 7:45 AM · Evening · 8:30 PM IST'
-                : 'Local preview ready (set VAPID keys for cron)'}
+                : 'Daily reminder schedule'}
             </p>
             <button
               type="button"

@@ -26,6 +26,7 @@ import {
   formatPrettyDate,
   getTodayIst,
 } from '../../utils/dateUtils';
+import { stripTrailingTypeSuffix } from '../../utils/formatters';
 import {
   findUpcomingBridgeDays,
   getEffectiveDayInfo,
@@ -683,6 +684,31 @@ export default function WhatIfSimulator({
       )}
 
       {/* Top Simulator Summary & 3D Projected Subject Astrolabe */}
+      {(() => {
+        const totalSubs = state.subjects.length;
+        const baseTracked = Number(baselineSummary.trackedCount) || 0;
+        const baseSafe = Number(baselineSummary.safeCount) || 0;
+        const projTracked = Number(simulatedSummary.trackedCount) || 0;
+        const projSafe = Number(simulatedSummary.safeCount) || 0;
+        const projHudValue =
+          projTracked > 0
+            ? `${projSafe} / ${projTracked} SAFE`
+            : totalSubs > 0
+            ? `0 / ${totalSubs} LOADED`
+            : '—';
+        const baseLabel =
+          baseTracked > 0
+            ? `${baseSafe} / ${baseTracked} ≥ ${targetPct}%`
+            : totalSubs > 0
+            ? `0 / ${totalSubs} loaded`
+            : '0 courses';
+        const projLabel =
+          projTracked > 0
+            ? `${projSafe} / ${projTracked} ≥ ${targetPct}%`
+            : totalSubs > 0
+            ? `0 / ${totalSubs} loaded`
+            : '0 courses';
+        return (
       <div
         ref={summaryRef}
         data-tour="whatif-projected-summary"
@@ -694,18 +720,12 @@ export default function WhatIfSimulator({
             status={simulatedSummary.status}
             targetPercentage={targetPct}
             hudTopLabel="PROJECTED"
-            hudMainValue={
-              simulatedSummary.trackedCount > 0
-                ? `${simulatedSummary.safeCount} / ${simulatedSummary.trackedCount} SAFE`
-                : state.subjects.length > 0
-                ? `0 / ${state.subjects.length}`
-                : '—'
-            }
+            hudMainValue={projHudValue}
             hudSubline={
               simulatedCount === 0
                 ? simLowest
                   ? `Lowest: ${simLowest.subject.code} · ${simLowest.stats.percentage.toFixed(1)}%`
-                  : state.subjects.length > 0
+                  : totalSubs > 0
                   ? 'Tap classes below'
                   : 'No courses yet'
                 : `${skippedCount} skipped · ${attendedCount} attended`
@@ -715,25 +735,21 @@ export default function WhatIfSimulator({
             heightClass="h-[260px]"
           />
 
-          <div className="w-full mt-2 p-3.5 rounded-2xl bg-[#F4EFE6]/90 border border-[#E4DAC7] flex items-center justify-between text-xs">
+          <div className="w-full mt-2 p-3.5 rounded-2xl glass-liquid-inset flex items-center justify-between text-xs">
             <div>
-              <span className="text-[#5C6152] block">Current Safe Subjects</span>
-              <span className="font-mono-num text-base font-semibold text-[#1F2418]">
-                {baselineSummary.trackedCount === 0 && state.subjects.length > 0
-                  ? `0 / ${state.subjects.length} loaded`
-                  : `${baselineSummary.safeCount} / ${baselineSummary.trackedCount} ≥ ${targetPct}%`}
+              <span className="text-[#5C6152] dark:text-[#A5AE98] block">Current Safe Subjects</span>
+              <span className="tabular-nums text-base font-semibold text-[#1F2418] dark:text-[#F2ECE0]">
+                {baseLabel}
               </span>
             </div>
-            <ArrowRight className="w-4 h-4 text-[#5C6152]" />
+            <ArrowRight className="w-4 h-4 text-[#5C6152]" aria-hidden="true" />
             <div className="text-right">
-              <span className="text-[#5C6152] block">Projected Safe</span>
+              <span className="text-[#5C6152] dark:text-[#A5AE98] block">Projected Safe</span>
               <span
-                className="font-mono-num text-base font-semibold"
+                className="tabular-nums text-base font-semibold"
                 style={{ color: STATUS_COLORS[simulatedSummary.status]?.hex }}
               >
-                {simulatedSummary.trackedCount === 0 && state.subjects.length > 0
-                  ? `0 / ${state.subjects.length} loaded`
-                  : `${simulatedSummary.safeCount} / ${simulatedSummary.trackedCount} ≥ ${targetPct}%`}
+                {projLabel}
               </span>
             </div>
           </div>
@@ -743,22 +759,22 @@ export default function WhatIfSimulator({
         <div className="lg:col-span-7 editorial-card rounded-3xl p-5 sm:p-6 space-y-4">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="flex items-center gap-2">
-              <Sliders className="w-4 h-4 text-[#4F5D2F]" />
-              <h2 className="font-display text-xl font-semibold text-[#1F2418]">
-                “What-If” Subject Impact
+              <Sliders className="w-4 h-4 text-[#4F5D2F] dark:text-[#9AC062]" aria-hidden="true" />
+              <h2 className="font-display text-xl font-medium tracking-[-0.02em] text-[#1F2418] dark:text-[#F2ECE0]">
+                What-If Subject Impact
               </h2>
             </div>
             <button
               type="button"
               onClick={() => applyPreset('clear')}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-[#F4EFE6] border border-[#E4DAC7] text-xs font-medium text-[#3A4620] hover:border-[#4F5D2F] cursor-pointer"
+              className="glass-liquid-pill inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-medium text-[#3A4620] dark:text-[#D5DFCA] cursor-pointer"
             >
-              <RotateCcw className="w-3.5 h-3.5" />
+              <RotateCcw className="w-3.5 h-3.5" aria-hidden="true" />
               <span>Reset Simulation</span>
             </button>
           </div>
 
-          <p className="text-xs text-[#5C6152]">
+          <p className="text-xs text-[#5C6152] dark:text-[#A5AE98]">
             Test skipping tomorrow, Friday, or a multi-day trip to see exact per-subject {targetPct}% eligibility impact without altering real records.
           </p>
 
@@ -771,7 +787,7 @@ export default function WhatIfSimulator({
                 onClick={() => applyPreset('bridge')}
                 className="inline-flex items-center gap-1.5 px-3 py-1.5 min-h-[38px] rounded-full bg-[#FF5A26]/12 border border-[#FF5A26]/35 hover:border-[#FF5A26] text-xs font-semibold text-[#C94218] dark:text-[#FF8F6B] transition-colors cursor-pointer whitespace-nowrap shrink-0"
               >
-                <Sparkles className="w-3.5 h-3.5" />
+                <Sparkles className="w-3.5 h-3.5" aria-hidden="true" />
                 <span>{nearestBridge.shortLabel}</span>
               </button>
             )}
@@ -785,7 +801,7 @@ export default function WhatIfSimulator({
                 key={preset.id}
                 type="button"
                 onClick={() => applyPreset(preset.id)}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 min-h-[38px] rounded-full bg-[#FAF7F0] border border-[#E4DAC7] hover:border-[#4F5D2F] text-xs font-medium text-[#3A4620] transition-colors cursor-pointer whitespace-nowrap shrink-0"
+                className="glass-liquid-pill inline-flex items-center gap-1.5 px-3 py-1.5 min-h-[38px] rounded-full text-xs font-medium text-[#3A4620] dark:text-[#D5DFCA] cursor-pointer whitespace-nowrap shrink-0"
               >
                 <span>{preset.label}</span>
               </button>
@@ -793,7 +809,7 @@ export default function WhatIfSimulator({
           </div>
 
           {/* Per-subject Before vs After Cards */}
-          <div className="grid grid-cols-2 xl:grid-cols-3 gap-2 sm:gap-2.5 max-h-none sm:max-h-[420px] sm:overflow-y-auto sm:pr-1">
+          <div className="scroll-fade-bottom grid grid-cols-2 xl:grid-cols-3 gap-2 sm:gap-2.5 max-h-none sm:max-h-[420px] sm:overflow-y-auto sm:pr-1 sm:pb-6">
             {state.subjects.map((sub) => {
               const before = baselineSummary.subjectStatsMap[sub.id];
               const after = simulatedSummary.subjectStatsMap[sub.id];
@@ -827,7 +843,7 @@ export default function WhatIfSimulator({
                         <ComponentTypeBadge type={sub.type} weight={sub.weight} />
                       </div>
                       <p className="text-xs font-semibold text-[#1F2418] truncate mt-0.5">
-                        {sub.name}
+                        {stripTrailingTypeSuffix(sub.name)}
                       </p>
                     </div>
                     {statusShifted && (
@@ -880,6 +896,8 @@ export default function WhatIfSimulator({
           </div>
         </div>
       </div>
+        );
+      })()}
 
       {/* Upcoming 14-Day Schedule Selector (+ Pinned Bridge Days outside 14-day list) */}
       <section className="order-1 lg:order-2 editorial-card rounded-3xl p-4 sm:p-6 space-y-4">

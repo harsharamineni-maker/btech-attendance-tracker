@@ -39,6 +39,7 @@ import {
   shouldAutoOpenNotifPrompt,
 } from './utils/notificationPrompt';
 import FooterBadge from './components/ui/FooterBadge';
+import BunklyMark from './components/ui/BunklyMark';
 import AmbientLightPools from './components/ui/AmbientLightPools';
 import LiquidGlassDefs from './components/ui/LiquidGlassDefs';
 import LiquidGlassSurface, { applyChromiumRefractClass } from './components/ui/LiquidGlassSurface';
@@ -67,9 +68,24 @@ const ProfSheetSyncModal = lazy(() => import('./components/modals/ProfSheetSyncM
 
 function TabLoadingFallback() {
   return (
-    <div className="glass-liquid-card rounded-3xl p-10 flex flex-col items-center justify-center gap-2.5 min-h-[260px]">
-      <Loader2 className="w-6 h-6 text-[#3F4F24] animate-spin" />
-      <p className="text-xs font-medium text-[#4A5042]">Loading view…</p>
+    <div
+      role="status"
+      aria-live="polite"
+      aria-label="Loading view"
+      className="space-y-4 sm:space-y-5 motion-reduce:animate-none animate-pulse"
+    >
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 sm:gap-5">
+        <div className="lg:col-span-8 h-[240px] rounded-[20px] bg-black/[0.045] dark:bg-white/[0.045] border border-black/[0.04] dark:border-white/[0.05]" />
+        <div className="lg:col-span-4 h-[240px] rounded-[20px] bg-black/[0.045] dark:bg-white/[0.045] border border-black/[0.04] dark:border-white/[0.05]" />
+      </div>
+      <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3.5 sm:gap-4">
+        {[0, 1, 2].map((i) => (
+          <div
+            key={i}
+            className="h-[196px] rounded-[20px] bg-black/[0.04] dark:bg-white/[0.04] border border-black/[0.04] dark:border-white/[0.05]"
+          />
+        ))}
+      </div>
     </div>
   );
 }
@@ -86,6 +102,7 @@ import {
   getUnmarkedPastClasses,
 } from './utils/attendanceMath';
 import { formatLocalDate, formatPrettyDate, getDayShort, getHolidayForDate, getTodayIst, getTodayLocal } from './utils/dateUtils';
+import { stripInlineMarkdown } from './utils/formatters';
 import {
   createInitialState,
   getUserStorageKey,
@@ -2926,10 +2943,10 @@ export default function App() {
       {typeof document !== 'undefined' &&
         createPortal(
           <>
-            {/* Subtle top scroll backdrop gradient behind pinned header */}
+            {/* Top scroll scrim so scrolled headings and dark buttons dissolve cleanly behind floating navbar */}
             <div
               aria-hidden="true"
-              className="pointer-events-none fixed top-0 inset-x-0 h-20 z-40 bg-gradient-to-b from-[#F2EDE4]/35 via-[#F2EDE4]/12 to-transparent dark:from-[#12150F]/35 dark:via-[#12150F]/12"
+              className="pointer-events-none fixed top-0 inset-x-0 h-24 z-40 bg-gradient-to-b from-[#F2EDE4] via-[#F2EDE4]/85 to-transparent dark:from-[#12150F] dark:via-[#12150F]/85 dark:to-transparent"
             />
 
             {/* Desktop / Tablet Pinned Floating Header (md+) */}
@@ -2941,11 +2958,7 @@ export default function App() {
                 className="lg-lens desktop-nav-shell glass-liquid-chrome glass-scroll-chrome glass-pointer-glint rounded-full h-14 px-4 lg:px-5 flex items-center justify-between gap-2.5"
               >
                 <div className="flex items-center gap-2.5 min-w-0">
-                  <img
-                    src="/brand-mark.png"
-                    alt="Bunkly"
-                    className="w-7 h-7 rounded-xl object-contain shrink-0 select-none"
-                  />
+                  <BunklyMark className="w-7 h-7" />
                   <div className="min-w-0 relative">
                     <div className="flex items-center gap-2">
                       <h1 className="font-display font-medium text-lg tracking-[-0.025em] text-[#161A11] dark:text-[#F2ECE0] leading-none truncate">
@@ -3126,11 +3139,7 @@ export default function App() {
                 className="lg-lens glass-liquid-chrome glass-scroll-chrome rounded-[24px] h-14 px-3.5 flex items-center justify-between gap-2.5"
               >
                 <div className="flex items-center gap-2.5 min-w-0">
-                  <img
-                    src="/brand-mark.png"
-                    alt="Bunkly"
-                    className="w-7 h-7 rounded-xl object-contain shrink-0 select-none"
-                  />
+                  <BunklyMark className="w-7 h-7" />
                   <div className="min-w-0 relative">
                     <div className="flex items-center gap-2">
                       <h1 className="font-display font-medium text-base tracking-[-0.025em] text-[#161A11] dark:text-[#F2ECE0] leading-none truncate">
@@ -3265,30 +3274,32 @@ export default function App() {
 
       {/* Main Content Container */}
       <main className="relative z-10 flex-1 w-full max-w-7xl mx-auto px-3.5 sm:px-6 pt-20 md:pt-24 pb-[calc(6.5rem+env(safe-area-inset-bottom,0px))] md:pb-12">
-        {/* Pinned Notice Hairline Strip (only active, undismissed pinned notices) */}
+        {/* Pinned Notice Hairline Strip (consistent single-line layout across all tabs, stripped Markdown) */}
         {pinnedActiveNotices.length > 0 && (
-          <div className="mb-5 space-y-2">
+          <div className="mb-4 space-y-2">
             {pinnedActiveNotices.map((pn) => {
-              const stripeColor =
+              const accentColor =
                 pn.priority === 'urgent'
                   ? '#AE422B'
                   : pn.priority === 'important'
                   ? '#B5741A'
                   : '#3F4F24';
+              const cleanTitle = stripInlineMarkdown(pn.title);
+              const cleanBody = stripInlineMarkdown(pn.body);
               return (
                 <div
                   key={pn.id}
-                  style={{ borderLeft: `3px solid ${stripeColor}` }}
                   className="glass-liquid-card rounded-2xl px-4 py-2.5 flex items-center justify-between gap-3"
                 >
-                  <div className="flex items-center gap-2.5 min-w-0">
+                  <div className="flex items-center gap-2.5 min-w-0 flex-1">
                     <Pin
+                      aria-hidden="true"
                       className="w-3.5 h-3.5 shrink-0"
-                      style={{ color: stripeColor }}
+                      style={{ color: accentColor }}
                     />
-                    <p className="text-xs font-medium text-[#161A11] truncate">
-                      <span className="font-semibold">{pn.title}</span>
-                      {pn.body ? ` — ${pn.body}` : ''}
+                    <p className="min-w-0 text-xs text-[#161A11] dark:text-[#F2ECE0] truncate">
+                      <span className="font-semibold">{cleanTitle}</span>
+                      {cleanBody ? <span className="text-[#4A5042] dark:text-[#A5AE98]"> — {cleanBody}</span> : ''}
                     </p>
                   </div>
                   <div className="flex items-center gap-1.5 shrink-0">
@@ -3298,14 +3309,14 @@ export default function App() {
                         handleMarkNoticeRead(pn.id);
                         setNoticesOpen(true);
                       }}
-                      className="glass-liquid-pill px-2.5 py-1 rounded-full text-[11px] font-semibold text-[#3F4F24] cursor-pointer"
+                      className="glass-liquid-pill px-2.5 py-1 rounded-full text-[11px] font-medium text-[#3F4F24] dark:text-[#9AC062] cursor-pointer"
                     >
                       Read
                     </button>
                     <button
                       type="button"
                       onClick={() => handleDismissPinnedNotice(pn.id)}
-                      className="p-1 text-[#4A5042] hover:text-[#161A11] cursor-pointer"
+                      className="p-1 text-[#4A5042] dark:text-[#A5AE98] hover:text-[#161A11] dark:hover:text-[#F2ECE0] cursor-pointer"
                       aria-label="Dismiss pinned notice"
                     >
                       <X className="w-3.5 h-3.5" aria-hidden="true" />

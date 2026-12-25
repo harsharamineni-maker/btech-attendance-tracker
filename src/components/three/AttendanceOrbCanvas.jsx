@@ -716,7 +716,7 @@ export default function AttendanceOrbCanvas({
 
           <div
             ref={stripRef}
-            className="flex-1 min-w-0 flex items-center gap-1.5 overflow-x-auto snap-x snap-mandatory no-scrollbar scroll-smooth py-1 px-2.5 [mask-image:linear-gradient(to_right,transparent,black_12px,black_calc(100%-12px),transparent)]"
+            className="flex-1 min-w-0 flex items-center gap-1.5 overflow-x-auto snap-x snap-mandatory no-scrollbar scroll-smooth py-1 px-4 [mask-image:linear-gradient(to_right,transparent,black_18px,black_calc(100%-18px),transparent)]"
           >
             <button
               type="button"

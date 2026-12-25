@@ -48,7 +48,7 @@ export function ThemeProvider({ children }) {
     root.style.colorScheme = isDark ? 'dark' : 'light';
     const meta = document.querySelector('meta[name="theme-color"]');
     if (meta) {
-      meta.setAttribute('content', isDark ? '#12150F' : '#EDE6D9');
+      meta.setAttribute('content', isDark ? '#0B0E0A' : '#EAE4D8');
     }
   }, [isDark]);
 

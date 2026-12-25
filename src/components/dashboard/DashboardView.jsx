@@ -20,6 +20,7 @@ import StatusPillGroup from '../ui/StatusPill';
 import ComponentTypeBadge from '../ui/ComponentTypeBadge';
 import { useMascot } from '../../context/MascotContext';
 import { getMascotSrc } from '../../data/mascotBondData';
+import { stripTrailingTypeSuffix } from '../../utils/formatters';
 import {
   diffDaysLocal,
   formatPrettyDate,
@@ -505,7 +506,8 @@ export default function DashboardView({
         <motion.div
           initial={{ opacity: 0, y: 12 }}
           animate={{ opacity: 1, y: 0 }}
-          className="lg:col-span-8 editorial-card-elevated rounded-[22px] p-4 sm:p-6 flex flex-col justify-between gap-4"
+          transition={{ duration: 0.28, ease: [0.22, 1, 0.36, 1] }}
+          className="lg:col-span-8 hero-obsidian-stage rounded-[24px] p-4 sm:p-6 flex flex-col justify-between gap-4"
         >
           <div className="flex flex-col sm:flex-row items-center gap-5">
             <div data-tour="astrolabe-hero" className="w-full sm:w-[56%] shrink-0">
@@ -529,8 +531,13 @@ export default function DashboardView({
               <div>
                 <div className="flex flex-wrap items-center gap-2">
                   <p
-                    className="text-xs font-medium"
-                    style={{ color: summaryMeta.hex }}
+                    className={`text-xs font-medium ${
+                      subjectSummary.dangerCount > 0
+                        ? 'text-[#F09A8C]'
+                        : subjectSummary.borderlineCount > 0
+                        ? 'text-[#F2C97D]'
+                        : 'text-[#A8D16D]'
+                    }`}
                   >
                     {subjectSummary.dangerCount > 0
                       ? 'Eligibility at risk'
@@ -543,13 +550,13 @@ export default function DashboardView({
                   {isBeforeSemesterStart && (
                     <span
                       data-testid="pre-semester-badge"
-                      className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-semibold bg-[#3F4F24]/10 dark:bg-[#8FB359]/16 text-[#3F4F24] dark:text-[#9AC062] border border-[#3F4F24]/20 dark:border-[#8FB359]/25 whitespace-nowrap"
+                      className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-medium bg-white/[0.08] text-[#D7E4C1] border border-white/[0.14] whitespace-nowrap"
                     >
-                      Pre-Semester · Starts {formatPrettyDate(semStart)}
+                      Pre-Semester
                     </span>
                   )}
                 </div>
-                <h2 className="font-display font-medium text-2xl sm:text-[1.75rem] tracking-[-0.02em] text-[#161A11] mt-1 leading-tight">
+                <h2 className="font-display font-medium text-2xl sm:text-[1.85rem] tracking-[-0.025em] text-[#FAF7F0] mt-1 leading-tight">
                   {subjectSummary.trackedCount === 0
                     ? 'Start Logging Classes'
                     : subjectSummary.dangerCount === 0
@@ -558,34 +565,34 @@ export default function DashboardView({
                         subjectSummary.dangerCount > 1 ? 's' : ''
                       } Below ${targetPct}%`}
                 </h2>
-                <p className="text-xs text-[#4A5042] mt-1.5">
+                <p className="text-xs text-[#A9B49D] mt-1.5">
                   Exam eligibility requires{' '}
-                  <strong className="text-[#161A11]">≥ {targetPct}% in every subject</strong>{' '}
+                  <strong className="text-[#FAF7F0] font-medium">≥ {targetPct}% in every subject</strong>{' '}
                   individually.
                 </p>
               </div>
 
-              {/* Hairline-Divided Horizontal Metric Ledger */}
-              <div className="glass-liquid-inset rounded-xl grid grid-cols-3 divide-x divide-[#161A11]/8 dark:divide-white/[0.08] py-3 px-1">
+              {/* Translucent Dark-Glass Horizontal Metric Ledger */}
+              <div className="rounded-xl bg-white/[0.06] border border-white/[0.10] grid grid-cols-3 divide-x divide-white/[0.10] py-3 px-1">
                 <div className="px-3">
-                  <span className="block text-[11px] text-[#4A5042]">
+                  <span className="block text-[11px] text-[#A9B49D]">
                     Eligible
                   </span>
                   {subjectSummary.trackedCount === 0 && state.subjects.length > 0 ? (
                     <>
-                      <p className="text-lg sm:text-xl font-medium text-[#161A11] mt-0.5 tabular-nums">
+                      <p className="text-lg sm:text-xl font-medium text-[#FAF7F0] mt-0.5 tabular-nums">
                         0 / {state.subjects.length}
                       </p>
-                      <span className="block text-[11px] text-[#4A5042] truncate">
+                      <span className="block text-[11px] text-[#A9B49D] truncate">
                         {state.subjects.length} loaded
                       </span>
                     </>
                   ) : (
                     <>
-                      <p className="text-lg sm:text-xl font-medium text-[#3F4F24] mt-0.5 tabular-nums">
+                      <p className="text-lg sm:text-xl font-medium text-[#A8D16D] mt-0.5 tabular-nums">
                         {subjectSummary.safeCount} / {subjectSummary.trackedCount}
                       </p>
-                      <span className="block text-[11px] text-[#4A5042] tabular-nums">
+                      <span className="block text-[11px] text-[#A9B49D] tabular-nums">
                         ≥ {targetPct}%
                       </span>
                     </>
@@ -593,29 +600,29 @@ export default function DashboardView({
                 </div>
 
                 <div className="px-3">
-                  <span className="block text-[11px] text-[#4A5042]">
+                  <span className="block text-[11px] text-[#A9B49D]">
                     At risk
                   </span>
                   <p
                     className={`text-lg sm:text-xl font-medium mt-0.5 tabular-nums ${
-                      subjectSummary.dangerCount > 0 ? 'text-[#AE422B]' : 'text-[#161A11]'
+                      subjectSummary.dangerCount > 0 ? 'text-[#F09A8C]' : 'text-[#FAF7F0]'
                     }`}
                   >
                     {subjectSummary.dangerCount}
                   </p>
-                  <span className="block text-[11px] text-[#4A5042]">
+                  <span className="block text-[11px] text-[#A9B49D]">
                     {subjectSummary.dangerCount === 1 ? 'course' : 'courses'}
                   </span>
                 </div>
 
                 <div className="px-3">
-                  <span className="block text-[11px] text-[#4A5042]">
+                  <span className="block text-[11px] text-[#A9B49D]">
                     Streak
                   </span>
-                  <p className="text-lg sm:text-xl font-medium text-[#161A11] mt-0.5 tabular-nums">
+                  <p className="text-lg sm:text-xl font-medium text-[#FAF7F0] mt-0.5 tabular-nums">
                     {streak}d
                   </p>
-                  <span className="block text-[11px] text-[#4A5042]">zero miss</span>
+                  <span className="block text-[11px] text-[#A9B49D]">zero miss</span>
                 </div>
               </div>
             </div>
@@ -652,7 +659,7 @@ export default function DashboardView({
                       {lowest.subject.code}
                     </span>
                     <h3 className="font-display font-medium text-lg text-[#161A11] truncate mt-0.5">
-                      {lowest.subject.name}
+                      {stripTrailingTypeSuffix(lowest.subject.name)}
                     </h3>
                   </div>
                   <span
@@ -684,7 +691,7 @@ export default function DashboardView({
                         lowest.subject.type === 'Lab' ? 'lab' : 'class'
                       }${lowest.stats.mustAttendSessions > 1 ? 'es' : ''} in a row to reach ${targetPct}%.`
                     : lowest.stats.safeSkipsSessions === 0
-                    ? "Right on the margin — don't skip the next session."
+                    ? 'Right on the margin — don’t skip the next session.'
                     : `Buffer of ${lowest.stats.safeSkipsSessions} safe skip${
                         lowest.stats.safeSkipsSessions > 1 ? 's' : ''
                       } remaining.`}
@@ -726,27 +733,27 @@ export default function DashboardView({
               </div>
 
               {state.subjects.length > 0 ? (
-                <div className="space-y-2.5">
-                  <div className="grid grid-cols-2 gap-2">
-                    <div className="glass-liquid-inset p-3 rounded-xl">
-                      <p className="text-[11px] text-[#4A5042]">
+                <div className="divide-y divide-[#161A11]/[0.07] dark:divide-white/[0.07]">
+                  <div className="grid grid-cols-2 gap-3 pb-3">
+                    <div>
+                      <p className="text-[11px] text-[#4A5042] dark:text-[#A5AE98]">
                         Course breakdown
                       </p>
-                      <p className="text-sm font-medium text-[#161A11] mt-0.5 tabular-nums">
+                      <p className="text-sm font-medium text-[#161A11] dark:text-[#F2ECE0] mt-0.5 tabular-nums">
                         {state.subjects.length} subjects
                       </p>
-                      <p className="text-[11px] text-[#4A5042] mt-0.5 truncate tabular-nums">
+                      <p className="text-[11px] text-[#4A5042] dark:text-[#A5AE98] mt-0.5 truncate tabular-nums">
                         {readiness.lecCount} Lec · {readiness.tutCount} Tut · {readiness.labCount} Lab
                       </p>
                     </div>
-                    <div className="glass-liquid-inset p-3 rounded-xl">
-                      <p className="text-[11px] text-[#4A5042]">
+                    <div>
+                      <p className="text-[11px] text-[#4A5042] dark:text-[#A5AE98]">
                         Till end-sem
                       </p>
-                      <p className="text-sm font-medium text-[#3F4F24] mt-0.5 tabular-nums">
+                      <p className="text-sm font-medium text-[#3F4F24] dark:text-[#9AC062] mt-0.5 tabular-nums">
                         {readiness.totalSemSessions} classes
                       </p>
-                      <p className="text-[11px] text-[#4A5042] mt-0.5 tabular-nums">
+                      <p className="text-[11px] text-[#4A5042] dark:text-[#A5AE98] mt-0.5 tabular-nums">
                         {readiness.totalSemHours} weighted hrs
                       </p>
                     </div>
@@ -755,7 +762,7 @@ export default function DashboardView({
                   <div
                     className={`${
                       briefExpandedMobile ? 'block' : 'hidden'
-                    } md:block glass-liquid-inset px-3 py-2.5 rounded-xl text-[11px] text-[#161A11]`}
+                    } md:block pt-3 text-[11px] text-[#161A11] dark:text-[#F2ECE0] leading-relaxed`}
                   >
                     <span className="font-medium text-[#8E5B12] dark:text-[#E2A84B]">Margin watch: </span>
                     {readiness.firstLabSub ? (
@@ -799,7 +806,7 @@ export default function DashboardView({
                 <span>
                   {formatPrettyDate(todayIso, true)} ·{' '}
                   {isBeforeSemesterStart
-                    ? `Starts ${formatPrettyDate(semStart, true)}`
+                    ? 'Preview mode'
                     : isAfterSemesterEnd
                     ? `Completed ${formatPrettyDate(semEnd, true)}`
                     : todayHoliday
@@ -846,9 +853,9 @@ export default function DashboardView({
             <button
               type="button"
               onClick={onOpenExtraModal}
-              className="shrink-0 min-h-[38px] inline-flex items-center justify-center gap-1.5 px-3.5 sm:px-4 py-2 rounded-full bg-[#4F5D2F] text-[#FAF7F0] text-xs font-semibold hover:bg-[#3A4620] shadow-xs cursor-pointer"
+              className="glass-jewel-olive shrink-0 min-h-[38px] inline-flex items-center justify-center gap-1.5 px-3.5 sm:px-4 py-2 rounded-full text-xs font-medium cursor-pointer"
             >
-              <PlusCircle className="w-3.5 h-3.5" />
+              <PlusCircle className="w-3.5 h-3.5" aria-hidden="true" />
               <span className="sm:hidden">Extra</span>
               <span className="hidden sm:inline">Extra / Makeup Class</span>
             </button>
@@ -889,12 +896,12 @@ export default function DashboardView({
             )}
           </div>
         ) : isAfterSemesterEnd ? (
-          <div className="p-5 sm:p-6 rounded-2xl bg-[#8E9B6E]/12 border border-[#8E9B6E]/35 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+          <div className="glass-liquid-inset p-5 sm:p-6 rounded-xl flex flex-col sm:flex-row sm:items-center justify-between gap-4">
             <div className="space-y-1">
-              <p className="text-sm font-semibold text-[#1F2418]">
+              <p className="text-sm font-medium text-[#1F2418] dark:text-[#F2ECE0]">
                 Semester completed on {formatPrettyDate(semEnd, true)}.
               </p>
-              <p className="text-xs text-[#5C6152]">
+              <p className="text-xs text-[#5C6152] dark:text-[#A5AE98]">
                 Regular schedule has wrapped up. You can still review or edit past attendance logs in Calendar History.
               </p>
             </div>
@@ -902,15 +909,15 @@ export default function DashboardView({
               <button
                 type="button"
                 onClick={() => onJumpToCalendarDate(semEnd)}
-                className="inline-flex items-center justify-center gap-1.5 px-4 py-2 rounded-full bg-[#FAF7F0] border border-[#E4DAC7] text-xs font-semibold text-[#3A4620] hover:border-[#4F5D2F] shrink-0 cursor-pointer"
+                className="glass-liquid-pill inline-flex items-center justify-center gap-1.5 px-4 py-2 rounded-full text-xs font-medium text-[#3A4620] dark:text-[#D5DFCA] shrink-0 cursor-pointer"
               >
-                <CalendarDays className="w-3.5 h-3.5" />
+                <CalendarDays className="w-3.5 h-3.5" aria-hidden="true" />
                 <span>Open Calendar History</span>
               </button>
             )}
           </div>
         ) : todayHoliday && todayExtraLogs.length === 0 ? (
-          <div className="p-6 rounded-2xl bg-[#8E9B6E]/12 border border-dashed border-[#8E9B6E]/45 text-center space-y-2">
+          <div className="glass-liquid-inset p-6 rounded-xl text-center space-y-2">
             <p className="text-sm font-medium text-[#3A4620]">
               {todayHoliday.category === 'exam_break'
                 ? `Exam Break: ${todayHoliday.label} — regular classes paused during exams.`
@@ -976,8 +983,8 @@ export default function DashboardView({
                         </span>
                         <ComponentTypeBadge type={sub.type} />
                       </div>
-                      <p className="text-sm font-semibold text-[#171C11] leading-snug sm:mt-0.5 line-clamp-2 break-words">
-                        {sub.name}
+                      <p className="text-sm font-medium text-[#171C11] leading-snug sm:mt-0.5 line-clamp-2 break-words">
+                        {stripTrailingTypeSuffix(sub.name)}
                       </p>
                     </div>
                   </div>
@@ -1099,26 +1106,37 @@ export default function DashboardView({
           )}
 
         {filteredSubjects.length === 0 ? (
-          <div className="glass-liquid-inset p-6 rounded-2xl text-center text-xs text-[#5C6152]">
-            No courses match the "{courseFilter}" filter.
+          <div className="glass-liquid-inset p-6 rounded-xl text-center text-xs text-[#5C6152] dark:text-[#A5AE98]">
+            No courses match the “{courseFilter}” filter.
           </div>
         ) : (
           <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3.5 sm:gap-4">
             {filteredSubjects.map((subject, idx) => (
-              <SubjectCard
+              <motion.div
                 key={subject.id}
-                subject={subject}
-                stats={subjectSummary.subjectStatsMap[subject.id]}
-                isFirstCard={idx === 0}
-                isInspected={inspectedSubjectId === subject.id}
-                isPreSemester={isBeforeSemesterStart}
-                recoveryInfo={recoveryMap[subject.id] || null}
-                hasUndoHistory={Boolean(subjectHasLogsMap[subject.id])}
-                onInspect3D={handleInspectSubject}
-                onOpenHistory={onOpenSubjectHistory}
-                onQuickLog={onQuickLogSubject}
-                onUndoLast={onUndoSubjectLog}
-              />
+                initial={{ opacity: 0, y: 10 }}
+                animate={{ opacity: 1, y: 0 }}
+                transition={{
+                  duration: 0.28,
+                  delay: Math.min(idx * 0.03, 0.24),
+                  ease: [0.22, 1, 0.36, 1],
+                }}
+                className="h-full"
+              >
+                <SubjectCard
+                  subject={subject}
+                  stats={subjectSummary.subjectStatsMap[subject.id]}
+                  isFirstCard={idx === 0}
+                  isInspected={inspectedSubjectId === subject.id}
+                  isPreSemester={isBeforeSemesterStart}
+                  recoveryInfo={recoveryMap[subject.id] || null}
+                  hasUndoHistory={Boolean(subjectHasLogsMap[subject.id])}
+                  onInspect3D={handleInspectSubject}
+                  onOpenHistory={onOpenSubjectHistory}
+                  onQuickLog={onQuickLogSubject}
+                  onUndoLast={onUndoSubjectLog}
+                />
+              </motion.div>
             ))}
           </div>
         )}
