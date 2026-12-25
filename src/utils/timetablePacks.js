@@ -1016,7 +1016,7 @@ export function applyPackPreservingAttendance(state, pack) {
       ? pack.timeSlots
       : state.timeSlots || [];
 
-  return {
+  const next = {
     ...state,
     profile: {
       ...(state.profile || {}),
@@ -1040,6 +1040,9 @@ export function applyPackPreservingAttendance(state, pack) {
     hasCustomTimetableEdits: false,
     dismissedPackVersion: null,
   };
+  delete next.semesterStart;
+  delete next.semesterEnd;
+  return next;
 }
 
 /**

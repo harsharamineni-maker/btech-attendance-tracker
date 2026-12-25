@@ -119,12 +119,16 @@ export default async function handler(req, res) {
     const userVersion = Number(userDoc.subscribedPackVersion) || 0;
     const userSemEnd = String(userDoc.profile?.semesterEnd || '').trim();
     const targetSemEnd = String(targetPack.semesterEnd || '').trim();
+    const hasRootSemesterFields =
+      Object.prototype.hasOwnProperty.call(userDoc, 'semesterStart') ||
+      Object.prototype.hasOwnProperty.call(userDoc, 'semesterEnd');
     const nextState = applyPackPreservingAttendance(userDoc, targetPack);
     const userHolCount = Array.isArray(userDoc.holidays) ? userDoc.holidays.length : 0;
     const targetHolCount = Array.isArray(nextState.holidays) ? nextState.holidays.length : 0;
 
     const upToDate =
       !match.isLegacyRelink &&
+      !hasRootSemesterFields &&
       userVersion >= targetVersion &&
       (!targetSemEnd || userSemEnd === targetSemEnd) &&
       userHolCount === targetHolCount;
@@ -134,6 +138,9 @@ export default async function handler(req, res) {
       continue;
     }
 
+    // Write semesterStart/semesterEnd strictly inside nested `profile`.
+    // Include root `semesterStart`/`semesterEnd` ONLY in `fieldPaths` (omitted from `patchObj`),
+    // which performs Firestore REST FieldValue.delete() to remove any accidental root-level fields.
     const patchObj = {
       profile: {
         semesterStart: nextState.profile.semesterStart,
@@ -157,6 +164,8 @@ export default async function handler(req, res) {
       'profile.semesterStart',
       'profile.semesterEnd',
       'profile.trackingStartDate',
+      'semesterStart',
+      'semesterEnd',
       'subjects',
       'timeSlots',
       'timetable',
