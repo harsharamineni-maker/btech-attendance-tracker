@@ -599,24 +599,115 @@ export async function listUserDocs() {
 }
 
 /**
+ * Expand any flat dot-path keys (e.g. `{ 'profile.semesterEnd': '2027-05-04' }`)
+ * into nested plain objects (`{ profile: { semesterEnd: '2027-05-04' } }`) so Firestore REST
+ * always serializes nested `mapValue`s instead of literal dot-containing root field names.
+ */
+export function expandDotPathObject(input = {}) {
+  const out = {};
+  Object.entries(input || {}).forEach(([rawKey, val]) => {
+    if (val === undefined) return;
+    if (!rawKey.includes('.')) {
+      if (
+        val &&
+        typeof val === 'object' &&
+        !Array.isArray(val) &&
+        out[rawKey] &&
+        typeof out[rawKey] === 'object' &&
+        !Array.isArray(out[rawKey])
+      ) {
+        out[rawKey] = { ...out[rawKey], ...val };
+      } else {
+        out[rawKey] = val;
+      }
+      return;
+    }
+    const parts = rawKey.split('.').filter(Boolean);
+    let cursor = out;
+    for (let i = 0; i < parts.length - 1; i += 1) {
+      const seg = parts[i];
+      if (!cursor[seg] || typeof cursor[seg] !== 'object' || Array.isArray(cursor[seg])) {
+        cursor[seg] = {};
+      }
+      cursor = cursor[seg];
+    }
+    cursor[parts[parts.length - 1]] = val;
+  });
+  return out;
+}
+
+/**
  * Merge-patch specific dotted field paths on `users/{uid}` using Firestore REST `updateMask.fieldPaths`
  * so `presence`, `logs`, `profile.studentName`, `mascotBond`, and other unrelated fields are NEVER overwritten.
+ * Supports both nested objects (`{ profile: { semesterEnd } }`) and flat dot-path keys (`{ 'profile.semesterEnd': ... }`).
  */
 export async function patchUserDocFieldPaths(uid, fieldsObj, fieldPaths = []) {
   const sa = parseServiceAccount();
-  if (!sa) return { ok: false, reason: 'missing_service_account' };
+  if (!sa) return { ok: false, reason: 'missing_service_account', error: 'missing_service_account' };
   const token = await getAccessToken(sa);
   const safeUid = encodeURIComponent(String(uid || '').trim());
   const params = new URLSearchParams();
   fieldPaths.forEach((fp) => params.append('updateMask.fieldPaths', fp));
   const url = `https://firestore.googleapis.com/v1/projects/${sa.project_id}/databases/(default)/documents/users/${safeUid}?${params.toString()}`;
-  const res = await fetch(url, {
-    method: 'PATCH',
-    headers: {
-      Authorization: `Bearer ${token}`,
-      'Content-Type': 'application/json',
-    },
-    body: JSON.stringify(encodeDocFields(fieldsObj)),
-  });
-  return { ok: res.ok, status: res.status };
+  const normalizedBody = expandDotPathObject(fieldsObj);
+  try {
+    const res = await fetch(url, {
+      method: 'PATCH',
+      headers: {
+        Authorization: `Bearer ${token}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify(encodeDocFields(normalizedBody)),
+    });
+    if (!res.ok) {
+      const errText = await res.text().catch(() => '');
+      return {
+        ok: false,
+        status: res.status,
+        error: errText ? `HTTP ${res.status}: ${errText.slice(0, 220)}` : `HTTP ${res.status}`,
+      };
+    }
+    return { ok: true, status: res.status };
+  } catch (err) {
+    return { ok: false, error: err?.message || 'network_error' };
+  }
+}
+
+/**
+ * Dedicated Firestore REST field deletion for stray root-level keys on `users/{uid}`.
+ * Sends an empty `fields` map with ONLY the targeted keys in `updateMask.fieldPaths`.
+ */
+export async function deleteUserDocRootFields(uid, fieldNames = []) {
+  const keys = (Array.isArray(fieldNames) ? fieldNames : [])
+    .map((k) => String(k || '').trim())
+    .filter(Boolean);
+  if (keys.length === 0) return { ok: true, status: 200 };
+  const sa = parseServiceAccount();
+  if (!sa) return { ok: false, reason: 'missing_service_account', error: 'missing_service_account' };
+  const token = await getAccessToken(sa);
+  const safeUid = encodeURIComponent(String(uid || '').trim());
+  const params = new URLSearchParams();
+  keys.forEach((k) => params.append('updateMask.fieldPaths', k));
+  const url = `https://firestore.googleapis.com/v1/projects/${sa.project_id}/databases/(default)/documents/users/${safeUid}?${params.toString()}`;
+  try {
+    const res = await fetch(url, {
+      method: 'PATCH',
+      headers: {
+        Authorization: `Bearer ${token}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({ fields: {} }),
+    });
+    if (!res.ok) {
+      const errText = await res.text().catch(() => '');
+      return {
+        ok: false,
+        status: res.status,
+        error: errText ? `HTTP ${res.status}: ${errText.slice(0, 220)}` : `HTTP ${res.status}`,
+      };
+    }
+    return { ok: true, status: res.status };
+  } catch (err) {
+    return { ok: false, error: err?.message || 'network_error' };
+  }
 }

@@ -15,6 +15,7 @@
  *   "Apply Update / Keep Mine" banner on next login.
  */
 import {
+  deleteUserDocRootFields,
   getTimetablePackDoc,
   isAdminClaims,
   isFirestoreAdminConfigured,
@@ -64,6 +65,10 @@ export default async function handler(req, res) {
   const listUsersFn = typeof req._listUsersImpl === 'function' ? req._listUsersImpl : listUserDocs;
   const patchUserFn =
     typeof req._patchUserImpl === 'function' ? req._patchUserImpl : patchUserDocFieldPaths;
+  const deleteRootFieldsFn =
+    typeof req._deleteRootFieldsImpl === 'function'
+      ? req._deleteRootFieldsImpl
+      : deleteUserDocRootFields;
   const usingMocks =
     typeof req._getPackImpl === 'function' ||
     typeof req._listUsersImpl === 'function' ||
@@ -102,6 +107,12 @@ export default async function handler(req, res) {
   let skippedCustomEdited = 0;
   let alreadyUpToDate = 0;
   let errors = 0;
+  const errorSamples = [];
+  const pushErrorSample = (uid, errMsg) => {
+    if (errorSamples.length < 5) {
+      errorSamples.push({ uid, error: String(errMsg || 'unknown_error').slice(0, 220) });
+    }
+  };
   const targetVersion = Math.max(1, Number(targetPack.version) || 1);
 
   for (const userDoc of usersRes.docs || []) {
@@ -117,30 +128,37 @@ export default async function handler(req, res) {
     }
 
     const userVersion = Number(userDoc.subscribedPackVersion) || 0;
+    const userSemStart = String(userDoc.profile?.semesterStart || '').trim();
     const userSemEnd = String(userDoc.profile?.semesterEnd || '').trim();
-    const targetSemEnd = String(targetPack.semesterEnd || '').trim();
-    const hasRootSemesterFields =
-      Object.prototype.hasOwnProperty.call(userDoc, 'semesterStart') ||
-      Object.prototype.hasOwnProperty.call(userDoc, 'semesterEnd');
     const nextState = applyPackPreservingAttendance(userDoc, targetPack);
-    const userHolCount = Array.isArray(userDoc.holidays) ? userDoc.holidays.length : 0;
-    const targetHolCount = Array.isArray(nextState.holidays) ? nextState.holidays.length : 0;
+    const targetSemStart = String(nextState.profile?.semesterStart || targetPack.semesterStart || '').trim();
+    const targetSemEnd = String(nextState.profile?.semesterEnd || targetPack.semesterEnd || '').trim();
+
+    const strayRootKeys = [];
+    if (Object.prototype.hasOwnProperty.call(userDoc, 'semesterStart')) strayRootKeys.push('semesterStart');
+    if (Object.prototype.hasOwnProperty.call(userDoc, 'semesterEnd')) strayRootKeys.push('semesterEnd');
+    const hasRootSemesterFields = strayRootKeys.length > 0;
+
+    const holidaysDrifted =
+      JSON.stringify(userDoc.holidays || []) !== JSON.stringify(nextState.holidays || []);
+    const holidayRangesDrifted =
+      JSON.stringify(userDoc.holidayRanges || []) !== JSON.stringify(nextState.holidayRanges || []);
 
     const upToDate =
       !match.isLegacyRelink &&
       !hasRootSemesterFields &&
       userVersion >= targetVersion &&
-      (!targetSemEnd || userSemEnd === targetSemEnd) &&
-      userHolCount === targetHolCount;
+      userSemStart === targetSemStart &&
+      userSemEnd === targetSemEnd &&
+      !holidaysDrifted &&
+      !holidayRangesDrifted;
 
     if (upToDate) {
       alreadyUpToDate += 1;
       continue;
     }
 
-    // Write semesterStart/semesterEnd strictly inside nested `profile`.
-    // Include root `semesterStart`/`semesterEnd` ONLY in `fieldPaths` (omitted from `patchObj`),
-    // which performs Firestore REST FieldValue.delete() to remove any accidental root-level fields.
+    // Step 1: Patch data fields cleanly — nested `profile.*` ONLY, zero omitted delete keys mixed in!
     const patchObj = {
       profile: {
         semesterStart: nextState.profile.semesterStart,
@@ -164,8 +182,6 @@ export default async function handler(req, res) {
       'profile.semesterStart',
       'profile.semesterEnd',
       'profile.trackingStartDate',
-      'semesterStart',
-      'semesterEnd',
       'subjects',
       'timeSlots',
       'timetable',
@@ -197,11 +213,29 @@ export default async function handler(req, res) {
     }
 
     // Note: intentionally NEVER touching `presence`, `profile.studentName`, or `mascotBond`!
-    const patchRes = await patchUserFn(uid, patchObj, fieldPaths);
-    if (patchRes?.ok) {
+    try {
+      const patchRes = await patchUserFn(uid, patchObj, fieldPaths);
+      if (!patchRes?.ok) {
+        errors += 1;
+        pushErrorSample(uid, patchRes?.error || patchRes?.reason || `status_${patchRes?.status || 'failed'}`);
+        continue;
+      }
+
+      // Step 2: Dedicated root-level cleanup (separate REST PATCH with empty fields + updateMask)
+      // so deleting stray root semesterStart/semesterEnd can NEVER drop or block profile.* updates.
+      if (hasRootSemesterFields) {
+        const delRes = await deleteRootFieldsFn(uid, strayRootKeys);
+        if (!delRes?.ok) {
+          errors += 1;
+          pushErrorSample(uid, `root_cleanup_failed: ${delRes?.error || delRes?.reason || delRes?.status || 'failed'}`);
+          continue;
+        }
+      }
+
       synced += 1;
-    } else {
+    } catch (err) {
       errors += 1;
+      pushErrorSample(uid, err?.message || 'exception');
     }
   }
 
@@ -213,6 +247,9 @@ export default async function handler(req, res) {
     skippedCustomEdited,
     alreadyUpToDate,
     errors,
-    message: `Synced ${synced} student${synced === 1 ? '' : 's'} · Skipped ${skippedCustomEdited} custom-edited`,
+    ...(errorSamples.length > 0 ? { errorSamples } : {}),
+    message: `Synced ${synced} student${synced === 1 ? '' : 's'} · Skipped ${skippedCustomEdited} custom-edited${
+      errors > 0 ? ` · ${errors} failed` : ''
+    }`,
   });
 }
