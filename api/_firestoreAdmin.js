@@ -553,6 +553,51 @@ export async function getTimetablePackDoc(packId) {
 }
 
 /**
+ * Write a `timetablePacks/{packId}` document via Firestore REST PATCH.
+ * Strips transient `id` field and ensures `packId` is stored on the document.
+ */
+export async function setTimetablePackDoc(packId, packData = {}) {
+  const cleanId = String(packId || '').trim();
+  if (!cleanId) {
+    return { ok: false, status: 400, error: 'Missing packId.' };
+  }
+  const sa = parseServiceAccount();
+  if (!sa) {
+    return { ok: false, reason: 'missing_service_account', error: 'missing_service_account' };
+  }
+  const token = await getAccessToken(sa);
+  const safeId = encodeURIComponent(cleanId);
+  const url = `https://firestore.googleapis.com/v1/projects/${sa.project_id}/databases/(default)/documents/timetablePacks/${safeId}`;
+  const payload = {
+    ...(packData && typeof packData === 'object' ? packData : {}),
+    packId: cleanId,
+  };
+  delete payload.id;
+
+  try {
+    const res = await fetch(url, {
+      method: 'PATCH',
+      headers: {
+        Authorization: `Bearer ${token}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify(encodeDocFields(payload)),
+    });
+    if (!res.ok) {
+      const errText = await res.text().catch(() => '');
+      return {
+        ok: false,
+        status: res.status,
+        error: errText ? `HTTP ${res.status}: ${errText.slice(0, 220)}` : `HTTP ${res.status}`,
+      };
+    }
+    return { ok: true, status: res.status, doc: payload };
+  } catch (err) {
+    return { ok: false, error: err?.message || 'network_error' };
+  }
+}
+
+/**
  * List all documents in a top-level Firestore collection (paginated, max 10 pages × 300 docs).
  */
 async function listCollectionDocs(collectionName) {
@@ -710,4 +755,75 @@ export async function deleteUserDocRootFields(uid, fieldNames = []) {
   } catch (err) {
     return { ok: false, error: err?.message || 'network_error' };
   }
+}
+
+/**
+ * Fetch a single `users/{uid}` document via Firestore REST (mirroring `getPushSubscriptionDoc`).
+ * Returns `{ ok: true, doc: null }` on 404 or `{ ok: true, doc }` on 200.
+ */
+export async function getUserDoc(uid) {
+  const safeUidRaw = String(uid || '').trim();
+  if (!safeUidRaw) return { ok: false, reason: 'invalid_uid', doc: null };
+  const sa = parseServiceAccount();
+  if (!sa) return { ok: false, reason: 'missing_service_account', doc: null };
+  try {
+    const token = await getAccessToken(sa);
+    const safeUid = encodeURIComponent(safeUidRaw);
+    const url = `https://firestore.googleapis.com/v1/projects/${sa.project_id}/databases/(default)/documents/users/${safeUid}`;
+    const res = await fetch(url, {
+      headers: { Authorization: `Bearer ${token}` },
+    });
+    if (res.status === 404) return { ok: true, doc: null };
+    if (!res.ok) return { ok: false, status: res.status, doc: null };
+    const json = await res.json();
+    return { ok: true, doc: decodeDoc(json) };
+  } catch (err) {
+    return { ok: false, error: err?.message || 'user_read_failed', doc: null };
+  }
+}
+
+const FIREBASE_CUSTOM_TOKEN_AUD =
+  'https://identitytoolkit.googleapis.com/google.identity.identitytoolkit.v1.IdentityToolkit';
+
+/**
+ * Mint a zero-dependency Firebase Auth Custom Token signed with RS256 (`node:crypto`).
+ * Expires in 30 minutes (`exp = iat + 1800`) and stamps `impersonatedByAdmin: true`.
+ */
+export function createFirebaseCustomToken(targetUid, additionalClaims = {}) {
+  const sa = parseServiceAccount();
+  if (!sa) return { ok: false, reason: 'missing_service_account' };
+
+  const cleanUid = String(targetUid || '').trim();
+  if (!cleanUid || cleanUid.length > 128) {
+    return { ok: false, reason: 'invalid_uid' };
+  }
+
+  const nowSec = Math.floor(Date.now() / 1000);
+  const header = base64Url(JSON.stringify({ alg: 'RS256', typ: 'JWT' }));
+  const payload = base64Url(
+    JSON.stringify({
+      iss: sa.client_email,
+      sub: sa.client_email,
+      aud: FIREBASE_CUSTOM_TOKEN_AUD,
+      iat: nowSec,
+      exp: nowSec + 1800,
+      uid: cleanUid,
+      claims: {
+        ...(additionalClaims && typeof additionalClaims === 'object' ? additionalClaims : {}),
+        impersonatedByAdmin: true,
+      },
+    })
+  );
+
+  const unsigned = `${header}.${payload}`;
+  const signer = crypto.createSign('RSA-SHA256');
+  signer.update(unsigned);
+  const sig = signer
+    .sign(sa.private_key)
+    .toString('base64')
+    .replace(/\+/g, '-')
+    .replace(/\//g, '_')
+    .replace(/=+$/g, '');
+
+  return { ok: true, customToken: `${unsigned}.${sig}` };
 }

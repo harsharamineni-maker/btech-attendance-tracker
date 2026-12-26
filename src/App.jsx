@@ -19,7 +19,13 @@ import {
 } from 'lucide-react';
 import { onAuthStateChanged, signOut } from 'firebase/auth';
 import { doc, getDocFromCache, getDocFromServer, serverTimestamp, setDoc } from 'firebase/firestore';
-import { auth, consumeGoogleRedirectResult, db, isFirebaseConfigured } from './firebase';
+import {
+  auth,
+  consumeGoogleRedirectResult,
+  db,
+  isFirebaseConfigured,
+  signInWithImpersonationToken,
+} from './firebase';
 import { useTheme } from './context/ThemeContext';
 import { useOnlineStatus } from './hooks/useOnlineStatus';
 import AmbientHeroCanvas from './components/three/AmbientHeroCanvas';
@@ -104,6 +110,7 @@ import {
 import { formatLocalDate, formatPrettyDate, getDayShort, getHolidayForDate, getTodayIst, getTodayLocal } from './utils/dateUtils';
 import { stripInlineMarkdown } from './utils/formatters';
 import {
+  clearBunklyLocalStorage,
   createInitialState,
   getUserStorageKey,
   loadTrackerState,
@@ -188,6 +195,7 @@ export default function App() {
   const [authLoading, setAuthLoading] = useState(isFirebaseConfigured);
   const [dataLoading, setDataLoading] = useState(false);
   const [authError, setAuthError] = useState('');
+  const [isImpersonating, setIsImpersonating] = useState(false);
   const [localPreviewMode, setLocalPreviewMode] = useState(false);
   const [syncStatus, setSyncStatus] = useState('idle');
   const [syncError, setSyncError] = useState('');
@@ -482,6 +490,41 @@ export default function App() {
     }
   }, [activeTab]);
 
+  // Check Firebase Auth custom claim `impersonatedByAdmin` on the active session
+  useEffect(() => {
+    let active = true;
+    if (!user?.getIdTokenResult) {
+      setIsImpersonating(false);
+      return undefined;
+    }
+    user
+      .getIdTokenResult()
+      .then((res) => {
+        if (!active) return;
+        setIsImpersonating(Boolean(res?.claims?.impersonatedByAdmin === true));
+      })
+      .catch(() => {
+        if (active) setIsImpersonating(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [user]);
+
+  const handleExitImpersonation = useCallback(async () => {
+    if (auth) {
+      try {
+        await signOut(auth);
+      } catch {
+        // ignore and proceed to clean reload
+      }
+    }
+    clearBunklyLocalStorage();
+    if (typeof window !== 'undefined') {
+      window.location.reload();
+    }
+  }, []);
+
   useEffect(() => {
     if (!isFirebaseConfigured || !auth) {
       setAuthLoading(false);
@@ -491,6 +534,7 @@ export default function App() {
 
     let isMounted = true;
     let activeHydrationSeq = 0;
+    let unsubscribe = null;
 
     const withTimeout = (promise, ms = 5000, label = 'Cloud Firestore request') =>
       Promise.race([
@@ -499,13 +543,6 @@ export default function App() {
           setTimeout(() => reject(new Error(`${label} timed out after ${ms}ms`)), ms)
         ),
       ]);
-
-    consumeGoogleRedirectResult().catch((err) => {
-      if (!isMounted) return;
-      console.error('Google redirect Sign-In error:', err?.code, err?.message, err);
-      const code = err?.code || 'auth/redirect-error';
-      setAuthError(`[${code}] ${err?.message || 'Google Sign-In redirect failed.'}`);
-    });
 
     const detachActiveListeners = () => {
       if (debounceTimerRef.current) {
@@ -530,7 +567,9 @@ export default function App() {
       }
     };
 
-    const unsubscribe = onAuthStateChanged(auth, async (firebaseUser) => {
+    const attachAuthListener = () => {
+      if (!isMounted) return;
+      unsubscribe = onAuthStateChanged(auth, async (firebaseUser) => {
       const hydrationSeq = ++activeHydrationSeq;
 
       if (debounceTimerRef.current) {
@@ -808,10 +847,44 @@ export default function App() {
         }
       }
     });
+    };
+
+    // Clean-boot impersonation handoff BEFORE attaching normal auth hydration listener
+    let pendingImpersonateToken = '';
+    try {
+      if (typeof sessionStorage !== 'undefined') {
+        pendingImpersonateToken = sessionStorage.getItem('bunkly_impersonate_token') || '';
+        if (pendingImpersonateToken) {
+          sessionStorage.removeItem('bunkly_impersonate_token');
+        }
+      }
+    } catch {
+      pendingImpersonateToken = '';
+    }
+
+    if (pendingImpersonateToken) {
+      signInWithImpersonationToken(pendingImpersonateToken)
+        .catch((err) => {
+          if (!isMounted) return;
+          console.error('Impersonation custom token sign-in failed:', err?.code, err?.message, err);
+          setAuthError(`[${err?.code || 'auth/custom-token-failed'}] ${err?.message || 'Custom token sign-in failed.'}`);
+        })
+        .finally(() => {
+          attachAuthListener();
+        });
+    } else {
+      consumeGoogleRedirectResult().catch((err) => {
+        if (!isMounted) return;
+        console.error('Google redirect Sign-In error:', err?.code, err?.message, err);
+        const code = err?.code || 'auth/redirect-error';
+        setAuthError(`[${code}] ${err?.message || 'Google Sign-In redirect failed.'}`);
+      });
+      attachAuthListener();
+    }
 
     return () => {
       isMounted = false;
-      unsubscribe();
+      if (typeof unsubscribe === 'function') unsubscribe();
       detachActiveListeners();
     };
   }, [hydrationRetryKey]);
@@ -2957,6 +3030,27 @@ export default function App() {
       {typeof document !== 'undefined' &&
         createPortal(
           <>
+            {/* Slim Admin Impersonation Debug Banner */}
+            {isImpersonating && user && (
+              <div
+                data-testid="impersonation-banner"
+                role="status"
+                className="fixed top-0 inset-x-0 z-[70] bg-[#3A2411]/95 border-b border-[#E3C896]/40 text-[#FAF7F0] px-3 py-1.5 flex items-center justify-center gap-3 text-[11px] font-medium"
+              >
+                <span className="truncate font-mono-num">
+                  Impersonating UID: <strong className="text-[#E3C896]">{user.uid}</strong>
+                </span>
+                <span aria-hidden="true" className="opacity-45">·</span>
+                <button
+                  type="button"
+                  onClick={handleExitImpersonation}
+                  className="underline underline-offset-2 text-[#E3C896] hover:text-white font-semibold cursor-pointer shrink-0"
+                >
+                  Sign Out
+                </button>
+              </div>
+            )}
+
             {/* Top scroll scrim so scrolled headings and dark buttons dissolve cleanly behind floating navbar */}
             <div
               aria-hidden="true"

@@ -9,6 +9,32 @@ export function getUserStorageKey(uid) {
   return uid ? `${STORAGE_KEY}_${uid}` : STORAGE_KEY;
 }
 
+/**
+ * Clear Bunkly's cached user/session localStorage keys while preserving UI theme preference.
+ * Used before signing in as an impersonated debug UID and when ending an impersonated session.
+ */
+export function clearBunklyLocalStorage() {
+  if (typeof localStorage === 'undefined') return;
+  try {
+    const keysToRemove = [];
+    for (let i = 0; i < localStorage.length; i += 1) {
+      const k = localStorage.key(i);
+      if (!k) continue;
+      if (k === 'bunkly_theme') continue;
+      if (
+        k.startsWith(STORAGE_KEY) ||
+        k.startsWith('bunkly_') ||
+        k.startsWith('btech_')
+      ) {
+        keysToRemove.push(k);
+      }
+    }
+    keysToRemove.forEach((k) => localStorage.removeItem(k));
+  } catch {
+    // ignore storage restriction
+  }
+}
+
 export const DEFAULT_TIME_SLOTS = [
   { id: 'slot_1', label: '09:00 – 10:00', startTime: '09:00', endTime: '10:00' },
   { id: 'slot_2', label: '10:00 – 11:00', startTime: '10:00', endTime: '11:00' },

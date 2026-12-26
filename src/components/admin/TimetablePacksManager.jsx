@@ -20,8 +20,9 @@ import { db } from '../../firebase';
 import {
   fetchActiveTimetablePacks,
   fetchPendingTimetableSubmissions,
-  publishTimetablePack,
   resolveTimetableSubmission,
+  saveTimetablePackViaApi,
+  syncTimetablePackViaApi,
 } from '../../utils/firestoreSync';
 import {
   buildDefaultVnitSeedPack,
@@ -37,6 +38,61 @@ function countWeeklySlots(timetable) {
   return Object.values(timetable || {}).reduce(
     (sum, arr) => sum + (Array.isArray(arr) ? arr.length : 0),
     0
+  );
+}
+
+function PackSyncStatusSummary({ result, compact = false }) {
+  if (!result) return null;
+  const hasErrors = Boolean(result.error) || (Number(result.errors) || 0) > 0;
+  return (
+    <div
+      data-testid={compact ? 'pack-card-sync-summary' : 'pack-form-sync-summary'}
+      role="status"
+      aria-live="polite"
+      className={`rounded-xl px-3 py-2 text-[11px] space-y-1 border ${
+        hasErrors
+          ? 'bg-[#AE422B]/10 border-[#AE422B]/30 text-[#872E1B] dark:text-[#F8B4A6]'
+          : 'bg-[#3F4F24]/10 dark:bg-[#8FB359]/14 border-[#3F4F24]/25 dark:border-[#8FB359]/30 text-[#2E3B18] dark:text-[#D1EC9E]'
+      }`}
+    >
+      <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 font-mono-num">
+        {result.version !== undefined && result.version !== null && (
+          <span className="font-bold">v{result.version} saved</span>
+        )}
+        {result.synced !== undefined && (
+          <span>synced: <strong>{result.synced}</strong></span>
+        )}
+        {result.alreadyUpToDate !== undefined && (
+          <span>up-to-date: <strong>{result.alreadyUpToDate}</strong></span>
+        )}
+        {result.skippedCustomEdited !== undefined && (
+          <span>custom-skipped: <strong>{result.skippedCustomEdited}</strong></span>
+        )}
+        {result.errors !== undefined && (
+          <span>errors: <strong>{result.errors}</strong></span>
+        )}
+        {result.savedOnly && (
+          <span className="font-sans font-medium">Saved to Firestore (students not synced yet).</span>
+        )}
+      </div>
+      {result.error && (
+        <p className="font-sans leading-snug">{result.error}</p>
+      )}
+      {Array.isArray(result.errorSamples) && result.errorSamples.length > 0 && (
+        <details open className="pt-1">
+          <summary className="cursor-pointer font-sans font-semibold text-[10.5px]">
+            Error details ({result.errorSamples.length})
+          </summary>
+          <ul className="mt-1 space-y-0.5 pl-3 list-disc font-mono-num text-[10px]">
+            {result.errorSamples.map((sample, idx) => (
+              <li key={`${sample.uid || 'err'}_${idx}`}>
+                <span className="font-semibold">{sample.uid}:</span> {sample.error}
+              </li>
+            ))}
+          </ul>
+        </details>
+      )}
+    </div>
   );
 }
 
@@ -56,6 +112,7 @@ export default function TimetablePacksManager({
   const [resolvingId, setResolvingId] = useState(null);
   const [syncingPackId, setSyncingPackId] = useState(null);
   const [syncResultByPack, setSyncResultByPack] = useState({});
+  const [formStatus, setFormStatus] = useState(null);
   const [showJsonImporter, setShowJsonImporter] = useState(false);
   const [editingLivePack, setEditingLivePack] = useState(null);
 
@@ -94,18 +151,13 @@ export default function TimetablePacksManager({
     setSeeding(true);
     try {
       const seed = buildDefaultVnitSeedPack({ updatedBy: user?.uid || 'admin' });
-      const saved = await publishTimetablePack(db, seed, user, { forceInitialVersion: true });
+      const saved = await saveTimetablePackViaApi(seed.packId, seed, user);
       setPacks((prev) => [saved, ...prev.filter((p) => p.packId !== saved.packId)]);
       onPacksChanged?.();
       onShowToast?.(`Seeded ${saved.packId} (v${saved.version})!`);
       setPermissionNotice(false);
     } catch (err) {
-      if (String(err?.code || '').toLowerCase() === 'permission-denied') {
-        setPermissionNotice(true);
-        onShowToast?.('Update Firestore rules to enable timetable pack publishing.', 'error');
-      } else {
-        onShowToast?.(err?.message || 'Failed to seed default pack.', 'error');
-      }
+      onShowToast?.(err?.message || 'Failed to seed default pack.', 'error');
     } finally {
       setSeeding(false);
     }
@@ -200,6 +252,10 @@ export default function TimetablePacksManager({
       subjects: pack.subjects || [],
       timeSlots: pack.timeSlots || [],
       timetable: pack.timetable || {},
+      holidays: pack.holidays || [],
+      holidayRanges: pack.holidayRanges || [],
+      dayOverrides: pack.dayOverrides || {},
+      calendarEvents: pack.calendarEvents || [],
     };
     try {
       await navigator.clipboard.writeText(JSON.stringify(clean, null, 2));
@@ -209,52 +265,43 @@ export default function TimetablePacksManager({
     }
   };
 
-  const handleSyncPackStudents = async (pack) => {
+  const handleSyncPackStudents = async (pack, { force = false } = {}) => {
     if (!isOnline || syncingPackId || !pack?.packId) return;
     setSyncingPackId(pack.packId);
     try {
-      const idToken = user?.getIdToken ? await user.getIdToken() : '';
-      if (!idToken) {
-        onShowToast?.('Sign in again to sync students.', 'error');
-        return;
-      }
-      const resp = await fetch('/api/admin-sync-pack', {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${idToken}`,
-        },
-        body: JSON.stringify({ packId: pack.packId }),
-      });
-      const contentType = String(resp.headers.get('content-type') || '');
-      if (!contentType.includes('application/json')) {
-        onShowToast?.('Sync endpoint inactive in static preview — run on Vercel or dev server.', 'error');
-        return;
-      }
-      const data = await resp.json();
-      if (!resp.ok || !data?.ok) {
-        onShowToast?.(
-          data?.reason === 'missing_service_account'
-            ? 'Configure FIREBASE_SERVICE_ACCOUNT_JSON on server to push pack updates.'
-            : data?.error || 'Could not sync matching students.',
-          'error'
-        );
-        return;
-      }
-      const summaryMsg =
+      const data = await syncTimetablePackViaApi(pack.packId, user, { force });
+      const statusObj = {
+        version: data.version ?? pack.version ?? 1,
+        synced: data.synced ?? 0,
+        alreadyUpToDate: data.alreadyUpToDate ?? 0,
+        skippedCustomEdited: data.skippedCustomEdited ?? 0,
+        errors: data.errors ?? 0,
+        errorSamples: Array.isArray(data.errorSamples) ? data.errorSamples : [],
+        updatedAt: Date.now(),
+      };
+      setSyncResultByPack((prev) => ({ ...prev, [pack.packId]: statusObj }));
+      onShowToast?.(
         data.message ||
-        `Synced ${data.synced ?? 0} students · Skipped ${data.skippedCustomEdited ?? 0} custom-edited`;
-      setSyncResultByPack((prev) => ({ ...prev, [pack.packId]: summaryMsg }));
-      onShowToast?.(summaryMsg);
+          `Synced ${statusObj.synced} students · Skipped ${statusObj.skippedCustomEdited} custom-edited`
+      );
     } catch (err) {
+      setSyncResultByPack((prev) => ({
+        ...prev,
+        [pack.packId]: {
+          version: pack.version ?? 1,
+          error: err?.message || 'Failed to sync matching students.',
+          errors: 1,
+          errorSamples: [],
+          updatedAt: Date.now(),
+        },
+      }));
       onShowToast?.(err?.message || 'Failed to sync matching students.', 'error');
     } finally {
       setSyncingPackId(null);
     }
   };
 
-  const handlePublishUpdate = async (e) => {
-    e.preventDefault();
+  const handleSavePackFromForm = async ({ syncAfter = false } = {}) => {
     if (!isOnline || publishing) return;
     const cleanId = packId.trim();
     if (!cleanId) {
@@ -268,9 +315,10 @@ export default function TimetablePacksManager({
     }
 
     setPublishing(true);
+    setFormStatus(null);
     try {
-      const saved = await publishTimetablePack(
-        db,
+      const saved = await saveTimetablePackViaApi(
+        cleanId,
         {
           packId: cleanId,
           college: 'VNIT Nagpur',
@@ -284,7 +332,7 @@ export default function TimetablePacksManager({
           batchNumber: sourcePayload.batchNumber || 1,
           changelog: changelog.trim() || `Updated timetable to v${nextVersionPreview}.`,
           subjects: sourcePayload.subjects || [],
-          timeSlots: sourcePayload.timeSlots || [],
+          timeSlots: Array.isArray(sourcePayload.timeSlots) ? sourcePayload.timeSlots : [],
           timetable: sourcePayload.timetable || {},
           holidays: sourcePayload.holidays || [],
           holidayRanges: sourcePayload.holidayRanges || sourcePayload.holidays || [],
@@ -294,22 +342,66 @@ export default function TimetablePacksManager({
         },
         user
       );
+
       setPacks((prev) => [saved, ...prev.filter((p) => p.packId !== saved.packId)]);
       setChangelog('');
       setDraftPayload(null);
-      onPacksChanged?.();
-      onShowToast?.(`Published ${saved.packId} v${saved.version}!`);
       setPermissionNotice(false);
-    } catch (err) {
-      if (String(err?.code || '').toLowerCase() === 'permission-denied') {
-        setPermissionNotice(true);
-        onShowToast?.('Firestore rules must allow admin writes to timetablePacks.', 'error');
-      } else {
-        onShowToast?.(err?.message || 'Could not publish pack.', 'error');
+      onPacksChanged?.();
+
+      if (!syncAfter) {
+        const savedSummary = { version: saved.version, savedOnly: true, updatedAt: Date.now() };
+        setFormStatus(savedSummary);
+        setSyncResultByPack((prev) => ({ ...prev, [saved.packId]: savedSummary }));
+        onShowToast?.(`Saved ${saved.packId} v${saved.version}!`);
+        return;
       }
+
+      setSyncingPackId(saved.packId);
+      try {
+        const syncRes = await syncTimetablePackViaApi(saved.packId, user);
+        const statusObj = {
+          version: saved.version,
+          synced: syncRes.synced ?? 0,
+          alreadyUpToDate: syncRes.alreadyUpToDate ?? 0,
+          skippedCustomEdited: syncRes.skippedCustomEdited ?? 0,
+          errors: syncRes.errors ?? 0,
+          errorSamples: Array.isArray(syncRes.errorSamples) ? syncRes.errorSamples : [],
+          updatedAt: Date.now(),
+        };
+        setFormStatus(statusObj);
+        setSyncResultByPack((prev) => ({ ...prev, [saved.packId]: statusObj }));
+        onShowToast?.(`Saved v${saved.version} · ${syncRes.message || 'Sync complete'}`);
+      } catch (syncErr) {
+        const errObj = {
+          version: saved.version,
+          error: syncErr?.message || 'Pack saved, but student sync failed.',
+          errors: 1,
+          errorSamples: [],
+          updatedAt: Date.now(),
+        };
+        setFormStatus(errObj);
+        setSyncResultByPack((prev) => ({ ...prev, [saved.packId]: errObj }));
+        onShowToast?.(errObj.error, 'error');
+      } finally {
+        setSyncingPackId(null);
+      }
+    } catch (err) {
+      setFormStatus({
+        error: err?.message || 'Could not save pack.',
+        errors: 1,
+        errorSamples: [],
+        updatedAt: Date.now(),
+      });
+      onShowToast?.(err?.message || 'Could not save pack.', 'error');
     } finally {
       setPublishing(false);
     }
+  };
+
+  const handlePublishUpdate = async (e) => {
+    e.preventDefault();
+    await handleSavePackFromForm({ syncAfter: true });
   };
 
   const handleApproveSubmission = async (sub) => {
@@ -321,8 +413,8 @@ export default function TimetablePacksManager({
         branch: sub.branch || 'branch',
         semesterLabel: sub.semesterLabel || 'sem',
       });
-      const published = await publishTimetablePack(
-        db,
+      const published = await saveTimetablePackViaApi(
+        slug,
         {
           packId: slug,
           college: sub.college || 'VNIT Nagpur',
@@ -335,7 +427,7 @@ export default function TimetablePacksManager({
           version: 1,
           changelog: sub.note || `Approved submission from ${sub.submittedByName || 'student'}.`,
           subjects: sub.subjects || [],
-          timeSlots: sub.timeSlots || [],
+          timeSlots: Array.isArray(sub.timeSlots) ? sub.timeSlots : [],
           timetable: sub.timetable || {},
           holidays: sub.holidays || [],
           holidayRanges: sub.holidays || [],
@@ -343,14 +435,13 @@ export default function TimetablePacksManager({
           calendarEvents: [],
           active: true,
         },
-        user,
-        { forceInitialVersion: true }
+        user
       );
       await resolveTimetableSubmission(db, sub.id, 'approved', user?.uid || 'admin');
       setPacks((prev) => [published, ...prev.filter((p) => p.packId !== published.packId)]);
       setSubmissions((prev) => prev.filter((item) => item.id !== sub.id));
       onPacksChanged?.();
-      onShowToast?.(`Approved & published ${published.packId} (v${published.version})!`);
+      onShowToast?.(`Approved & saved ${published.packId} (v${published.version})!`);
     } catch (err) {
       if (String(err?.code || '').toLowerCase() === 'permission-denied') {
         setPermissionNotice(true);
@@ -400,7 +491,7 @@ export default function TimetablePacksManager({
             className="glass-jewel-olive inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full text-xs font-semibold cursor-pointer"
           >
             <FileJson className="w-3.5 h-3.5" />
-            <span>Import JSON Pack(s)</span>
+            <span>Import / Paste Pack JSON</span>
           </button>
           <button
             type="button"
@@ -496,9 +587,7 @@ export default function TimetablePacksManager({
                   {pack.changelog || 'No changelog'}
                 </p>
                 {syncResultByPack[pack.packId] && (
-                  <p className="text-[10.5px] font-medium text-[#3F5E24] dark:text-[#A8D16D] tabular-nums">
-                    {syncResultByPack[pack.packId]}
-                  </p>
+                  <PackSyncStatusSummary result={syncResultByPack[pack.packId]} compact />
                 )}
                 <div className="flex flex-wrap items-center justify-between gap-2 pt-1.5 border-t border-black/[0.06] dark:border-white/[0.08] text-[10px] font-mono-num text-[#5C6152] dark:text-[#A5AE98]">
                   <span>
@@ -698,6 +787,8 @@ export default function TimetablePacksManager({
           />
         </div>
 
+        <PackSyncStatusSummary result={formStatus} />
+
         <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
           <p className="text-[11px] font-mono-num text-[#5C6152] dark:text-[#A5AE98]">
             {previewSource
@@ -708,14 +799,33 @@ export default function TimetablePacksManager({
                 } overrides`
               : 'Load from your current setup or pick a published pack ID above.'}
           </p>
-          <button
-            type="submit"
-            disabled={!isOnline || publishing}
-            className="glass-jewel-olive inline-flex items-center gap-1.5 px-4 py-2 rounded-full text-xs font-semibold disabled:opacity-50 cursor-pointer"
-          >
-            <Send className="w-3.5 h-3.5" />
-            <span>{publishing ? 'Publishing…' : `Publish v${nextVersionPreview}`}</span>
-          </button>
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              data-testid="quick-save-only-btn"
+              disabled={!isOnline || publishing}
+              onClick={() => handleSavePackFromForm({ syncAfter: false })}
+              className="glass-liquid-pill inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full text-xs font-semibold text-[#3F4F24] dark:text-[#C5E395] disabled:opacity-50 cursor-pointer"
+            >
+              <Database className="w-3.5 h-3.5" />
+              <span>Save Only</span>
+            </button>
+            <button
+              type="submit"
+              data-testid="quick-save-and-sync-btn"
+              disabled={!isOnline || publishing}
+              className="glass-jewel-olive inline-flex items-center gap-1.5 px-4 py-2 rounded-full text-xs font-semibold disabled:opacity-50 cursor-pointer"
+            >
+              <Send className="w-3.5 h-3.5" />
+              <span>
+                {publishing
+                  ? syncingPackId
+                    ? 'Syncing Students…'
+                    : 'Saving…'
+                  : `Save & Sync Students (v${nextVersionPreview})`}
+              </span>
+            </button>
+          </div>
         </div>
       </form>
 
@@ -804,8 +914,11 @@ export default function TimetablePacksManager({
               isOnline={isOnline}
               onClose={() => setEditingLivePack(null)}
               onShowToast={onShowToast}
-              onPublished={(saved) => {
+              onPublished={(saved, syncResult) => {
                 setPacks((prev) => [saved, ...prev.filter((p) => p.packId !== saved.packId)]);
+                if (syncResult) {
+                  setSyncResultByPack((prev) => ({ ...prev, [saved.packId]: syncResult }));
+                }
                 onPacksChanged?.();
               }}
             />

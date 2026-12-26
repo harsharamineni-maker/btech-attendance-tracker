@@ -29,6 +29,29 @@ import {
   doesUserDocMatchTargetPack,
 } from '../src/utils/timetablePacks.js';
 
+function canonicalStringify(value) {
+  const seen = new WeakSet();
+  const sortValue = (v) => {
+    if (v === null || v === undefined) return null;
+    if (typeof v !== 'object') return v;
+    if (seen.has(v)) return null;
+    seen.add(v);
+    if (Array.isArray(v)) {
+      return v.map(sortValue);
+    }
+    const sorted = {};
+    Object.keys(v)
+      .sort()
+      .forEach((k) => {
+        if (v[k] !== undefined) {
+          sorted[k] = sortValue(v[k]);
+        }
+      });
+    return sorted;
+  };
+  return JSON.stringify(sortValue(value));
+}
+
 export default async function handler(req, res) {
   if (req.method !== 'POST') {
     res.setHeader('Allow', 'POST');
@@ -56,6 +79,7 @@ export default async function handler(req, res) {
 
   const body = req.body && typeof req.body === 'object' ? req.body : {};
   const packId = String(body.packId || '').trim();
+  const forceSync = body.force === true;
   if (!packId) {
     return res.status(400).json({ ok: false, error: 'Missing required field "packId".' });
   }
@@ -139,19 +163,35 @@ export default async function handler(req, res) {
     if (Object.prototype.hasOwnProperty.call(userDoc, 'semesterEnd')) strayRootKeys.push('semesterEnd');
     const hasRootSemesterFields = strayRootKeys.length > 0;
 
+    const subjectsDrifted =
+      canonicalStringify(userDoc.subjects || []) !== canonicalStringify(nextState.subjects || []);
+    const timeSlotsDrifted =
+      canonicalStringify(userDoc.timeSlots || []) !== canonicalStringify(nextState.timeSlots || []);
+    const timetableDrifted =
+      canonicalStringify(userDoc.timetable || {}) !== canonicalStringify(nextState.timetable || {});
     const holidaysDrifted =
-      JSON.stringify(userDoc.holidays || []) !== JSON.stringify(nextState.holidays || []);
+      canonicalStringify(userDoc.holidays || []) !== canonicalStringify(nextState.holidays || []);
     const holidayRangesDrifted =
-      JSON.stringify(userDoc.holidayRanges || []) !== JSON.stringify(nextState.holidayRanges || []);
+      canonicalStringify(userDoc.holidayRanges || []) !== canonicalStringify(nextState.holidayRanges || []);
+    const dayOverridesDrifted =
+      canonicalStringify(userDoc.dayOverrides || {}) !== canonicalStringify(nextState.dayOverrides || {});
+    const calendarEventsDrifted =
+      canonicalStringify(userDoc.calendarEvents || []) !== canonicalStringify(nextState.calendarEvents || []);
 
     const upToDate =
+      !forceSync &&
       !match.isLegacyRelink &&
       !hasRootSemesterFields &&
       userVersion >= targetVersion &&
       userSemStart === targetSemStart &&
       userSemEnd === targetSemEnd &&
+      !subjectsDrifted &&
+      !timeSlotsDrifted &&
+      !timetableDrifted &&
       !holidaysDrifted &&
-      !holidayRangesDrifted;
+      !holidayRangesDrifted &&
+      !dayOverridesDrifted &&
+      !calendarEventsDrifted;
 
     if (upToDate) {
       alreadyUpToDate += 1;

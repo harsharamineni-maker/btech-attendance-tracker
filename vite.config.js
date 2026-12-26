@@ -81,7 +81,9 @@ function localVisionApiPlugin(mode) {
         '/api/cron-notify': '/api/cron-notify.js',
         '/api/admin-notify': '/api/admin-notify.js',
         '/api/admin-calendar': '/api/admin-calendar.js',
+        '/api/admin-save-pack': '/api/admin-save-pack.js',
         '/api/admin-sync-pack': '/api/admin-sync-pack.js',
+        '/api/admin-impersonate': '/api/admin-impersonate.js',
       };
 
       server.middlewares.use(async (req, res, next) => {

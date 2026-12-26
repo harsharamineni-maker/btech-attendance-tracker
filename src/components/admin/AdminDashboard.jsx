@@ -60,6 +60,7 @@ import { getBranchMeta, VNIT_S2027_BRANCHES } from '../../data/vnitS2027Preset';
 import StudentDetailDrawer from './StudentDetailDrawer';
 import HolidaySilenceCard from './HolidaySilenceCard';
 import TimetablePacksManager from './TimetablePacksManager';
+import AdminImpersonateCard from './AdminImpersonateCard';
 
 const YEAR_PILLS = ['All Years', '1st Year', '2nd Year', '3rd Year', '4th Year'];
 
@@ -1493,6 +1494,9 @@ service cloud.firestore {
 
           {/* Holiday & Semester Silence Control Card */}
           <HolidaySilenceCard user={user} isOnline={isOnline} onShowToast={onShowToast} />
+
+          {/* Admin-only Debug: Login by UID (Custom Token) */}
+          <AdminImpersonateCard user={user} isOnline={isOnline} onShowToast={onShowToast} />
 
           {/* Search, Risk Strip & Sort */}
           <div className="glass-liquid-card rounded-2xl p-4 space-y-3">

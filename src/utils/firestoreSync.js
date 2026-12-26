@@ -643,6 +643,115 @@ export async function publishTimetablePack(db, packData, adminUser = null, { for
 }
 
 /**
+ * Route an Admin Timetable Pack save strictly through `POST /api/admin-save-pack`
+ * so Firestore Admin REST persists the document (never silently blocked by client rules)
+ * and auto-increments `version`. Updates local pack cache immediately on success.
+ */
+export async function saveTimetablePackViaApi(packId, packData, adminUser = null) {
+  const cleanId = String(packId || packData?.packId || '').trim();
+  if (!cleanId) {
+    throw new Error('Missing packId.');
+  }
+  const idToken = adminUser?.getIdToken ? await adminUser.getIdToken() : '';
+  if (!idToken) {
+    const err = new Error('Sign in again to save timetable packs.');
+    err.code = 'auth-required';
+    throw err;
+  }
+
+  const payloadPack = {
+    ...(packData && typeof packData === 'object' ? packData : {}),
+    packId: cleanId,
+  };
+  delete payloadPack.id;
+
+  const resp = await fetch('/api/admin-save-pack', {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${idToken}`,
+    },
+    body: JSON.stringify({ packId: cleanId, pack: payloadPack }),
+  });
+
+  const contentType = String(resp.headers.get('content-type') || '');
+  if (!contentType.includes('application/json')) {
+    const err = new Error('Save endpoint inactive in static preview — run on Vercel or dev server.');
+    err.code = 'preview-inactive';
+    throw err;
+  }
+
+  const data = await resp.json();
+  if (!resp.ok || !data?.ok) {
+    const err = new Error(
+      data?.reason === 'missing_service_account'
+        ? 'Configure FIREBASE_SERVICE_ACCOUNT_JSON on server to save timetable packs.'
+        : data?.error || `Failed to save pack (HTTP ${resp.status}).`
+    );
+    err.code = data?.reason || `http-${resp.status}`;
+    err.status = resp.status;
+    throw err;
+  }
+
+  const savedDoc = {
+    ...payloadPack,
+    ...(data.doc && typeof data.doc === 'object' ? data.doc : {}),
+    packId: data.packId || cleanId,
+    version: data.version || data.doc?.version || 1,
+  };
+
+  const prevCached = readCachedTimetablePacks().filter((p) => p?.packId !== savedDoc.packId);
+  writeCachedTimetablePacks([savedDoc, ...prevCached]);
+  return savedDoc;
+}
+
+/**
+ * Push a saved official pack to all matching untouched students via `POST /api/admin-sync-pack`.
+ */
+export async function syncTimetablePackViaApi(packId, adminUser = null, { force = false } = {}) {
+  const cleanId = String(packId || '').trim();
+  if (!cleanId) {
+    throw new Error('Missing packId.');
+  }
+  const idToken = adminUser?.getIdToken ? await adminUser.getIdToken() : '';
+  if (!idToken) {
+    const err = new Error('Sign in again to sync students.');
+    err.code = 'auth-required';
+    throw err;
+  }
+
+  const resp = await fetch('/api/admin-sync-pack', {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${idToken}`,
+    },
+    body: JSON.stringify({ packId: cleanId, ...(force ? { force: true } : {}) }),
+  });
+
+  const contentType = String(resp.headers.get('content-type') || '');
+  if (!contentType.includes('application/json')) {
+    const err = new Error('Sync endpoint inactive in static preview — run on Vercel or dev server.');
+    err.code = 'preview-inactive';
+    throw err;
+  }
+
+  const data = await resp.json();
+  if (!resp.ok || !data?.ok) {
+    const err = new Error(
+      data?.reason === 'missing_service_account'
+        ? 'Configure FIREBASE_SERVICE_ACCOUNT_JSON on server to push pack updates.'
+        : data?.error || 'Could not sync matching students.'
+    );
+    err.code = data?.reason || `http-${resp.status}`;
+    err.status = resp.status;
+    throw err;
+  }
+
+  return data;
+}
+
+/**
  * Community submission: write a student's verified timetable to `timetableSubmissions/{autoId}`.
  */
 export async function submitBranchTimetable(db, submission, user = null) {

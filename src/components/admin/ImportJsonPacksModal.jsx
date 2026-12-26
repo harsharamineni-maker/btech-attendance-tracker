@@ -4,6 +4,7 @@ import {
   AlertCircle,
   CheckCircle2,
   Copy,
+  Database,
   Edit3,
   FileJson,
   Send,
@@ -12,8 +13,10 @@ import {
 } from 'lucide-react';
 import ModalPortal from '../ui/ModalPortal';
 import WeeklyTimetableBuilder from '../timetable/WeeklyTimetableBuilder';
-import { db } from '../../firebase';
-import { publishTimetablePack } from '../../utils/firestoreSync';
+import {
+  saveTimetablePackViaApi,
+  syncTimetablePackViaApi,
+} from '../../utils/firestoreSync';
 import {
   classifyDraftPublishAction,
   parseAndValidatePacksJson,
@@ -36,7 +39,7 @@ export default function ImportJsonPacksModal({
   const [validPacks, setValidPacks] = useState([]);
   const [errors, setErrors] = useState([]);
   const [editingDraftId, setEditingDraftId] = useState(null);
-  const [publishing, setPublishing] = useState(false);
+  const [publishingMode, setPublishingMode] = useState(null); // null | 'save' | 'sync'
   const [publishResults, setPublishResults] = useState({});
 
   useEffect(() => {
@@ -103,39 +106,74 @@ export default function ImportJsonPacksModal({
     setEditingDraftId(null);
   };
 
-  const handleBulkPublish = async () => {
-    if (!isOnline || publishing || validPacks.length === 0) return;
-    setPublishing(true);
+  const handleBulkSave = async ({ syncAfter = false } = {}) => {
+    if (!isOnline || publishingMode || validPacks.length === 0) return;
+    setPublishingMode(syncAfter ? 'sync' : 'save');
     const nextResults = { ...publishResults };
     let okCount = 0;
 
     for (const pack of validPacks) {
       try {
-        const saved = await publishTimetablePack(
-          db,
-          {
-            ...pack,
-            timeSlots: pack.timeSlots?.length ? pack.timeSlots : VNIT_TIME_SLOTS,
-          },
-          user
-        );
-        nextResults[pack.draftId] = { ok: true, msg: `Published v${saved.version}` };
+        const cleanPackPayload = {
+          ...pack,
+          timeSlots: Array.isArray(pack.timeSlots) && pack.timeSlots.length > 0
+            ? pack.timeSlots
+            : adminState?.timeSlots?.length
+            ? adminState.timeSlots
+            : VNIT_TIME_SLOTS,
+        };
+        delete cleanPackPayload.draftId;
+        delete cleanPackPayload.weeklyHours;
+
+        const saved = await saveTimetablePackViaApi(pack.packId, cleanPackPayload, user);
         okCount += 1;
+
+        if (!syncAfter) {
+          nextResults[pack.draftId] = {
+            ok: true,
+            version: saved.version,
+            savedOnly: true,
+          };
+        } else {
+          try {
+            const syncRes = await syncTimetablePackViaApi(saved.packId, user);
+            nextResults[pack.draftId] = {
+              ok: (syncRes.errors ?? 0) === 0,
+              version: saved.version,
+              synced: syncRes.synced ?? 0,
+              alreadyUpToDate: syncRes.alreadyUpToDate ?? 0,
+              skippedCustomEdited: syncRes.skippedCustomEdited ?? 0,
+              errors: syncRes.errors ?? 0,
+              errorSamples: Array.isArray(syncRes.errorSamples) ? syncRes.errorSamples : [],
+            };
+          } catch (syncErr) {
+            nextResults[pack.draftId] = {
+              ok: false,
+              version: saved.version,
+              errors: 1,
+              error: syncErr?.message || 'Saved pack, but student sync failed.',
+              errorSamples: [],
+            };
+          }
+        }
       } catch (err) {
-        const isPerm = String(err?.code || '').toLowerCase() === 'permission-denied';
         nextResults[pack.draftId] = {
           ok: false,
-          msg: isPerm
-            ? 'Permission denied — deploy updated firestore.rules'
-            : err?.message || 'Failed to publish',
+          errors: 1,
+          error: err?.message || 'Failed to save pack.',
+          errorSamples: [],
         };
       }
       setPublishResults({ ...nextResults });
     }
 
-    setPublishing(false);
+    setPublishingMode(null);
     if (okCount > 0) {
-      onShowToast?.(`Published ${okCount} pack${okCount === 1 ? '' : 's'} successfully!`);
+      onShowToast?.(
+        syncAfter
+          ? `Saved & synced ${okCount} pack${okCount === 1 ? '' : 's'}!`
+          : `Saved ${okCount} pack${okCount === 1 ? '' : 's'}!`
+      );
       onPublished?.();
     }
   };
@@ -288,18 +326,41 @@ export default function ImportJsonPacksModal({
                               </span>
                             </div>
                             <p className="text-[11px] text-[#4A5042] dark:text-[#A5AE98] truncate tabular-nums">
-                              <span className="font-mono-num">{pack.packId}</span> · {pack.subjects.length} subjects · {pack.weeklyHours} hrs/wk
+                              <span className="font-mono-num">{pack.packId}</span>
+                              {pack.semesterStart || pack.semesterEnd
+                                ? ` · ${pack.semesterStart || '—'} → ${pack.semesterEnd || '—'}`
+                                : ''}
+                            </p>
+                            <p className="text-[10.5px] font-mono-num text-[#5C6152] dark:text-[#A5AE98]">
+                              {pack.subjects.length} subjects · {pack.weeklyHours} hrs/wk · {pack.holidays?.length || 0} holidays · {pack.holidayRanges?.length || 0} ranges · {Object.keys(pack.dayOverrides || {}).length} overrides
                             </p>
                             {res && (
-                              <p
-                                className={`text-[11px] font-medium ${
+                              <div
+                                role="status"
+                                aria-live="polite"
+                                className={`mt-1 rounded-lg px-2.5 py-1.5 text-[10.5px] border space-y-0.5 ${
                                   res.ok
-                                    ? 'text-[#3F4F24] dark:text-[#9AC062]'
-                                    : 'text-[#AE422B] dark:text-[#F09A8C]'
+                                    ? 'bg-[#3F4F24]/10 dark:bg-[#8FB359]/14 border-[#3F4F24]/25 text-[#2E3B18] dark:text-[#D1EC9E]'
+                                    : 'bg-[#AE422B]/10 border-[#AE422B]/30 text-[#872E1B] dark:text-[#F8B4A6]'
                                 }`}
                               >
-                                {res.msg}
-                              </p>
+                                <div className="flex flex-wrap items-center gap-x-2.5 gap-y-0.5 font-mono-num">
+                                  {res.version !== undefined && <span className="font-bold">v{res.version} saved</span>}
+                                  {res.synced !== undefined && <span>synced: <strong>{res.synced}</strong></span>}
+                                  {res.alreadyUpToDate !== undefined && <span>up-to-date: <strong>{res.alreadyUpToDate}</strong></span>}
+                                  {res.skippedCustomEdited !== undefined && <span>custom-skipped: <strong>{res.skippedCustomEdited}</strong></span>}
+                                  {res.errors !== undefined && <span>errors: <strong>{res.errors}</strong></span>}
+                                  {res.savedOnly && <span className="font-sans">Saved to Firestore.</span>}
+                                </div>
+                                {res.error && <p className="font-sans">{res.error}</p>}
+                                {Array.isArray(res.errorSamples) && res.errorSamples.length > 0 && (
+                                  <ul className="pl-3 list-disc font-mono-num text-[10px]">
+                                    {res.errorSamples.map((s, sIdx) => (
+                                      <li key={`${s.uid}_${sIdx}`}><strong>{s.uid}:</strong> {s.error}</li>
+                                    ))}
+                                  </ul>
+                                )}
+                              </div>
                             )}
                           </div>
                           <button
@@ -394,19 +455,32 @@ export default function ImportJsonPacksModal({
               Close
             </button>
             {!editingDraft && (
-              <button
-                type="button"
-                disabled={validPacks.length === 0 || publishing || !isOnline}
-                onClick={handleBulkPublish}
-                className="glass-jewel-olive min-h-[40px] inline-flex items-center gap-1.5 px-4 py-2 rounded-full text-xs font-semibold disabled:opacity-50 cursor-pointer"
-              >
-                <Send className="w-3.5 h-3.5" aria-hidden="true" />
-                <span>
-                  {publishing
-                    ? 'Publishing…'
-                    : `Publish ${validPacks.length} Pack${validPacks.length === 1 ? '' : 's'}`}
-                </span>
-              </button>
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  data-testid="json-save-only-btn"
+                  disabled={validPacks.length === 0 || Boolean(publishingMode) || !isOnline}
+                  onClick={() => handleBulkSave({ syncAfter: false })}
+                  className="glass-liquid-pill min-h-[40px] inline-flex items-center gap-1.5 px-4 py-2 rounded-full text-xs font-semibold text-[#3F4F24] dark:text-[#C5E395] disabled:opacity-50 cursor-pointer"
+                >
+                  <Database className="w-3.5 h-3.5" aria-hidden="true" />
+                  <span>{publishingMode === 'save' ? 'Saving…' : 'Save Only'}</span>
+                </button>
+                <button
+                  type="button"
+                  data-testid="json-save-and-sync-btn"
+                  disabled={validPacks.length === 0 || Boolean(publishingMode) || !isOnline}
+                  onClick={() => handleBulkSave({ syncAfter: true })}
+                  className="glass-jewel-olive min-h-[40px] inline-flex items-center gap-1.5 px-4 py-2 rounded-full text-xs font-semibold disabled:opacity-50 cursor-pointer"
+                >
+                  <Send className="w-3.5 h-3.5" aria-hidden="true" />
+                  <span>
+                    {publishingMode === 'sync'
+                      ? 'Saving & Syncing…'
+                      : `Save & Sync ${validPacks.length} Pack${validPacks.length === 1 ? '' : 's'}`}
+                  </span>
+                </button>
+              </div>
             )}
           </div>
         </motion.div>

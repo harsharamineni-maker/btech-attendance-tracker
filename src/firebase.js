@@ -3,6 +3,7 @@ import {
   getAuth,
   getRedirectResult,
   GoogleAuthProvider,
+  signInWithCustomToken,
   signInWithPopup,
   signInWithRedirect,
 } from 'firebase/auth';
@@ -68,6 +69,13 @@ export async function signInWithGoogleRedirect() {
 export async function consumeGoogleRedirectResult() {
   if (!isFirebaseConfigured || !auth) return null;
   return getRedirectResult(auth);
+}
+
+export async function signInWithImpersonationToken(customToken) {
+  if (!isFirebaseConfigured || !auth) {
+    throw new Error('Firebase Auth is not configured.');
+  }
+  return signInWithCustomToken(auth, customToken);
 }
 
 export { app, auth, googleProvider, db };
