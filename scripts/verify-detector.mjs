@@ -3,6 +3,14 @@ import {
   validateAndSanitizeCalendar,
   validateAndSanitizeTimetable,
 } from '../api/_scheduleValidator.js';
+import {
+  eachDateInRange,
+  getNonTeachingEntryForDate,
+  isNonTeachingDate,
+  parseLocalDate,
+} from '../src/utils/dateUtils.js';
+import { getEffectiveDayInfo } from '../src/utils/scheduleEngine.js';
+import { getSubjectWiseSummary } from '../src/utils/attendanceMath.js';
 
 // 1. Timetable Validator Fixtures
 const ttResult = validateAndSanitizeTimetable(
@@ -136,5 +144,102 @@ assert.deepEqual(
 assert.equal(calResult.dayOverrides[0].confidence, 'medium');
 assert.equal(calResult.defects.length, 0, 'All calendar invariants should pass cleanly');
 assert.ok(calResult.autoFixes.some((f) => f.includes('Jan 9, 2027')));
+
+// 3. holidayRanges non-teaching enforcement (exam_break & vacation NOT duplicated in holidays)
+const testHolidayRanges = [
+  { id: 'mid', label: 'Mid-Semester Examinations', startDate: '2027-02-22', endDate: '2027-03-02', category: 'exam_break' },
+  { id: 'prep', label: 'Preparation Break', startDate: '2027-04-22', endDate: '2027-04-25', category: 'holiday' },
+  { id: 'endsem', label: 'End-Semester Examinations', startDate: '2027-04-26', endDate: '2027-05-04', category: 'exam_break' },
+];
+const testState = {
+  profile: { semesterStart: '2027-01-04', semesterEnd: '2027-05-04', targetPercentage: 75 },
+  subjects: [{ id: 'CSLA102-L', code: 'CSLA102', name: 'DSPD', type: 'Lecture', weight: 1 }],
+  timeSlots: [{ id: 'slot_1', label: '08:00 – 08:55', startTime: '08:00', endTime: '08:55' }],
+  timetable: {
+    Mon: [{ id: 'm1', slotId: 'slot_1', subjectId: 'CSLA102-L', weight: 1 }],
+    Tue: [{ id: 't1', slotId: 'slot_1', subjectId: 'CSLA102-L', weight: 1 }],
+    Wed: [{ id: 'w1', slotId: 'slot_1', subjectId: 'CSLA102-L', weight: 1 }],
+    Thu: [{ id: 'th1', slotId: 'slot_1', subjectId: 'CSLA102-L', weight: 1 }],
+    Fri: [{ id: 'f1', slotId: 'slot_1', subjectId: 'CSLA102-L', weight: 1 }],
+    Sat: [],
+  },
+  holidays: [],
+  holidayRanges: testHolidayRanges,
+  dayOverrides: {},
+  logs: {},
+};
+
+const blockedRanges = [
+  ...eachDateInRange('2027-02-22', '2027-03-02'),
+  ...eachDateInRange('2027-04-22', '2027-05-04'),
+];
+let workingDaysInBlocked = 0;
+for (const d of blockedRanges) {
+  assert.equal(isNonTeachingDate(d, testState.holidays, testState.holidayRanges), true, `Expected ${d} to be non-teaching`);
+  const info = getEffectiveDayInfo(d, testState);
+  assert.equal(info.mode, 'holiday', `Expected mode=holiday on ${d}`);
+  assert.equal(info.slots.length, 0, `Expected 0 scheduled classes on ${d}`);
+  const dayOfWeek = parseLocalDate(d).getDay();
+  if (!isNonTeachingDate(d, testState.holidays, testState.holidayRanges) && dayOfWeek !== 0) {
+    workingDaysInBlocked += 1;
+  }
+}
+assert.equal(workingDaysInBlocked, 0, 'Expected 0 working days inside exam_break / holidayRanges');
+assert.equal(testState.profile.semesterEnd, '2027-05-04', 'semesterEnd must remain 2027-05-04');
+assert.equal(
+  getNonTeachingEntryForDate('2027-04-28', [], testHolidayRanges)?.label,
+  'End-Semester Examinations'
+);
+
+// Compare projected total classes with & without holidayRanges: exact Mon-Fri days in blocked ranges removed
+const summaryWithRanges = getSubjectWiseSummary(
+  testState.subjects,
+  testState.logs,
+  testState.profile,
+  {},
+  testState.timetable,
+  testState.holidays,
+  '2027-01-04',
+  testState.dayOverrides,
+  {},
+  testState.holidayRanges
+);
+const summaryWithoutRanges = getSubjectWiseSummary(
+  testState.subjects,
+  testState.logs,
+  testState.profile,
+  {},
+  testState.timetable,
+  [],
+  '2027-01-04',
+  {},
+  {},
+  []
+);
+const blockedWeekdays = blockedRanges.filter((d) => {
+  const dow = parseLocalDate(d).getDay();
+  return dow >= 1 && dow <= 5;
+}).length;
+assert.equal(
+  summaryWithoutRanges.subjectStatsMap['CSLA102-L'].totalSemesterSessions -
+    summaryWithRanges.subjectStatsMap['CSLA102-L'].totalSemesterSessions,
+  blockedWeekdays,
+  'Projection must exclude every Mon-Fri date inside holidayRanges'
+);
+
+// Confirm 0 scheduled classes when projecting strictly inside 2027-04-22..2027-05-04
+const endExamWindow = getSubjectWiseSummary(
+  testState.subjects,
+  {},
+  { semesterStart: '2027-04-22', semesterEnd: '2027-05-04', targetPercentage: 75 },
+  {},
+  testState.timetable,
+  [],
+  '2027-04-22',
+  {},
+  {},
+  testHolidayRanges
+);
+assert.equal(endExamWindow.subjectStatsMap['CSLA102-L'].totalSemesterSessions, 0);
 
 console.log('ALL_4LAYER_DETECTOR_ASSERTIONS_PASSED');

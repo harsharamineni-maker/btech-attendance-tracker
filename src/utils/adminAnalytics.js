@@ -132,6 +132,7 @@ export function normalizeStudentRecord(docOrObj, todayIso = getTodayLocal()) {
   const logs = normalizeLogsWithMetadata(raw.logs).logs;
   const timetable = raw.timetable && typeof raw.timetable === 'object' ? raw.timetable : {};
   const holidays = Array.isArray(raw.holidays) ? raw.holidays : [];
+  const holidayRanges = Array.isArray(raw.holidayRanges) ? raw.holidayRanges : [];
   const dayOverrides =
     raw.dayOverrides && typeof raw.dayOverrides === 'object' ? raw.dayOverrides : {};
 
@@ -144,7 +145,8 @@ export function normalizeStudentRecord(docOrObj, todayIso = getTodayLocal()) {
     holidays,
     todayIso,
     dayOverrides,
-    raw.officialBaselines && typeof raw.officialBaselines === 'object' ? raw.officialBaselines : {}
+    raw.officialBaselines && typeof raw.officialBaselines === 'object' ? raw.officialBaselines : {},
+    holidayRanges
   );
 
   const targetPct = Number(profile.targetPercentage) || 75;

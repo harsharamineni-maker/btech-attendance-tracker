@@ -98,7 +98,12 @@ export function evaluateGlobalSilenceGate(calendar = null, { istDate = '', istWe
     };
   }
   if (Array.isArray(cal.holidays) && istDate) {
-    const hit = cal.holidays.find((h) => h?.date === istDate);
+    const hit = cal.holidays.find((h) => {
+      const start = h?.startDate || h?.start || h?.date;
+      if (!start) return false;
+      const end = h?.endDate || h?.end || start;
+      return start <= istDate && istDate <= end;
+    });
     if (hit) {
       return {
         skip: true,
@@ -109,9 +114,12 @@ export function evaluateGlobalSilenceGate(calendar = null, { istDate = '', istWe
     }
   }
   if (Array.isArray(cal.holidayRanges) && istDate) {
-    const hitRange = cal.holidayRanges.find(
-      (r) => r?.start && r?.end && r.start <= istDate && istDate <= r.end
-    );
+    const hitRange = cal.holidayRanges.find((r) => {
+      const start = r?.startDate || r?.start || r?.date;
+      if (!start) return false;
+      const end = r?.endDate || r?.end || start;
+      return start <= istDate && istDate <= end;
+    });
     if (hitRange) {
       return {
         skip: true,

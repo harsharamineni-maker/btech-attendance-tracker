@@ -17,8 +17,9 @@ import {
   formatLocalDate,
   formatMonthYear,
   formatPrettyDate,
-  getHolidayForDate,
+  getNonTeachingEntryForDate,
   getTodayIst,
+  isNonTeachingDate,
   isWithinSemester,
   parseLocalDate,
 } from '../../utils/dateUtils';
@@ -27,6 +28,7 @@ import {
   getEffectiveDayInfo,
   getMergedTimeRange,
   getSlotSpanCount,
+  mergeHolidayLists,
 } from '../../utils/scheduleEngine';
 import {
   getDayLogSummary,
@@ -109,7 +111,8 @@ export default function CalendarHistory({
     const isPreSem = todayIso < semStart;
     const isPostSem = todayIso > semEnd;
 
-    const holidayTicks = (state.holidays || [])
+    const allNonTeaching = mergeHolidayLists(state.holidays || [], state.holidayRanges || []);
+    const holidayTicks = allNonTeaching
       .map((h) => {
         const s = h?.startDate || h?.date;
         if (!s) return null;
@@ -131,7 +134,7 @@ export default function CalendarHistory({
       })
       .filter(Boolean);
 
-    // Count remaining scheduled working days (excl. Sundays & holidays)
+    // Count remaining scheduled working days (excl. Sundays, holidays & holidayRanges/exam breaks)
     let remainingWorkingDays = 0;
     const startCursor = isPreSem ? semStart : todayIso;
     if (!isPostSem) {
@@ -141,9 +144,9 @@ export default function CalendarHistory({
       while (cursor <= endDt && guard < 240) {
         const iso = formatLocalDate(cursor);
         const dayOfWeek = cursor.getDay();
-        const isHoliday = Boolean(getHolidayForDate(iso, state.holidays || []));
+        const isNonTeaching = isNonTeachingDate(iso, state.holidays || [], state.holidayRanges || []);
         const hasOverride = Boolean(state.dayOverrides?.[iso]);
-        if (!isHoliday && (dayOfWeek !== 0 || hasOverride)) {
+        if (!isNonTeaching && (dayOfWeek !== 0 || hasOverride)) {
           remainingWorkingDays += 1;
         }
         cursor.setDate(cursor.getDate() + 1);
@@ -160,7 +163,7 @@ export default function CalendarHistory({
       remainingWorkingDays,
       daysUntilStart: isPreSem ? diffDaysLocal(todayIso, semStart) : 0,
     };
-  }, [semStart, semEnd, todayIso, state.holidays, state.dayOverrides]);
+  }, [semStart, semEnd, todayIso, state.holidays, state.holidayRanges, state.dayOverrides]);
 
   const calendarCells = useMemo(() => {
     const firstDayOfMonth = new Date(viewYear, viewMonth, 1);
@@ -219,12 +222,13 @@ export default function CalendarHistory({
         semesterStart: semStart,
         semesterEnd: semEnd,
         holidays: state.holidays || [],
+        holidayRanges: state.holidayRanges || [],
         dayOverrides: state.dayOverrides || {},
         timetable: state.timetable || {},
         timeSlots: state.timeSlots || [],
         maxLookaheadDays: 60,
       }),
-    [todayIso, semStart, semEnd, state.holidays, state.dayOverrides, state.timetable, state.timeSlots]
+    [todayIso, semStart, semEnd, state.holidays, state.holidayRanges, state.dayOverrides, state.timetable, state.timeSlots]
   );
 
   const bridgeByDate = useMemo(
@@ -448,7 +452,8 @@ export default function CalendarHistory({
               const isToday = todayIso === cell.iso;
               const inSemester = isWithinSemester(cell.iso, state.profile);
               const isBoundary = cell.iso === semStart || cell.iso === semEnd;
-              const holiday = getHolidayForDate(cell.iso, state.holidays || []);
+              const holiday = getNonTeachingEntryForDate(cell.iso, state.holidays || [], state.holidayRanges || []);
+              const isExamBreak = holiday?.category === 'exam_break';
               const dayOverride = state.dayOverrides?.[cell.iso] || null;
               const bridge = bridgeByDate[cell.iso] || null;
               const hasSavedLogs = Boolean(summary);
@@ -484,6 +489,8 @@ export default function CalendarHistory({
                   className={`relative min-h-[46px] sm:h-14 rounded-xl border flex flex-col items-center justify-between pt-2 pb-1.5 px-1 overflow-hidden transition-[background-color,border-color,color,transform] duration-150 cursor-pointer active:scale-[0.96] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#3F4F24] dark:focus-visible:ring-[#A8D16D] ${
                     isSelected
                       ? 'bg-[#131910] dark:bg-[#FAF7F0] text-[#FAF7F0] dark:text-[#131910] border-[#131910] dark:border-[#FAF7F0] shadow-[0_6px_16px_-6px_rgba(19,25,16,0.45)]'
+                      : isExamBreak
+                      ? 'cal-holiday-hatch bg-[#FFF1EF] dark:bg-[#2A1916] text-[#8E3B27] dark:text-[#F4A698] border-[#AE422B]/40 hover:border-[#AE422B]'
                       : holiday
                       ? 'cal-holiday-hatch bg-[#FFF9F0] dark:bg-[#231D12] text-[#7A5114] dark:text-[#F2C97D] border-[#C98A2E]/40 hover:border-[#C98A2E]'
                       : dayOverride && inSemester
@@ -556,7 +563,13 @@ export default function CalendarHistory({
                   ) : holiday ? (
                     <span
                       className={`w-3 h-[3px] rounded-full ${
-                        isSelected ? 'bg-[#E2A84B]' : 'bg-[#C98A2E]/85'
+                        isSelected
+                          ? isExamBreak
+                            ? 'bg-[#E57A6E]'
+                            : 'bg-[#E2A84B]'
+                          : isExamBreak
+                          ? 'bg-[#AE422B]/85 dark:bg-[#E57A6E]/85'
+                          : 'bg-[#C98A2E]/85'
                       }`}
                     />
                   ) : (
@@ -953,6 +966,7 @@ export default function CalendarHistory({
                       semesterStart: semStart,
                       semesterEnd: semEnd,
                       holidays: state.holidays || [],
+                      holidayRanges: state.holidayRanges || [],
                       dayOverrides: state.dayOverrides || {},
                       timetable: state.timetable || {},
                       timeSlots: state.timeSlots || [],

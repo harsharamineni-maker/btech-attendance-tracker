@@ -288,6 +288,7 @@ export function buildSemesterForecastMap(
   const logs = state.logs || {};
   const timetable = state.timetable || {};
   const holidays = state.holidays || [];
+  const holidayRanges = state.holidayRanges || [];
   const dayOverrides = state.dayOverrides || {};
   const officialBaselines = state.officialBaselines || {};
 
@@ -327,6 +328,7 @@ export function buildSemesterForecastMap(
         timetable,
         timeSlots: state.timeSlots,
         holidays,
+        holidayRanges,
         dayOverrides,
       });
       const daySlots = dayInfo.slots || [];
@@ -685,11 +687,12 @@ export function calculateSubjectStats(
   holidays = [],
   todayIso = getTodayLocal(),
   dayOverrides = {},
-  officialBaselines = {}
+  officialBaselines = {},
+  holidayRanges = []
 ) {
   return getSubjectSemesterForecast(
     subject,
-    { profile, logs, timetable, holidays, dayOverrides, officialBaselines },
+    { profile, logs, timetable, holidays, holidayRanges, dayOverrides, officialBaselines },
     todayIso,
     overrides
   );
@@ -708,6 +711,7 @@ export function getBunklyCountsUpToDate(subject, state = {}, asOfDate) {
   const logs = state.logs || {};
   const timetable = state.timetable || {};
   const holidays = state.holidays || [];
+  const holidayRanges = state.holidayRanges || [];
   const dayOverrides = state.dayOverrides || {};
   const odCountsAsPresent = profile.odCountsAsPresent !== false;
   const sessionWeight = Math.max(1, Number(subject.weight) || 1);
@@ -744,6 +748,7 @@ export function getBunklyCountsUpToDate(subject, state = {}, asOfDate) {
         timetable,
         timeSlots: state.timeSlots,
         holidays,
+        holidayRanges,
         dayOverrides,
       });
       const daySlots = dayInfo.slots || [];
@@ -806,13 +811,14 @@ export function getSubjectWiseSummary(
   holidays = [],
   todayIso = getTodayLocal(),
   dayOverrides = {},
-  officialBaselines = {}
+  officialBaselines = {},
+  holidayRanges = []
 ) {
   const targetPct = Number(profile.targetPercentage) || 75;
   const safeThreshold = targetPct <= 75 ? 80 : targetPct + 5;
 
   const subjectStatsMap = buildSemesterForecastMap(
-    { subjects, profile, logs, timetable, holidays, dayOverrides, officialBaselines },
+    { subjects, profile, logs, timetable, holidays, holidayRanges, dayOverrides, officialBaselines },
     todayIso,
     subjectOverrides
   );
@@ -911,13 +917,15 @@ export function getProactiveRiskAlerts(
   holidays = [],
   dayOverrides = {},
   precomputedStatsMap = null,
-  officialBaselines = {}
+  officialBaselines = {},
+  holidayRanges = []
 ) {
   const tomorrowIso = addDays(todayIso, 1);
   const tomorrowInfo = getEffectiveDayInfo(tomorrowIso, {
     profile,
     timetable,
     holidays,
+    holidayRanges,
     dayOverrides,
   });
   const tomorrowSlots = tomorrowInfo.slots || [];
@@ -944,7 +952,7 @@ export function getProactiveRiskAlerts(
       precomputedStatsMap?.[subjectId] ||
       getSubjectSemesterForecast(
         sub,
-        { profile, logs, timetable, holidays, dayOverrides, officialBaselines },
+        { profile, logs, timetable, holidays, holidayRanges, dayOverrides, officialBaselines },
         todayIso
       );
     if (!stats || stats.total === 0) return;
@@ -981,7 +989,8 @@ export function getUnmarkedPastClasses(
   profile = {},
   todayIso = getTodayLocal(),
   holidays = [],
-  dayOverrides = {}
+  dayOverrides = {},
+  holidayRanges = []
 ) {
   const yesterdayIso = addDays(todayIso, -1);
   const semStart = profile.semesterStart || yesterdayIso;
@@ -1002,6 +1011,7 @@ export function getUnmarkedPastClasses(
       profile,
       timetable,
       holidays,
+      holidayRanges,
       dayOverrides,
     });
     const scheduled = dayInfo.slots || [];

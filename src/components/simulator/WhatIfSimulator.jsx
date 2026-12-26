@@ -62,12 +62,13 @@ export default function WhatIfSimulator({
         semesterStart: semStart,
         semesterEnd: semEnd,
         holidays: state.holidays || [],
+        holidayRanges: state.holidayRanges || [],
         dayOverrides: state.dayOverrides || {},
         timetable: state.timetable || {},
         timeSlots: state.timeSlots || [],
         maxLookaheadDays: 45,
       }),
-    [todayIso, semStart, semEnd, state.holidays, state.dayOverrides, state.timetable, state.timeSlots]
+    [todayIso, semStart, semEnd, state.holidays, state.holidayRanges, state.dayOverrides, state.timetable, state.timeSlots]
   );
 
   const bridgeMap = useMemo(
@@ -327,7 +328,9 @@ export default function WhatIfSimulator({
       state.timetable,
       state.holidays || [],
       todayIso,
-      state.dayOverrides || {}
+      state.dayOverrides || {},
+      state.officialBaselines || {},
+      state.holidayRanges || []
     );
 
     const droppedBelow = state.subjects.filter((sub) => {
@@ -357,7 +360,9 @@ export default function WhatIfSimulator({
     state.profile,
     state.timetable,
     state.holidays,
+    state.holidayRanges,
     state.dayOverrides,
+    state.officialBaselines,
     baselineSummary,
     targetPct,
     todayIso,

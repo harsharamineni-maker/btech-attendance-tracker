@@ -34,7 +34,7 @@ import { stripTrailingTypeSuffix } from '../../utils/formatters';
 import {
   diffDaysLocal,
   formatPrettyDate,
-  getHolidayForDate,
+  getNonTeachingEntryForDate,
   getTodayIst,
   getTodayLocal,
 } from '../../utils/dateUtils';
@@ -82,7 +82,9 @@ export default function DashboardView({
   const semEnd = state.profile?.semesterEnd || '';
   const isBeforeSemesterStart = Boolean(semStart && todayIstIso < semStart);
   const isAfterSemesterEnd = Boolean(semEnd && todayIso > semEnd);
-  const todayHoliday = todayInfo.holiday || getHolidayForDate(todayIso, state.holidays || []);
+  const todayHoliday =
+    todayInfo.holiday ||
+    getNonTeachingEntryForDate(todayIso, state.holidays || [], state.holidayRanges || []);
   const daysUntilSemesterStart = isBeforeSemesterStart ? diffDaysLocal(todayIso, semStart) : 0;
 
   const slotMap = Object.fromEntries(state.timeSlots.map((s, idx) => [s.id, { ...s, idx }]));
@@ -360,6 +362,7 @@ export default function DashboardView({
         semesterStart: semStart,
         semesterEnd: semEnd,
         holidays: state.holidays || [],
+        holidayRanges: state.holidayRanges || [],
         dayOverrides: state.dayOverrides || {},
         timetable: state.timetable || {},
         timeSlots: state.timeSlots || [],
@@ -369,6 +372,7 @@ export default function DashboardView({
   }, [
     state.subjects,
     state.holidays,
+    state.holidayRanges,
     state.dayOverrides,
     state.timetable,
     state.timeSlots,

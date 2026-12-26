@@ -107,7 +107,7 @@ import {
   getSubjectWiseSummary,
   getUnmarkedPastClasses,
 } from './utils/attendanceMath';
-import { formatLocalDate, formatPrettyDate, getDayShort, getHolidayForDate, getTodayIst, getTodayLocal } from './utils/dateUtils';
+import { formatLocalDate, formatPrettyDate, getDayShort, getTodayIst, getTodayLocal, isNonTeachingDate } from './utils/dateUtils';
 import { stripInlineMarkdown } from './utils/formatters';
 import {
   clearBunklyLocalStorage,
@@ -1209,7 +1209,8 @@ export default function App() {
         state.holidays || [],
         todayIso,
         state.dayOverrides || {},
-        state.officialBaselines || {}
+        state.officialBaselines || {},
+        state.holidayRanges || []
       ),
     [
       state.subjects,
@@ -1217,6 +1218,7 @@ export default function App() {
       state.profile,
       state.timetable,
       state.holidays,
+      state.holidayRanges,
       state.dayOverrides,
       state.officialBaselines,
       todayIso,
@@ -1494,7 +1496,8 @@ export default function App() {
         state.holidays || [],
         state.dayOverrides || {},
         subjectSummary.subjectStatsMap,
-        state.officialBaselines || {}
+        state.officialBaselines || {},
+        state.holidayRanges || []
       ),
     [
       state.subjects,
@@ -1503,6 +1506,7 @@ export default function App() {
       state.profile,
       todayIso,
       state.holidays,
+      state.holidayRanges,
       state.dayOverrides,
       state.officialBaselines,
       subjectSummary.subjectStatsMap,
@@ -1518,9 +1522,19 @@ export default function App() {
         state.profile,
         todayIso,
         state.holidays || [],
-        state.dayOverrides || {}
+        state.dayOverrides || {},
+        state.holidayRanges || []
       ),
-    [state.subjects, state.logs, state.timetable, state.profile, todayIso, state.holidays, state.dayOverrides]
+    [
+      state.subjects,
+      state.logs,
+      state.timetable,
+      state.profile,
+      todayIso,
+      state.holidays,
+      state.holidayRanges,
+      state.dayOverrides,
+    ]
   );
 
   useEffect(() => {
@@ -1955,7 +1969,7 @@ export default function App() {
       const isActiveSemDay =
         (!semStart || todayIso >= semStart) &&
         (!semEnd || todayIso <= semEnd) &&
-        !getHolidayForDate(todayIso, curr.holidays || []);
+        !isNonTeachingDate(todayIso, curr.holidays || [], curr.holidayRanges || []);
 
       const existingTodayLogs = curr.logs[todayIso] || [];
       let targetSlot = null;
@@ -2167,9 +2181,17 @@ export default function App() {
   const handleToggleHoliday = (dateIso, existingHoliday) => {
     setOrbPulseKey((k) => k + 1);
     if (existingHoliday) {
+      const matchesExisting = (h) =>
+        (existingHoliday.id && h?.id === existingHoliday.id) ||
+        ((h?.startDate || h?.start || h?.date) === existingHoliday.startDate &&
+          (h?.endDate || h?.end || h?.startDate || h?.start || h?.date) ===
+            (existingHoliday.endDate || existingHoliday.startDate) &&
+          String(h?.label || h?.name || '').toLowerCase() ===
+            String(existingHoliday.label || '').toLowerCase());
       setState((prev) => ({
         ...prev,
-        holidays: (prev.holidays || []).filter((h) => h.id !== existingHoliday.id),
+        holidays: (prev.holidays || []).filter((h) => !matchesExisting(h)),
+        holidayRanges: (prev.holidayRanges || []).filter((r) => !matchesExisting(r)),
       }));
       showToast(`Removed holiday: ${existingHoliday.label}`);
     } else {
@@ -2708,6 +2730,8 @@ export default function App() {
               timeSlots: presetScheduleState.timeSlots,
               timetable: presetScheduleState.timetable,
               holidays: presetScheduleState.holidays,
+              holidayRanges:
+                presetScheduleState.holidayRanges || presetScheduleState.holidays || [],
               dayOverrides: presetScheduleState.dayOverrides,
               calendarEvents: presetScheduleState.calendarEvents,
               subscribedPackId:

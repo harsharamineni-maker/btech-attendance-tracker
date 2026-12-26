@@ -3,7 +3,7 @@ import {
   eachDateInRange,
   formatPrettyDate,
   getDayShort,
-  getHolidayForDate,
+  getNonTeachingEntryForDate,
   isWithinSemester,
 } from './dateUtils.js';
 
@@ -365,6 +365,7 @@ export function getEffectiveDayInfo(dateIso, state = {}) {
   const timetable = state.timetable || {};
   const timeSlots = state.timeSlots || [];
   const holidays = state.holidays || [];
+  const holidayRanges = state.holidayRanges || [];
   const dayOverrides = state.dayOverrides || {};
   const calendarEvents = state.calendarEvents || [];
 
@@ -391,7 +392,7 @@ export function getEffectiveDayInfo(dateIso, state = {}) {
     };
   }
 
-  const holiday = getHolidayForDate(dateIso, holidays);
+  const holiday = getNonTeachingEntryForDate(dateIso, holidays, holidayRanges);
   if (holiday) {
     return {
       dateIso,
@@ -465,26 +466,34 @@ export function getEffectiveDayInfo(dateIso, state = {}) {
 }
 
 /**
- * Normalize holidays + optional holidayRanges into a single array of { startDate, endDate, label }.
+ * Normalize & deduplicate `holidays` + `holidayRanges` into a single array of
+ * `{ id, startDate, endDate, label, category }`.
  */
 export function mergeHolidayLists(holidays = [], holidayRanges = []) {
   const out = [];
-  if (Array.isArray(holidays)) {
-    for (const h of holidays) {
-      if (h?.startDate) out.push(h);
-    }
-  }
-  if (Array.isArray(holidayRanges)) {
-    for (const r of holidayRanges) {
-      if (!r?.startDate) continue;
-      out.push({
-        startDate: r.startDate,
-        endDate: r.endDate || r.startDate,
-        label: r.label || 'Holiday',
-        category: r.category || 'holiday',
-      });
-    }
-  }
+  const seen = new Set();
+  const pushItem = (raw, idx) => {
+    if (!raw || typeof raw !== 'object') return;
+    const startDate = String(raw.startDate || raw.start || raw.date || '').trim();
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(startDate)) return;
+    const rawEnd = String(raw.endDate || raw.end || startDate).trim();
+    const endDate = /^\d{4}-\d{2}-\d{2}$/.test(rawEnd) && rawEnd >= startDate ? rawEnd : startDate;
+    const label = String(raw.label || raw.name || 'Holiday').trim() || 'Holiday';
+    const category = String(raw.category || raw.type || raw.kind || 'holiday').trim() || 'holiday';
+    const key = `${startDate}|${endDate}|${label.toLowerCase()}|${category.toLowerCase()}`;
+    if (seen.has(key)) return;
+    seen.add(key);
+    out.push({
+      ...raw,
+      id: raw.id || `non_teach_${startDate}_${idx}`,
+      startDate,
+      endDate,
+      label,
+      category,
+    });
+  };
+  if (Array.isArray(holidays)) holidays.forEach((h, i) => pushItem(h, i));
+  if (Array.isArray(holidayRanges)) holidayRanges.forEach((r, i) => pushItem(r, i + 1000));
   return out;
 }
 
@@ -521,7 +530,7 @@ export function findUpcomingBridgeDays({
   };
 
   const inspectOffDay = (dateIso) => {
-    const holiday = getHolidayForDate(dateIso, mergedHolidays);
+    const holiday = getNonTeachingEntryForDate(dateIso, mergedHolidays);
     if (holiday) return { isOff: true, holidayLabel: holiday.label || 'Holiday' };
 
     const override = dayOverrides && dayOverrides[dateIso] ? dayOverrides[dateIso] : null;

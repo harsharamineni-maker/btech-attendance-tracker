@@ -192,16 +192,55 @@ export function isWithinSemester(isoStr, profile = {}) {
   return true;
 }
 
+function normalizeNonTeachingEntry(entry) {
+  if (!entry || typeof entry !== 'object') return null;
+  const start = String(entry.startDate || entry.start || entry.date || '').trim();
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(start)) return null;
+  const rawEnd = String(entry.endDate || entry.end || start).trim();
+  const end = /^\d{4}-\d{2}-\d{2}$/.test(rawEnd) && rawEnd >= start ? rawEnd : start;
+  return {
+    ...entry,
+    startDate: start,
+    endDate: end,
+    label: String(entry.label || entry.name || 'Holiday').trim() || 'Holiday',
+    category: String(entry.category || entry.type || entry.kind || 'holiday').trim() || 'holiday',
+  };
+}
+
+/**
+ * Find the matching non-teaching entry (holiday, exam_break, vacation, etc.)
+ * if isoStr falls inclusively within any entry in `holidays` or `holidayRanges`.
+ * Supports `{ startDate, endDate }`, `{ start, end }`, and `{ date }` shapes.
+ */
+export function getNonTeachingEntryForDate(isoStr, holidays = [], holidayRanges = []) {
+  if (!isoStr || typeof isoStr !== 'string') return null;
+  const checkList = (list) => {
+    if (!Array.isArray(list)) return null;
+    for (let i = 0; i < list.length; i += 1) {
+      const norm = normalizeNonTeachingEntry(list[i]);
+      if (!norm) continue;
+      if (isoStr >= norm.startDate && isoStr <= norm.endDate) {
+        return norm;
+      }
+    }
+    return null;
+  };
+  return checkList(holidays) || checkList(holidayRanges) || null;
+}
+
+/**
+ * Single source of truth: returns true if `dateStr` ("YYYY-MM-DD") matches any entry
+ * in `holidays` OR falls inclusively (`start <= dateStr <= end`) within any range in
+ * `holidayRanges` (regardless of whether `category` is "holiday", "exam_break", etc.).
+ */
+export function isNonTeachingDate(dateStr, holidays = [], holidayRanges = []) {
+  return Boolean(getNonTeachingEntryForDate(dateStr, holidays, holidayRanges));
+}
+
 /**
  * Find matching holiday object if isoStr falls inside any { startDate, endDate }.
+ * Backward-compatible alias that also checks optional `holidayRanges`.
  */
-export function getHolidayForDate(isoStr, holidays = []) {
-  if (!isoStr || !Array.isArray(holidays)) return null;
-  return (
-    holidays.find((h) => {
-      if (!h?.startDate) return false;
-      const end = h.endDate || h.startDate;
-      return isoStr >= h.startDate && isoStr <= end;
-    }) || null
-  );
+export function getHolidayForDate(isoStr, holidays = [], holidayRanges = []) {
+  return getNonTeachingEntryForDate(isoStr, holidays, holidayRanges);
 }
